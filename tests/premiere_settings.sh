@@ -29,6 +29,7 @@ grep -q $'^DS.DisableDirectXDisplay\ttrue\tfalse\r$' "$app/Debug Database.txt"
 grep -q $'^NewMasking.ForceSoftwareMode\ttrue\tfalse\r$' "$app/Debug Database.txt"
 [[ $(cat "$app/SCRPriorState.json") == '{"last_match_job":"","warn_matches":[],"show_issues_at_startup":false}' ]]
 check_prefs false 30
+grep -q '<BE.Prefs.MediaIntelligence.AnalyzeImportedMediaForMISO>false</BE' "$prefs"  # a new install: analysis off
 [[ -z $(run) ]]
 
 # Files as Premiere writes them: values change in place, Premiere's own entries and line ends stay
@@ -58,6 +59,7 @@ grep -q $'^GF.DisableAcceleratedDisplay\ttrue\tfalse\r\r$' "$app/Debug Database.
 [[ $(cat "$app/SCRPriorState.json") == '{"last_match_job":"x","warn_matches":["jira:DVAAP-3358"],"show_issues_at_startup":false}' ]]
 check_prefs false 30 text.panel.ui.check.spelling
 grep -q '"System Default - Hoparlör (PulseAudio Output)"' "$prefs"  # written as UTF-8, as Premiere does
+if grep -q AnalyzeImportedMediaForMISO "$prefs"; then exit 1; fi  # media analysis is the user's in a file Premiere wrote
 [[ -z $(run) ]]
 
 # A latency the user chose in Premiere stays

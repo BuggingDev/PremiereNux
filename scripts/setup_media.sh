@@ -31,8 +31,9 @@ setup_media() {
     say "  Setup prefix: $prefix"
     say "  Use the default C: location. Close Adobe setup when finished."
     (
-        export WINEPREFIX="$prefix" WINEDEBUG=-all
-        unset WINEARCH WINEDLLOVERRIDES WINEDLLPATH
+        # winemenubuilder would add a menu entry and .prproj type that start Premiere in this prefix, without PremiereNux
+        export WINEPREFIX="$prefix" WINEDEBUG=-all WINEDLLOVERRIDES=winemenubuilder.exe=d
+        unset WINEARCH WINEDLLPATH
         cd -- "${exe%/*}" || exit 1
         wine "./$name" || exit 1
         # Some bootstrap installers leave child processes running.

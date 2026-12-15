@@ -8,7 +8,8 @@
 USER_DIR is the Windows user folder in the prefix (drive_c/users/<name>), VERSION the name of Premiere's settings
 folders (26.0 for Premiere Pro 2026; empty when unknown). A setting is written only when it differs, so a second run
 changes nothing. A file that does not exist yet is created with these settings alone; Premiere adds its own entries
-when it saves it. The settings were checked with Premiere Pro 26.5.2; an older version gets only the start-up report
+when it saves it. A new preferences file also starts with media analysis off, which Premiere's Import view can turn
+back on. The settings were checked with Premiere Pro 26.5.2; an older version gets only the start-up report
 setting, in a file that Premiere has written. Prints one line per change.
 
     PRNUX_PREMIERE_SETTINGS=0   leaves the Debug Database and the preferences alone
@@ -38,6 +39,11 @@ DEBUG = [
 # Preferences: the interface drawn by the GPU leaves panels black and puts labels of Effect Controls on top of each
 # other ("Unassigned Masks" over "Motion"), so the interface is drawn by the CPU. Video stays on the GPU.
 GPU_UI = 'MZ.Prefs.UseGpuAcceleration'
+# Media analysis (search for visuals or audio, with a visual and a face analyzer) decodes every imported clip.
+# Importing 8 clips kept the video decoder busy for 3.6 minutes; Premiere dropped 1110 of 1230 frames while it played
+# a clip from the same hard disk meanwhile. Only a new preferences file gets it off; the
+# setting is the user's afterwards ("Media analysis" in the Import view).
+ANALYSIS = 'BE.Prefs.MediaIntelligence.AnalyzeImportedMediaForMISO'
 # Premiere's audio class under Wine is MME, whose own latency default is 200 ms. 30 ms played without a gap.
 AUDIO = 'App.Prefs.AudioHardwareSetup'
 MME_DEFAULT, MME_LATENCY = 200, 30
@@ -145,6 +151,9 @@ def preferences_file(path):
     old, new = new, set_property(new, GPU_UI, b'false')
     if new != old:
         done.append(GPU_UI + '=false')
+    if data is None:
+        new = set_property(new, ANALYSIS, b'false')
+        done.append(ANALYSIS + '=false')
     m = re.search(rb'<App\.Prefs\.AudioHardwareSetup>([^<]*)</App\.Prefs\.AudioHardwareSetup>', new)
     if m:
         raw = m.group(1).decode('utf-8').replace('&lt;', '<').replace('&gt;', '>').replace('&quot;', '"')

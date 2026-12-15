@@ -7,6 +7,7 @@
 
 After a menu or flyout closes (the mask tools, for example), Wine can leave Premiere's popup window on screen as a
 black box ("OS_PopupWindow", "Uploading File...") that hides part of the interface and takes the clicks meant for it.
+A closed notification ("Premiere recovered the latest version of projects...") leaves a wide black strip the same way.
 A window of that name that stays black for more than a second, while Premiere's main window has the focus, is put
 right behind the main window. Needs python-xlib; ends when the process PID ends.
 """
@@ -34,7 +35,9 @@ def owned(w):
 def blank(w):
     """True when no colour channel is above 32 and the inside (3 pixels in from the edge) is all black."""
     g = w.get_geometry()
-    if not (30 < g.width <= 650 and 12 < g.height <= 420):
+    flyout = 30 < g.width <= 650 and 12 < g.height <= 420
+    strip = 30 < g.width <= 2400 and 12 < g.height <= 200 and g.width >= 4 * g.height  # a notification: 824 x 98 at 100 %
+    if not (flyout or strip):
         return False
     image = w.get_image(0, 0, g.width, g.height, X.ZPixmap, 0xffffffff)
     if image.depth not in (24, 32):

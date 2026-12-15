@@ -67,8 +67,9 @@ EOF
 prnux_env() {
     export PATH="$WINE_BIN_DIR:$PATH"
     export WINEPREFIX
-    # no Mono / Gecko prompts; PRNUX_DISABLE_CUDA=1 hides the CUDA bridge from Premiere
-    local overrides="mscoree,mshtml="
+    # no Mono / Gecko prompts; no menu entries or file types from winemenubuilder, which would start Premiere without
+    # this environment; PRNUX_DISABLE_CUDA=1 hides the CUDA bridge from Premiere
+    local overrides="mscoree,mshtml=;winemenubuilder.exe=d"
     # Wine's X11 driver (XWayland on a Wayland desktop) is the verified display path. Wine 11.17 takes its Wayland driver when
     # a Wayland socket exists, also with WAYLAND_DISPLAY unset, so that driver is turned off.
     [ -z "${DISPLAY:-}" ] && [ -S /tmp/.X11-unix/X0 ] && export DISPLAY=:0

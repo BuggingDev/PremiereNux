@@ -105,16 +105,18 @@ first start) and on a used one:
 | `MZ.Prefs.UseGpuAcceleration false` (the interface is drawn by the CPU; video stays on the GPU) | `Adobe Premiere Pro Prefs` | panels stay black, and labels of Effect Controls overlap ("Unassigned Masks" over "Motion") |
 | MME output latency 30 ms (*Audio Hardware*), while it is Premiere's default of 200 ms | `Adobe Premiere Pro Prefs` | Premiere buffers 200 ms of sound on top of the sound server's buffer |
 | `show_issues_at_startup false` | `SCRPriorState.json` | the *System Compatibility Report* waits for a click at every start (Wine reports Windows 10, which Premiere 2026 no longer supports); the report stays behind the warning icon in the header |
+| `BE.Prefs.MediaIntelligence.AnalyzeImportedMediaForMISO false`, only in a new preferences file (the first start) | `Adobe Premiere Pro Prefs` | after each import Premiere decodes every clip again for its media search, and playback from the same disk stutters meanwhile (see below) |
 
 A setting is written only when it differs, and Premiere keeps the values when it saves these files. Another latency
-chosen in *Audio Hardware* stays. `PRNUX_PREMIERE_SETTINGS=0` leaves the Debug Database and the preferences alone,
+chosen in *Audio Hardware* stays, and so does media analysis once Premiere has written its preferences. `PRNUX_PREMIERE_SETTINGS=0` leaves the Debug Database and the preferences alone,
 `PRNUX_SCR_DIALOG=1` keeps the report at start. Older versions of Premiere get only the report setting, and only once
 Premiere has written its own `SCRPriorState.json`. The launcher also sets `DXVK_CONFIG` to one queued frame, no wait
 for the vertical blank and the NVIDIA GPU reported as itself; a `DXVK_CONFIG` of your own replaces it.
 
 Beside Premiere, `scripts/premiere_panels.py` watches for the popup windows that Wine leaves behind as black boxes
-after a menu or a tool flyout closes (`OS_PopupWindow`, `Uploading File...`); they hide part of the interface and take
-its clicks. One that stays black for more than a second while the main window has the focus is moved behind the main
+after a menu or a tool flyout closes (`OS_PopupWindow`, `Uploading File...`), and for the wide black strip that a closed
+notification leaves (*Premiere quit unexpectedly...*, *Premiere recovered the latest version...*); they hide part of the
+interface and take its clicks. One that stays black for more than a second while the main window has the focus is moved behind the main
 window. `PRNUX_PANEL_FIX=0` turns this off. Both scripts need `python3`; the window helper also needs python-xlib (the
 installer adds both).
 
@@ -127,6 +129,31 @@ builds it from `x11-drop/` with the system's C compiler); for the length of the 
 again. Checked with 26.5.2 and drops on the Project panel sent the way a file manager sends them (XDND): the dialogs
 answer the ping within 5 ms instead of not at all, *File Import Failure* closes with OK or Enter, the choices of *Import
 Project* work, and dropped MP4 files import as before. `PRNUX_DROP_FIX=0` leaves the library out.
+
+Premiere runs in a systemd scope of its own (`premierenux-<pid>.scope`, started with `systemd-run --user --scope`) with
+`CPUWeight=1000`, `IOWeight=1000`, `MemorySwapMax=2G` and `ManagedOOMPreference=avoid`. KDE and GNOME start every
+application in a scope of its own with the weight 100, and the kernel shares CPU time among the scopes by weight,
+whatever the nice values inside them (disk time too, on a disk with the BFQ scheduler). Checked with 26.5.2 on a
+12-thread CPU while a compiler in a terminal kept about ten threads busy, playing 20 s of a 2880×1620, 60 fps, 188
+Mbit/s H.264 clip at 1/2 resolution from a 5400 rpm hard disk, with the clip out of the page cache: with the CPU weight
+100 Premiere dropped 798 of 1222 frames, with 1000 none, and none in this scope. With the clip in the page cache it
+dropped none either way, so what fell behind were the reads from the disk. `MemorySwapMax` keeps all but 2 GiB of
+Premiere in RAM. In the test, 5.3 GB of an idle Premiere had gone to swap, more than any other application had. Bringing
+it back costs time, and systemd-oomd stops the application with the most swap when RAM and swap are both over 90 % full.
+`PRNUX_PRIORITY=0` leaves the scope out; where `systemd-run --user` does not work, Premiere starts as before.
+
+Premiere 2026 analyzes every imported clip for its media search (*Media analysis* in the Import view, with a visual and
+a face analyzer), and it decodes the video to do so. Importing 8 clips (4.2 GB, 7.8 minutes of 1080p at 60 and 120 fps)
+kept the video decoder busy for 3.6 minutes (in 70 of 107 samples taken every 2 s), and playback from the same hard disk
+dropped 1110 of 1230 frames meanwhile, with the scope above. After an import of 6 such clips with the analysis off, the
+decoder was busy in 1 of 46 samples. A new preferences file therefore gets the analysis off; turn it on in the Import
+view to search your clips by what they show. `doctor.sh` says when it is on.
+
+The menu entry also opens `.prproj` files (MIME type `application/x-premiere-project`), and `launch_premiere.sh FILE...`
+passes files to Premiere. Wine's `winemenubuilder` is off, in the prefix and in the setup prefix. In the setup prefix it
+had added a second "Adobe Premiere Pro 2026" menu entry and a `.prproj` type. Both started Premiere in the setup prefix
+with the system's Wine, without the launcher's settings, the drop library or the CUDA bridge. The installer removes such
+entries, and `doctor.sh` counts them.
 
 Right-click the application menu entry to try a 10, 20 or 40 ms PulseAudio buffer request. Try 20 ms if audio breaks
 up, and 40 ms if it still breaks up while the CPU is busy (a build in the background, for example). Actual playback
@@ -200,6 +227,7 @@ Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-pac
 | Audio check | looks for a sound server that answers and tells you when there is none (see Notes) |
 | `python3`, python-xlib | the launcher's settings for Premiere 2026 and its window helper (see *Premiere Pro 2026 launch options*) |
 | `x11-drop/premierenux_drop.so`, built with the system's C compiler (`gcc`) | without it a dialog that Premiere opens for dropped files takes no input, and Premiere stops responding (see *Premiere Pro 2026 launch options*) |
+| Menu entry with the `.prproj` type (`~/.local/share/mime/packages/premierenux.xml`); Wine menu entries that name the setup prefix are removed | a double-clicked project opens through the launcher, not in the setup prefix |
 
 ## Notes
 
@@ -236,6 +264,8 @@ Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-pac
   self-test (`wine test_json.exe`).
 - `x11-drop/build.sh` rebuilds the drop library; `tests/x11_drop.sh` checks it without Wine, against stand-ins for
   Wine's `win32u.so` and `libX11.so.6`.
+- `tests/premiere_settings.sh`, `tests/setup_media.sh` and `tests/menu_entry.sh` check the launcher's settings for
+  Premiere, the run of Adobe setup and the installer's menu step, without Wine.
 
 ## Credits and license
 
