@@ -64,6 +64,29 @@ The installer asks where the Windows files are, shows the plan, asks once, then 
 (about 15 minutes, most of it downloads and copying; about 15 GB of disk). `sudo` is used for packages and for
 `vm.max_map_count`. Run it again at any time: finished parts are skipped.
 
+### Install from Set-up.exe
+
+Install Wine and its matching wineserver first. Mount or extract your trusted Adobe
+media and keep the files together. Choose one command below.
+
+```sh
+./install.sh --setup "/path/to/Adobe Media/Set-up.exe" --yes
+./install.sh --setup "/path/to/Adobe Media" --yes --cuda
+./install.sh --setup "/path/to/Adobe Media" --dry-run
+```
+
+A directory search checks the top level and one level below it, ignoring case.
+If several installers match, pass the exact file. The dry run checks the media path
+without starting Wine. Each real setup run creates a fresh setup prefix under
+`$XDG_DATA_HOME/premierenux-setup` (normally `~/.local/share/premierenux-setup`).
+Allow space for both copies. A Wine prefix does not isolate executables from your files.
+
+Complete Adobe's prompts using the default C: location and close the installer.
+PremiereNux then finds Premiere and imports it automatically. `--yes` accepts
+PremiereNux defaults only. Adobe sign-in and system password prompts may still appear.
+To resume after Adobe setup, use `./install.sh --windows "/printed/prefix/drive_c" --yes`.
+Keep the setup prefix until you have verified the import. Existing Premiere files in the runtime prefix are skipped unless you pass `--force`.
+
 ### Premiere Pro 2026 launch options
 
 On a Turkish desktop, Premiere 26.5.2 reached the welcome screen after a restart with
@@ -94,7 +117,7 @@ are moved to `~/PremiereNux-user-files-<time>/` first. Windows files and system 
 
 ### The Windows files
 
-Premiere Pro's installer does not run under Wine, so Premiere comes from a Windows installation: install Premiere Pro
+If your Adobe installer cannot run under Wine, install Premiere Pro
 2024 or 2026 with Creative Cloud on a Windows PC or in a VM, then make these folders available to Linux. Keep the
 Windows folder names.
 

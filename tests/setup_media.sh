@@ -1,0 +1,41 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+export PATH="$tmp/bin:$PATH" XDG_DATA_HOME="$tmp/user data" WINEPREFIX="$tmp/runtime"
+media="$tmp/Adobe Media"
+mkdir -p "$media/setup" "$tmp/bin"
+touch "$media/setup/SET-UP.exe"
+cat > "$tmp/bin/wine" <<'MOCK'
+#!/bin/bash
+set -eu
+[[ $1 == ./SET-UP.exe && -f $1 && $WINEPREFIX == "$XDG_DATA_HOME"/premierenux-setup/pfx.* ]]
+case ${MODE:-} in fail) exit 1 ;; cancel) exit 0 ;; esac
+app="$WINEPREFIX/drive_c/Program Files/Adobe/Adobe Premiere Pro 2026"
+mkdir -p "$app"
+echo mock > "$app/Adobe Premiere Pro.exe"
+MOCK
+printf '#!/bin/bash\n[[ $1 == -w && ${MODE:-} != busy ]]\n' > "$tmp/bin/wineserver"
+chmod +x "$tmp/bin/"*
+./install.sh --setup "$media" --dry-run > /dev/null
+[[ ! -e $XDG_DATA_HOME ]]
+touch "$media/Set-up.exe"
+if ./install.sh --setup "$media" --dry-run &>/dev/null; then exit 1; fi
+if ./install.sh --setup "$media/setup" --windows "$tmp" --dry-run &>/dev/null; then exit 1; fi
+source scripts/setup_media.sh
+say() { :; }
+die() { exit 1; }
+ask_yn() { return 0; }
+have() { command -v "$1" >/dev/null; }
+DRY=0
+for MODE in fail cancel busy; do
+    export MODE
+    if (setup_media "$media/setup"); then exit 1; fi
+done
+unset MODE
+setup_media "$media/setup/SET-UP.exe"
+[[ $OPT_PP == "$OPT_WIN/Program Files/Adobe/Adobe Premiere Pro 2026" ]]
+[[ -s "$OPT_PP/Adobe Premiere Pro.exe" && $WINEPREFIX == "$tmp/runtime" ]]
+echo "Setup media tests passed"
