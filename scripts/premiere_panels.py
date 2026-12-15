@@ -80,15 +80,18 @@ def inspect():
 root.change_attributes(event_mask=X.SubstructureNotifyMask)
 d.sync()
 dirty = True
-events = []
+last = 0.0
 while proc.exists():
-    if dirty or pending or not events:
+    # Other events for the root window (the answers to _NET_WM_PING, for one) also wake the loop; a look at least
+    # every 2 s keeps a steady stream of them from putting it off for good.
+    if dirty or pending or time.monotonic() - last >= 2:
+        last = time.monotonic()
         try:
             inspect()
         except (error.XError, AttributeError, ValueError):
             pass
     dirty = False
-    events = select.select([d], [], [], .65 if pending else 2)[0]
+    select.select([d], [], [], .65 if pending else 2)
     while d.pending_events():
         if d.next_event().type in (X.MapNotify, X.UnmapNotify, X.ConfigureNotify):
             dirty = True
