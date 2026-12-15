@@ -566,15 +566,38 @@ cp "$HERE"/scripts/*.sh "$HERE"/scripts/*.py "$PRNUX_HOME/scripts/"
 chmod 755 "$PRNUX_HOME"/scripts/*.sh "$PRNUX_HOME"/scripts/*.py
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 mkdir -p "$APPS"
+# Adobe setup in a prefix of its own (--setup) once ran with winemenubuilder: Wine added an "Adobe Premiere Pro" menu
+# entry and a .prproj type that start Premiere in that prefix, without these scripts. Entries that name it go.
+SETUP_BASE="${XDG_DATA_HOME:-$HOME/.local/share}/premierenux-setup"
+while IFS= read -r -d '' entry; do
+    if grep -q -F "$SETUP_BASE/" "$entry"; then
+        rm -f -- "$entry" && good "removed $entry (it started Premiere in the setup prefix)"
+    fi
+done < <(find "$APPS" -maxdepth 1 -name 'wine-*.desktop' -print0 2> /dev/null
+         find "$APPS/wine" -name '*.desktop' -print0 2> /dev/null)
+# .prproj files open through the launcher; the glob outweighs a type that winemenubuilder made for them
+MIME_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/mime"
+mkdir -p "$MIME_DIR/packages"
+cat > "$MIME_DIR/packages/premierenux.xml" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-premiere-project">
+    <comment>Adobe Premiere Pro project</comment>
+    <glob pattern="*.prproj" weight="60"/>
+  </mime-type>
+</mime-info>
+XML
+if have update-mime-database; then update-mime-database "$MIME_DIR" > /dev/null 2>&1 || true; fi
 cat > "$APPS/premierenux.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=$PP_NAME
 Comment=Adobe Premiere Pro under Wine (PremiereNux)
-Exec=$PRNUX_HOME/scripts/launch_premiere.sh
+Exec=$PRNUX_HOME/scripts/launch_premiere.sh %f
 Icon=video-x-generic
 Terminal=false
 Categories=AudioVideo;Video;AudioVideoEditing;
+MimeType=application/x-premiere-project;
 StartupWMClass=adobe premiere pro.exe
 Actions=LowLatency;Buffered;Steady;CPU;
 
@@ -594,7 +617,8 @@ Exec=/usr/bin/env PULSE_LATENCY_MSEC=40 "$PRNUX_HOME/scripts/launch_premiere.sh"
 Name=Use software rendering
 Exec=/usr/bin/env PRNUX_DISABLE_CUDA=1 "$PRNUX_HOME/scripts/launch_premiere.sh"
 EOF
-good "menu entry: $APPS/premierenux.desktop"
+if have update-desktop-database; then update-desktop-database -q "$APPS" 2> /dev/null || true; fi
+good "menu entry: $APPS/premierenux.desktop (it also opens .prproj files)"
 
 step "Drop library"
 # Wine's X11 driver hands dropped files to Premiere inside its handler of the drop message; a dialog that Premiere opens

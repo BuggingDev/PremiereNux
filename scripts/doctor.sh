@@ -74,6 +74,37 @@ else
     warn "vulkaninfo not installed (vulkan-tools): the Vulkan device was not listed"
 fi
 
+sec "Priority and memory"
+# the launcher's scope: CPU and disk time first, at most 2 GiB of Premiere in swap
+if [ "${PRNUX_PRIORITY:-1}" = 0 ]; then
+    warn "PRNUX_PRIORITY=0: Premiere shares CPU and disk time evenly, and a busy CPU makes it drop frames"
+elif ! command -v systemd-run > /dev/null 2>&1; then
+    warn "systemd-run not found: Premiere gets no scope of its own, and a busy CPU makes it drop frames"
+elif timeout 10 systemd-run --user --scope --quiet --collect -p CPUWeight=1000 -p IOWeight=1000 -p MemorySwapMax=2G true \
+        > /dev/null 2>&1; then
+    ok "Premiere gets a scope of its own: first for CPU and disk time, at most 2 GiB of it in swap"
+    UCG="/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.subtree_control"
+    if [ -r "$UCG" ]; then
+        for c in cpu io memory; do
+            grep -qw "$c" "$UCG" || warn "your session's cgroups have no $c controller, so that part of the scope does nothing"
+        done
+    fi
+else
+    warn "systemd-run --user --scope does not work here: Premiere gets no scope of its own"
+fi
+PREFS="$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/Documents/Adobe/Premiere Pro/${PPMAJOR}.0/Profile-${USER:-$(id -un)}/Adobe Premiere Pro Prefs"
+if [ "$PPMAJOR" -ge 26 ] && [ -f "$PREFS" ] &&
+   ! grep -q '<BE.Prefs.MediaIntelligence.AnalyzeImportedMediaForMISO>false<' "$PREFS"; then
+    printf '  note:     media analysis is on: Premiere decodes every imported clip once more in the background, and\n'
+    printf '            playback from the same disk stutters meanwhile ("Media analysis" in the Import view turns it off)\n'
+fi
+# entries that Wine made while Adobe setup ran in its own prefix (install.sh removes them)
+APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+SETUP_BASE="${XDG_DATA_HOME:-$HOME/.local/share}/premierenux-setup"
+STALE=$( { find "$APPS" -maxdepth 1 -name 'wine-*.desktop' -print0; find "$APPS/wine" -name '*.desktop' -print0; } 2> /dev/null |
+        xargs -0 -r grep -l -F "$SETUP_BASE/" 2> /dev/null | wc -l)
+[ "$STALE" -gt 0 ] && warn "$STALE Wine menu entries or file types start Premiere in the setup prefix, without PremiereNux (install.sh removes them)"
+
 sec "Sound"
 prnux_audio_setup
 case "$PRNUX_AUDIO" in
@@ -91,6 +122,7 @@ LAST=$(cat "$PRNUX_LOG_DIR/LATEST" 2> /dev/null)
 if [ -n "$LAST" ] && [ -d "$LAST" ]; then
     printf '  log:      %s (%s)\n' "$LAST" "$(cat "$LAST/rc" 2> /dev/null || echo 'still running or killed')"
     [ -f "$LAST/audio.log" ] && printf '  audio:    %s\n' "$(sed 's/^audio: //' "$LAST/audio.log" | head -n 1)"
+    [ -f "$LAST/priority.log" ] && printf '  priority: %s\n' "$(sed 's/^priority: //' "$LAST/priority.log" | head -n 1)"
     [ -s "$LAST/settings.log" ] && sed 's/^/  settings: /' "$LAST/settings.log" | head -n 6
     [ -f "$LAST/panels.log" ] && printf '  windows:  %s empty popup window(s) moved behind Premiere\n' "$(grep -c '^Lowering' "$LAST/panels.log")"
     grep -a '^premierenux_drop: ' "$LAST/err.log" 2> /dev/null | sort -u | sed 's/^premierenux_drop: /  drop:     /' | head -n 3

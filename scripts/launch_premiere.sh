@@ -6,23 +6,43 @@
 # Before the start premiere_settings.py writes the settings Premiere needs under Wine (PRNUX_PREMIERE_SETTINGS=0 leaves
 # them alone, PRNUX_SCR_DIALOG=1 keeps the System Compatibility Report at start). Beside Premiere premiere_panels.py
 # moves empty popup windows out of the way (PRNUX_PANEL_FIX=0 turns that off). Wine loads premierenux_drop.so, which lets a
-# dialog that Premiere opens for dropped files take clicks and keys (PRNUX_DROP_FIX=0 leaves it out).
+# dialog that Premiere opens for dropped files take clicks and keys (PRNUX_DROP_FIX=0 leaves it out). Premiere runs in a
+# systemd scope of its own that comes first for CPU and disk time and keeps it in memory (PRNUX_PRIORITY=0 leaves it out).
 #
-#   launch_premiere.sh [SECONDS]    stop Premiere after SECONDS (default 0: no limit)
+#   launch_premiere.sh [SECONDS] [FILE...]
+#
+# SECONDS stops Premiere after that many seconds (default 0: no limit). FILE is a project (or media) for Premiere to
+# open, as the menu entry passes a .prproj that is opened from the file manager.
 set -u
 # DXVK: a queue of one frame, no wait for the vertical blank, and Direct3D names the NVIDIA GPU as what it is (DXVK can
 # report it as an AMD one). A DXVK_CONFIG from the environment replaces this.
 export DXVK_CONFIG="${DXVK_CONFIG:-dxgi.maxFrameLatency = 1; dxgi.syncInterval = 0; dxgi.hideNvidiaGpu = False}"
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/common.sh"
-SECS=${1:-0}
+SECS=0
+case "${1:-}" in
+    '' | *[!0-9]*) ;;
+    *) SECS=$1; shift ;;
+esac
+# Wine's drive Z: is the Linux root, so /a/b.prproj is Z:\a\b.prproj
+FILES=()
+for f in "$@"; do
+    if path=$(realpath -e -- "$f" 2> /dev/null); then
+        FILES+=("Z:${path//\//\\}")
+    else
+        echo "not found: $f" >&2
+    fi
+done
 
 if [ -n "$(prnux_prefix_pids 'Adobe Premiere Pro[.]exe' | head -n 1)" ]; then
     if [ "${PRNUX_RESTART:-0}" = 1 ]; then
         "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1
         sleep 2
     else
-        echo "Premiere Pro already runs in this prefix. Close it, or run again with PRNUX_RESTART=1." >&2
+        MSG="Premiere Pro already runs in this prefix. Close it, or run again with PRNUX_RESTART=1."
+        [ "${#FILES[@]}" -gt 0 ] && MSG="Premiere Pro already runs: open the project with File > Open Project."
+        echo "$MSG" >&2
+        command -v notify-send > /dev/null 2>&1 && notify-send "Premiere Pro" "$MSG" 2> /dev/null
         exit 1
     fi
 fi
@@ -79,12 +99,40 @@ if [ "${PRNUX_DROP_FIX:-1}" = 1 ] && [ -f "$DROP_LIB" ]; then
     esac
 fi
 
+# Priority. KDE and GNOME run every application in a systemd scope of its own, and the kernel shares CPU time (disk time
+# too, with the BFQ scheduler) out among the scopes by weight (100 each), whatever the nice values inside them. Next to
+# a compiler that kept ten threads busy, Premiere then dropped 798 of 1222 frames while it read a clip from a hard disk;
+# with CPUWeight 1000 it dropped none, and none in this scope. MemorySwapMax keeps all but 2 GiB of Premiere in RAM: its idle memory would otherwise go to swap first,
+# which costs time when Premiere touches it again, and makes it the application with the most swap, the one that
+# systemd-oomd stops when memory and swap run out. systemd 254 and later would expand "${...}" in the command; older ones
+# know neither that switch nor ManagedOOMPreference, so they get the three weights and limits alone.
+SCOPE=()
+if [ "${PRNUX_PRIORITY:-1}" = 1 ] && command -v systemd-run > /dev/null 2>&1; then
+    for props in "--expand-environment=no -p CPUWeight=1000 -p IOWeight=1000 -p MemorySwapMax=2G -p ManagedOOMPreference=avoid" \
+                 "-p CPUWeight=1000 -p IOWeight=1000 -p MemorySwapMax=2G"; do
+        read -r -a opts <<< "$props"
+        if timeout 10 systemd-run --user --scope --quiet --collect "${opts[@]}" true > /dev/null 2>&1; then
+            SCOPE=(systemd-run --user --scope --quiet --collect --unit="premierenux-$$"
+                   --description="Adobe Premiere Pro (PremiereNux)" "${opts[@]}" --)
+            break
+        fi
+    done
+    if [ "${#SCOPE[@]}" -gt 0 ]; then
+        echo "priority: premierenux-$$.scope with ${opts[*]}" > "$LOGD/priority.log"
+    else
+        echo "priority: systemd-run --user --scope does not work here, so Premiere has no scope of its own" \
+            > "$LOGD/priority.log"
+    fi
+fi
+
 cd "$PP_DIR" || exit 1
 if [ "$SECS" -gt 0 ]; then
-    LD_PRELOAD=$PRELOAD timeout -s TERM "$SECS" wine "Adobe Premiere Pro.exe" > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null
+    timeout -s TERM "$SECS" "${SCOPE[@]}" env LD_PRELOAD="$PRELOAD" wine "Adobe Premiere Pro.exe" "${FILES[@]}" \
+        > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null
     rc=$?
 else
-    LD_PRELOAD=$PRELOAD wine "Adobe Premiere Pro.exe" > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null &
+    "${SCOPE[@]}" env LD_PRELOAD="$PRELOAD" wine "Adobe Premiere Pro.exe" "${FILES[@]}" \
+        > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null &
     premiere_pid=$!
     panel_pid=
     if [ -n "${DISPLAY:-}" ] && [ "${PRNUX_PANEL_FIX:-1}" = 1 ] && python3 -c 'import Xlib' > /dev/null 2>&1; then
