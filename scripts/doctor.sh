@@ -40,11 +40,25 @@ if [ -f "$PP_DIR/Adobe Premiere Pro.exe" ]; then
 else
     warn "Adobe Premiere Pro.exe not found in $PP_DIR"
 fi
+PPMAJOR=${PPV:-0}
+PPMAJOR=${PPMAJOR%%.*}
+case "$PPMAJOR" in ''|*[!0-9]*) PPMAJOR=0 ;; esac
+# the launcher writes Premiere's settings for Wine with python3, and its window helper talks to X through python-xlib
+if command -v python3 > /dev/null 2>&1; then
+    if [ "$PPMAJOR" -ge 26 ] && [ "${PRNUX_PREMIERE_SETTINGS:-1}" != 0 ]; then ok "the launcher writes Premiere's settings for Wine (premiere_settings.py)"
+    elif [ "$PPMAJOR" -ge 26 ]; then warn "PRNUX_PREMIERE_SETTINGS=0: Premiere's settings for Wine are not written"; fi
+    if python3 -c 'import Xlib' > /dev/null 2>&1; then ok "python-xlib found: the window helper moves empty popup windows away"
+    else warn "python-xlib missing: empty popup windows can stay on top ($(prnux_pkg_hint python3-xlib))"; fi
+else
+    warn "python3 missing: Premiere's settings for Wine are not written ($(prnux_pkg_hint python3 python3-xlib))"
+fi
 
 sec "Graphics"
 printf '  route:    %s\n' "$(prnux_vulkan_mode) ($(is_d3d12_host && echo 'GPU through Direct3D 12' || echo "the host's own driver"))"
 printf '  display:  %s\n' "${DISPLAY:-none} ${WAYLAND_DISPLAY:+(Wayland session: $WAYLAND_DISPLAY, Wine runs on XWayland)}"
-if [ "${PRNUX_DISABLE_CUDA:-0}" = 1 ]; then ok "CUDA bridge hidden: software rendering (the default; the GPU renderer leaves the Program monitor blank)"
+if [ "${PRNUX_DISABLE_CUDA:-0}" = 1 ]; then ok "CUDA bridge hidden: Premiere renders in software (install.sh --cuda for its CUDA renderer)"
+elif [ "$PPMAJOR" -ge 26 ] && [ "${PRNUX_PREMIERE_SETTINGS:-1}" != 0 ] && command -v python3 > /dev/null 2>&1; then
+    ok "CUDA bridge visible: Premiere uses its CUDA renderer; the launcher's settings keep the Program monitor drawn"
 else warn "CUDA bridge visible: Premiere may pick the GPU renderer, and the Program monitor can stay blank"; fi
 if command -v vulkaninfo > /dev/null 2>&1; then
     ( prnux_env; vulkaninfo --summary 2> /dev/null | sed -n 's/^[[:space:]]*deviceName[[:space:]]*=[[:space:]]*/  vulkan:   /p' | sort -u | head -n 4 )
@@ -69,6 +83,8 @@ LAST=$(cat "$PRNUX_LOG_DIR/LATEST" 2> /dev/null)
 if [ -n "$LAST" ] && [ -d "$LAST" ]; then
     printf '  log:      %s (%s)\n' "$LAST" "$(cat "$LAST/rc" 2> /dev/null || echo 'still running or killed')"
     [ -f "$LAST/audio.log" ] && printf '  audio:    %s\n' "$(sed 's/^audio: //' "$LAST/audio.log" | head -n 1)"
+    [ -s "$LAST/settings.log" ] && sed 's/^/  settings: /' "$LAST/settings.log" | head -n 6
+    [ -f "$LAST/panels.log" ] && printf '  windows:  %s empty popup window(s) moved behind Premiere\n' "$(grep -c '^Lowering' "$LAST/panels.log")"
     for pat in 'Initialization Failure' 'c0000005' 'invalid map' 'E_NOINTERFACE'; do
         n=$(grep -ac "$pat" "$LAST/err.log" 2> /dev/null || true)
         [ "${n:-0}" -gt 0 ] && warn "err.log mentions '$pat' $n time(s)"

@@ -299,6 +299,9 @@ prnux_pkg_hint() {
             dnf:pkg-config|pacman:pkg-config|zypper:pkg-config) p=pkgconf ;;
             pacman:pactl) p=libpulse ;;
             apt:pactl|dnf:pactl|zypper:pactl) p=pulseaudio-utils ;;
+            pacman:python3) p=python ;;
+            pacman:python3-xlib) p=python-xlib ;;
+            zypper:python3-xlib) p=python3-python-xlib ;;
         esac
         # Debian 13 and Ubuntu 24.04 renamed libraries for the 64-bit time_t (libasound2 is a virtual package there,
         # the library is in libasound2t64): take the name that exists

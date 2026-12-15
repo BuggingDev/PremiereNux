@@ -1,0 +1,104 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# premiere_settings.py on a made-up prefix: new files, files as Premiere writes them, a second run that changes nothing,
+# a latency the user chose, the switches that turn it off, broken files and an older Premiere.
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+u="$tmp/users/me"
+app="$u/AppData/Roaming/Adobe/Premiere Pro/26.0"
+prefs="$u/Documents/Adobe/Premiere Pro/26.0/Profile-me/Adobe Premiere Pro Prefs"
+run() { python3 scripts/premiere_settings.py "$u" "${1-26.0}"; }
+check_prefs() {  # check_prefs GPU_UI MME_LATENCY [ENTRY_THAT_MUST_STAY]
+    python3 - "$prefs" "$@" <<'PY'
+import json, sys, xml.etree.ElementTree as ET
+path, gpu, latency = sys.argv[1], sys.argv[2], int(sys.argv[3])
+props = ET.parse(path).getroot().find('./Preferences[@ObjectID="1"]/Properties')
+assert props.find('MZ.Prefs.UseGpuAcceleration').text == gpu, 'GPU interface'
+setup = json.loads(props.find('App.Prefs.AudioHardwareSetup').text)
+assert [c['abe.io.audio.mme.latency'] for c in setup['abe.io.audio.classes'] if 'abe.io.audio.mme.latency' in c] == [latency]
+for name in sys.argv[4:]:
+    assert props.find(name) is not None, name
+PY
+}
+
+# Nothing there yet (the first start): every file is created with the settings alone
+run > /dev/null
+grep -q $'^DS.DisableDirectXDisplay\ttrue\tfalse\r$' "$app/Debug Database.txt"
+grep -q $'^NewMasking.ForceSoftwareMode\ttrue\tfalse\r$' "$app/Debug Database.txt"
+[[ $(cat "$app/SCRPriorState.json") == '{"last_match_job":"","warn_matches":[],"show_issues_at_startup":false}' ]]
+check_prefs false 30
+[[ -z $(run) ]]
+
+# Files as Premiere writes them: values change in place, Premiere's own entries and line ends stay
+printf 'A.Key\t1\t1\r\r\nDS.DisableDirectXDisplay\tfalse\tfalse\r\r\nPlayer.RedrawAfterResizeDelayMs\t250\t250\r\r\n' \
+    > "$app/Debug Database.txt"
+printf '{"last_match_job":"x","warn_matches":["jira:DVAAP-3358"]}' > "$app/SCRPriorState.json"
+setup='{"abe.io.audio.classes":[{"abe.io.audio.class.default":true,"abe.io.audio.class.id":1835885856,"abe.io.audio.mme.latency":200,"abe.io.audio.mme.outputdevicename":"System Default - Hoparlör (PulseAudio Output)"}],"abe.io.audio.outputonly":false}'
+cat > "$prefs" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<PremiereData Version="3">
+	<Preferences ObjectRef="1"/>
+	<Preferences ObjectID="1" ClassID="f06902ec-e637-4744-a586-c26202143e36" Version="30">
+		<Properties Version="1">
+			<text.panel.ui.check.spelling>true</text.panel.ui.check.spelling>
+			<MZ.Prefs.UseGpuAcceleration>true</MZ.Prefs.UseGpuAcceleration>
+			<App.Prefs.AudioHardwareSetup>$setup</App.Prefs.AudioHardwareSetup>
+		</Properties>
+	</Preferences>
+</PremiereData>
+EOF
+run > /dev/null
+grep -q $'^A.Key\t1\t1\r\r$' "$app/Debug Database.txt"
+grep -q $'^DS.DisableDirectXDisplay\ttrue\tfalse\r\r$' "$app/Debug Database.txt"
+grep -q $'^Player.RedrawAfterResizeDelayMs\t25\t250\r\r$' "$app/Debug Database.txt"
+grep -q $'^GF.DisableAcceleratedDisplay\ttrue\tfalse\r\r$' "$app/Debug Database.txt"
+[[ $(grep -c 'DS.DisableDirectXDisplay' "$app/Debug Database.txt") == 1 ]]
+[[ $(cat "$app/SCRPriorState.json") == '{"last_match_job":"x","warn_matches":["jira:DVAAP-3358"],"show_issues_at_startup":false}' ]]
+check_prefs false 30 text.panel.ui.check.spelling
+grep -q '"System Default - Hoparlör (PulseAudio Output)"' "$prefs"  # written as UTF-8, as Premiere does
+[[ -z $(run) ]]
+
+# A latency the user chose in Premiere stays
+sed -i 's/"abe.io.audio.mme.latency":30/"abe.io.audio.mme.latency":80/' "$prefs"
+[[ -z $(run) ]]
+check_prefs false 80
+
+# The switches: PRNUX_PREMIERE_SETTINGS=0 and PRNUX_SCR_DIALOG=1 leave their files alone
+sed -i 's/<MZ.Prefs.UseGpuAcceleration>false/<MZ.Prefs.UseGpuAcceleration>true/' "$prefs"
+printf '{}' > "$app/SCRPriorState.json"
+[[ -z $(PRNUX_PREMIERE_SETTINGS=0 PRNUX_SCR_DIALOG=1 run) ]]
+check_prefs true 80
+[[ $(cat "$app/SCRPriorState.json") == '{}' ]]
+
+# Broken files are left as they are, and the other steps still run
+printf 'not json' > "$app/SCRPriorState.json"
+printf '<PremiereData><Properties Version="1">' > "$prefs"
+out=$(run)
+[[ $out == *"left as is"* && $(cat "$app/SCRPriorState.json") == 'not json' ]]
+[[ $(cat "$prefs") == '<PremiereData><Properties Version="1">' ]]
+ls "$app" "$(dirname "$prefs")" | grep -q '\.tmp$' && exit 1
+
+# An older Premiere (24.0): only a start-up report state that Premiere wrote changes; with an unknown version that file
+# changes in every folder
+old="$u/AppData/Roaming/Adobe/Premiere Pro/24.0"
+mkdir -p "$old"
+[[ -z $(run 24.0) && ! -e "$old/SCRPriorState.json" && ! -e "$old/Debug Database.txt" ]]
+printf '{"a":1}' > "$old/SCRPriorState.json"
+run 24.0 > /dev/null
+[[ $(cat "$old/SCRPriorState.json") == '{"a":1,"last_match_job":"","warn_matches":[],"show_issues_at_startup":false}' ]]
+printf '{"b":1}' > "$old/SCRPriorState.json"
+run '' > /dev/null
+[[ $(cat "$old/SCRPriorState.json") == '{"b":1,"last_match_job":"","warn_matches":[],"show_issues_at_startup":false}' ]]
+
+# The profile of the Windows user is created even when another one exists; that other one changes only when it has prefs
+rm -r "$u/Documents"
+mkdir -p "$u/Documents/Adobe/Premiere Pro/26.0/Profile-me.old" "$u/Documents/Adobe/Premiere Pro/26.0/Profile-CreativeCloud-x"
+touch "$u/Documents/Adobe/Premiere Pro/26.0/Profile-CreativeCloud-x/Adobe Premiere Pro Prefs"
+out=$(run)
+check_prefs false 30
+[[ -z $(ls "$u/Documents/Adobe/Premiere Pro/26.0/Profile-me.old") ]]
+[[ $out == *"left as is: $u/Documents/Adobe/Premiere Pro/26.0/Profile-CreativeCloud-x/Adobe Premiere Pro Prefs"* ]]
+[[ ! -s "$u/Documents/Adobe/Premiere Pro/26.0/Profile-CreativeCloud-x/Adobe Premiere Pro Prefs" ]]  # not Premiere's: left alone
+echo "Premiere settings tests passed"
