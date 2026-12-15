@@ -64,6 +64,20 @@ The installer asks where the Windows files are, shows the plan, asks once, then 
 (about 15 minutes, most of it downloads and copying; about 15 GB of disk). `sudo` is used for packages and for
 `vm.max_map_count`. Run it again at any time: finished parts are skipped.
 
+### Premiere Pro 2026 launch options
+
+On a Turkish desktop, Premiere 26.5.2 reached the welcome screen after a restart with
+`en_US.UTF-8` following a `MissingFonts` startup failure. The launcher applies this
+workaround for `tr_TR` when the English locale is installed. It affects only the Wine session.
+
+Right-click the application menu entry to try a 10 or 20 ms PulseAudio buffer request
+with a DXGI frame latency limit of one. Try 20 ms if audio breaks up. Actual playback
+latency depends on the audio server and hardware. The normal launch keeps its defaults.
+
+With `--cuda`, Premiere loaded the CUDA bridge and GPUSniffer detected an RTX 4060 Ti.
+Timeline playback and export were not verified on this setup. If the Program monitor is
+blank, close Premiere and choose **Use software rendering** from the same menu.
+
 Start Premiere with its menu entry or `~/.local/share/premierenux/scripts/launch_premiere.sh`. With several Premiere
 versions on the Windows side the installer takes the 2024 one; for 2026 run
 `./install.sh --premiere-dir "/run/media/you/Windows/Program Files/Adobe/Adobe Premiere Pro 2026"` (the folder keeps

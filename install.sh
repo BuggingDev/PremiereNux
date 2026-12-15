@@ -560,6 +560,19 @@ Icon=video-x-generic
 Terminal=false
 Categories=AudioVideo;Video;AudioVideoEditing;
 StartupWMClass=adobe premiere pro.exe
+Actions=LowLatency;Buffered;CPU;
+
+[Desktop Action LowLatency]
+Name=Try 10 ms audio latency
+Exec=/usr/bin/env PULSE_LATENCY_MSEC=10 "DXVK_CONFIG=dxgi.maxFrameLatency = 1" "$PRNUX_HOME/scripts/launch_premiere.sh"
+
+[Desktop Action Buffered]
+Name=Try 20 ms audio latency
+Exec=/usr/bin/env PULSE_LATENCY_MSEC=20 "DXVK_CONFIG=dxgi.maxFrameLatency = 1" "$PRNUX_HOME/scripts/launch_premiere.sh"
+
+[Desktop Action CPU]
+Name=Use software rendering
+Exec=/usr/bin/env PRNUX_DISABLE_CUDA=1 "$PRNUX_HOME/scripts/launch_premiere.sh"
 EOF
 good "menu entry: $APPS/premierenux.desktop"
 
