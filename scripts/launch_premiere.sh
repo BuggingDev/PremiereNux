@@ -5,7 +5,8 @@
 # $PRNUX_LOG_DIR/LATEST). PRNUX_WINEDEBUG=... turns Wine's debug channels on; PRNUX_RESTART=1 stops a running copy first.
 # Before the start premiere_settings.py writes the settings Premiere needs under Wine (PRNUX_PREMIERE_SETTINGS=0 leaves
 # them alone, PRNUX_SCR_DIALOG=1 keeps the System Compatibility Report at start). Beside Premiere premiere_panels.py
-# moves empty popup windows out of the way (PRNUX_PANEL_FIX=0 turns that off).
+# moves empty popup windows out of the way (PRNUX_PANEL_FIX=0 turns that off). Wine loads premierenux_drop.so, which lets a
+# dialog that Premiere opens for dropped files take clicks and keys (PRNUX_DROP_FIX=0 leaves it out).
 #
 #   launch_premiere.sh [SECONDS]    stop Premiere after SECONDS (default 0: no limit)
 set -u
@@ -66,12 +67,24 @@ if command -v python3 > /dev/null 2>&1; then
         > "$LOGD/settings.log" 2>&1 || true
 fi
 
+# Wine's X11 driver hands dropped files to Premiere while it handles the drop message, and until that returns the thread
+# reads no X events: a dialog opened for the drop ("File Import Failure") takes no input and Premiere stops responding.
+# premierenux_drop.so (x11-drop/ in the repository) lets the dialog read X events. ld.so splits LD_PRELOAD at spaces.
+PRELOAD=${LD_PRELOAD:-}
+DROP_LIB="$PRNUX_HOME/lib/premierenux_drop.so"
+if [ "${PRNUX_DROP_FIX:-1}" = 1 ] && [ -f "$DROP_LIB" ]; then
+    case "$DROP_LIB" in
+        *[[:space:]:]*) echo "premierenux_drop.so is left out: LD_PRELOAD cannot hold the path $DROP_LIB" >&2 ;;
+        *) PRELOAD="$DROP_LIB${PRELOAD:+:$PRELOAD}" ;;
+    esac
+fi
+
 cd "$PP_DIR" || exit 1
 if [ "$SECS" -gt 0 ]; then
-    timeout -s TERM "$SECS" wine "Adobe Premiere Pro.exe" > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null
+    LD_PRELOAD=$PRELOAD timeout -s TERM "$SECS" wine "Adobe Premiere Pro.exe" > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null
     rc=$?
 else
-    wine "Adobe Premiere Pro.exe" > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null &
+    LD_PRELOAD=$PRELOAD wine "Adobe Premiere Pro.exe" > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null &
     premiere_pid=$!
     panel_pid=
     if [ -n "${DISPLAY:-}" ] && [ "${PRNUX_PANEL_FIX:-1}" = 1 ] && python3 -c 'import Xlib' > /dev/null 2>&1; then

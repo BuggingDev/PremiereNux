@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PremiereNux contributors
 # One-command installer: asks first (where the Windows files are), shows the plan, then installs without further input:
-# system packages, Wine runner, GPU driver parts, Wine prefix, DXVK, vkd3d-proton, the JSON shim and
+# system packages, Wine runner, GPU driver parts, Wine prefix, DXVK, vkd3d-proton, the JSON shim, the drop library and
 # Premiere Pro 2024 or 2026. Safe to run again: finished parts are skipped. Parts of the procedure (Wine runner, dzn, DXVK,
 # vkd3d-proton, nvidia-libs, the package tables) are those of NuxFX's installer (Copyright (C) 2026 NuxFX contributors,
 # GPL-3.0-or-later).
@@ -225,13 +225,14 @@ if [ "$PACKAGES" = 1 ] && [ "$MAPS" -lt 1048576 ] 2> /dev/null; then RAISE_MAPS=
 head1 "Plan"
 say "  Install folder    $PRNUX_HOME"
 say "  Premiere Pro      $PP_SRC  ($(du -sh "$PP_SRC" 2> /dev/null | cut -f1))"
-say "  System packages   $([ "$PACKAGES" = 1 ] && echo "Wine libraries, fonts (sudo)" || echo skipped)"
+say "  System packages   $([ "$PACKAGES" = 1 ] && echo "Wine libraries, fonts, python3, a C compiler (sudo)" || echo skipped)"
 say "  Memory mappings   vm.max_map_count $MAPS$([ "$RAISE_MAPS" = 1 ] && echo ", raised to 1048576 (sudo, /etc/sysctl.d/99-premierenux.conf)" || echo ", left alone")"
 say "  Wine runner       $WINE_VER (Wine TkG staging, checked by SHA-256)"
 say "  dzn + OpenGL      $([ "$DZN" = 1 ] && echo "Mesa 25.2.8 prebuilt packages of NuxFX" || echo skipped)"
 say "  DXVK / vkd3d      3.0.1 / 3.0.1"
 say "  CUDA bridge       $([ "$CUDA" = 1 ] && echo "nvidia-libs 1.0.2" || echo "off (Premiere renders in software; --cuda for its CUDA renderer on an NVIDIA GPU)")"
 say "  WinRT JSON shim   winrt-json/ (Premiere needs IMap<HSTRING, IJsonValue> on JsonObject)"
+say "  Drop library      x11-drop/, built here (a dialog opened for dropped files takes no input without it)"
 [ "$PP_MAJOR" -ge 25 ] && say "  Object Mask       $([ -n "$ML_SRC" ] && echo "models from $ML_SRC ($(du -sh "$ML_SRC" 2> /dev/null | cut -f1))" || echo "models not found in the Windows files")"
 [ "$DRY" = 1 ] && { say; say "dry run: nothing changed"; exit 0; }
 # the wineserver of a running Premiere would keep "waiting for the wineserver" below from ever finishing
@@ -245,7 +246,7 @@ ask_yn "Start the installation?" y || { say "cancelled"; exit 1; }
 mkdir -p "$PRNUX_HOME/downloads" "$PRNUX_LOG_DIR"
 LOG="$PRNUX_LOG_DIR/install_$(date +%Y%m%d_%H%M%S).log"
 say "  log: $LOG"
-STEP=0; TOTAL=15
+STEP=0; TOTAL=16
 step() { STEP=$((STEP + 1)); head1 "[$STEP/$TOTAL] $*"; }
 
 # run DESCRIPTION CMD...: output goes to the log; on failure the tail is shown (stdin is closed, the log is capped)
@@ -295,7 +296,7 @@ noninteractive() {
 
 step "System packages"
 if [ "$PACKAGES" = 1 ]; then
-    BASE=(git curl tar gzip xz zstd cabextract pkg-config awk procps which rsync vulkan-loader fontconfig pactl python3 python3-xlib)
+    BASE=(git curl tar gzip xz zstd cabextract pkg-config awk procps which rsync vulkan-loader fontconfig pactl python3 python3-xlib gcc)
     WINE_LIBS=$(prnux_libs_missing "$PRNUX_WINE_SONAMES" | tr '\n' ' ')
     MESA_LIBS=""
     [ "$DZN" = 1 ] && MESA_LIBS=$(prnux_libs_missing "$PRNUX_MESA_SONAMES" | tr '\n' ' ')
@@ -303,6 +304,8 @@ if [ "$PACKAGES" = 1 ]; then
     for t in git curl tar gzip xz zstd cabextract awk pgrep which rsync fc-list pactl python3; do have "$t" || MISSING_ANY=1; done
     # the launcher's window helper (scripts/premiere_panels.py) talks to X through python-xlib
     python3 -c 'import Xlib' > /dev/null 2>&1 || MISSING_ANY=1
+    # the drop library (x11-drop/) is built with the C compiler
+    have cc || have gcc || have clang || MISSING_ANY=1
     prnux_have_lib libvulkan.so.1 || MISSING_ANY=1
     [ -n "$WINE_LIBS$MESA_LIBS" ] && MISSING_ANY=1
     # shellcheck disable=SC2206
@@ -592,6 +595,17 @@ Name=Use software rendering
 Exec=/usr/bin/env PRNUX_DISABLE_CUDA=1 "$PRNUX_HOME/scripts/launch_premiere.sh"
 EOF
 good "menu entry: $APPS/premierenux.desktop"
+
+step "Drop library"
+# Wine's X11 driver hands dropped files to Premiere inside its handler of the drop message; a dialog that Premiere opens
+# there takes no input without this library (x11-drop/premierenux_drop.c). The launcher loads it with LD_PRELOAD.
+DROP_LIB="$PRNUX_HOME/lib/premierenux_drop.so"
+if have cc || have gcc || have clang; then
+    soft "building premierenux_drop.so" bash "$HERE/x11-drop/build.sh" "$DROP_LIB"
+else
+    note "no C compiler: a dialog that Premiere opens for dropped files will take no input ($(prnux_pkg_hint gcc))"
+fi
+case "$DROP_LIB" in *[[:space:]:]*) note "the launcher cannot load $DROP_LIB: LD_PRELOAD splits paths at spaces and colons" ;; esac
 
 step "Audio"
 # Without a sound output Wine reports no device and Premiere stops at a modal box "No output device is available".

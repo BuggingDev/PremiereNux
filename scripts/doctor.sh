@@ -21,6 +21,14 @@ sec "Wine"
 if [ -x "$WINE_BIN_DIR/wine" ]; then ok "runner: $("$WINE_BIN_DIR/wine" --version 2> /dev/null)"; else warn "no runner in $WINE_BIN_DIR (run install.sh)"; fi
 if [ -f "$WINEPREFIX/system.reg" ]; then ok "prefix: $WINEPREFIX"; else warn "no prefix in $WINEPREFIX"; fi
 [ -f "$WINEPREFIX/drive_c/windows/system32/premierenux_json.dll" ] && ok "JSON shim installed" || warn "JSON shim missing: Premiere shows empty windows"
+DROP_LIB="$PRNUX_HOME/lib/premierenux_drop.so"
+if [ ! -f "$DROP_LIB" ]; then warn "drop library missing: a dialog that Premiere opens for dropped files takes no input (install.sh builds it with a C compiler)"
+elif [ "${PRNUX_DROP_FIX:-1}" = 0 ]; then warn "PRNUX_DROP_FIX=0: the drop library is left out"
+else case "$DROP_LIB" in
+         *[[:space:]:]*) warn "the launcher cannot load $DROP_LIB: LD_PRELOAD splits paths at spaces and colons" ;;
+         *) ok "drop library: a dialog that Premiere opens for dropped files takes input" ;;
+     esac
+fi
 
 sec "Premiere Pro"
 if [ -f "$PP_DIR/Adobe Premiere Pro.exe" ]; then
@@ -85,6 +93,7 @@ if [ -n "$LAST" ] && [ -d "$LAST" ]; then
     [ -f "$LAST/audio.log" ] && printf '  audio:    %s\n' "$(sed 's/^audio: //' "$LAST/audio.log" | head -n 1)"
     [ -s "$LAST/settings.log" ] && sed 's/^/  settings: /' "$LAST/settings.log" | head -n 6
     [ -f "$LAST/panels.log" ] && printf '  windows:  %s empty popup window(s) moved behind Premiere\n' "$(grep -c '^Lowering' "$LAST/panels.log")"
+    grep -a '^premierenux_drop: ' "$LAST/err.log" 2> /dev/null | sort -u | sed 's/^premierenux_drop: /  drop:     /' | head -n 3
     for pat in 'Initialization Failure' 'c0000005' 'invalid map' 'E_NOINTERFACE'; do
         n=$(grep -ac "$pat" "$LAST/err.log" 2> /dev/null || true)
         [ "${n:-0}" -gt 0 ] && warn "err.log mentions '$pat' $n time(s)"

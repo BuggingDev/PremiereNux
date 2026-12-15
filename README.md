@@ -118,6 +118,16 @@ its clicks. One that stays black for more than a second while the main window ha
 window. `PRNUX_PANEL_FIX=0` turns this off. Both scripts need `python3`; the window helper also needs python-xlib (the
 installer adds both).
 
+Files dropped on Premiere from a file manager arrive through Wine's X11 driver, which calls Premiere's drop handler while
+it is still handling the drop message; until the handler returns, that thread reads no X events. A dialog that Premiere
+opens for the drop, such as *File Import Failure* for a format it cannot import (a WebM, for example) or *Import
+Project* for a dropped project, then takes no clicks or keys and does not answer the window manager's ping: KDE marks it
+"Not Responding" and offers to kill Premiere. The launcher loads `premierenux_drop.so` with `LD_PRELOAD` (the installer
+builds it from `x11-drop/` with the system's C compiler); for the length of the drop it lets that thread read X events
+again. Checked with 26.5.2 and drops on the Project panel sent the way a file manager sends them (XDND): the dialogs
+answer the ping within 5 ms instead of not at all, *File Import Failure* closes with OK or Enter, the choices of *Import
+Project* work, and dropped MP4 files import as before. `PRNUX_DROP_FIX=0` leaves the library out.
+
 Right-click the application menu entry to try a 10, 20 or 40 ms PulseAudio buffer request. Try 20 ms if audio breaks
 up, and 40 ms if it still breaks up while the CPU is busy (a build in the background, for example). Actual playback
 latency depends on the audio server and hardware. The normal launch keeps the server's default. Checked on the
@@ -139,8 +149,8 @@ its name in the prefix, because Premiere's own data holds that path). A later in
 menu entry and `launch_premiere.sh` to it; `PP_DIR=<folder in the prefix> launch_premiere.sh` starts the other one.
 
 Requirements: x86_64 Linux with a Vulkan 1.3 capable GPU driver, an X11 or XWayland session, a sound server (PipeWire
-with `pipewire-pulse`, or PulseAudio), `sudo`, `curl`, `git`. The installer adds `python3` and python-xlib for the
-launcher when they are missing.
+with `pipewire-pulse`, or PulseAudio), `sudo`, `curl`, `git`. The installer adds `python3`, python-xlib and a C
+compiler (`gcc`) for the launcher when they are missing.
 
 If something goes wrong, `~/.local/share/premierenux/scripts/doctor.sh` prints what a bug report needs (installation,
 Wine, graphics route, sound server, fonts, last run); it changes nothing. `scripts/uninstall.sh` removes the install
@@ -189,6 +199,7 @@ Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-pac
 | Premiere Pro 2024 or 2026 | copied into the prefix |
 | Audio check | looks for a sound server that answers and tells you when there is none (see Notes) |
 | `python3`, python-xlib | the launcher's settings for Premiere 2026 and its window helper (see *Premiere Pro 2026 launch options*) |
+| `x11-drop/premierenux_drop.so`, built with the system's C compiler (`gcc`) | without it a dialog that Premiere opens for dropped files takes no input, and Premiere stops responding (see *Premiere Pro 2026 launch options*) |
 
 ## Notes
 
@@ -223,6 +234,8 @@ Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-pac
   other Wine debug channels work with `launch_premiere.sh`.
 - `winrt-json/build.sh` rebuilds the shim (needs the MinGW-w64 cross compiler); `winrt-json/test_json.c` is its
   self-test (`wine test_json.exe`).
+- `x11-drop/build.sh` rebuilds the drop library; `tests/x11_drop.sh` checks it without Wine, against stand-ins for
+  Wine's `win32u.so` and `libX11.so.6`.
 
 ## Credits and license
 
@@ -232,6 +245,7 @@ from its `install.sh` and `common.sh`. Wine, Wine-TkG (Kron4ek's builds), Mesa, 
 winetricks are by their authors, see [NOTICE](NOTICE).
 
 PremiereNux is free software under the GNU General Public License, version 3 or later ([LICENSE](LICENSE)); the
-JSON shim in `winrt-json/` is under the LGPL 2.1 or later because it derives from Wine.
+JSON shim in `winrt-json/` is under the LGPL 2.1 or later because it derives from Wine, and so is the drop library in
+`x11-drop/`, which Wine loads and which follows Wine's internal layout ([LGPL text](winrt-json/LICENSE-LGPL-2.1.txt)).
 Adobe and Premiere Pro are trademarks of Adobe. PremiereNux is not affiliated with Adobe. Running Premiere Pro
 requires your own licence from Adobe.
