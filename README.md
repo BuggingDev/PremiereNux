@@ -93,6 +93,12 @@ On a Turkish desktop, Premiere 26.5.2 reached the welcome screen after a restart
 `en_US.UTF-8` following a `MissingFonts` startup failure. The launcher applies this
 workaround for `tr_TR` when the English locale is installed. It affects only the Wine session.
 
+Wine reports Windows 10, which Premiere 2026 no longer supports, so its *System Compatibility
+Report* opened at every start and waited for a click. The launcher turns that start-up dialog
+off with Premiere's own setting (`show_issues_at_startup` in `SCRPriorState.json`, which Premiere
+writes after its first start, so the dialog shows once); the report stays behind the warning
+icon in the header. `PRNUX_SCR_DIALOG=1` keeps the dialog.
+
 Right-click the application menu entry to try a 10 or 20 ms PulseAudio buffer request
 with a DXGI frame latency limit of one. Try 20 ms if audio breaks up. Actual playback
 latency depends on the audio server and hardware. The normal launch keeps its defaults.
