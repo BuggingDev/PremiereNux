@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PremiereNux contributors
+"""Settings that Premiere Pro needs under Wine. launch_premiere.sh runs this before each start.
+
+    premiere_settings.py USER_DIR VERSION
+
+USER_DIR is the Windows user folder in the prefix (drive_c/users/<name>), VERSION the name of Premiere's settings
+folders (26.0 for Premiere Pro 2026; empty when unknown). A setting is written only when it differs, so a second run
+changes nothing. A file that does not exist yet is created with these settings alone; Premiere adds its own entries
+when it saves it. The settings were checked with Premiere Pro 26.5.2; an older version gets only the start-up report
+setting, in a file that Premiere has written. Prints one line per change.
+
+    PRNUX_PREMIERE_SETTINGS=0   leaves the Debug Database and the preferences alone
+    PRNUX_SCR_DIALOG=1          keeps the System Compatibility Report at start
+"""
+import glob
+import json
+import os
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+# Debug Database entries (checked with Premiere Pro 26.5.2): name, value, Premiere's own default
+DEBUG = [
+    # With the CUDA renderer the Program monitor stays white or black on the DirectX display path. These three draw
+    # the monitors another way; the renderer stays "Mercury Playback Engine GPU Acceleration (CUDA)".
+    ('DS.DisableDirectXDisplay', 'true', 'false'),
+    ('Player.DirectXAcceleratedRenderer', 'false', 'true'),
+    ('GF.DisableAcceleratedDisplay', 'true', 'false'),
+    # Panels are drawn completely after a change, and soon after a resize (Premiere waits 250 ms).
+    ('DS.ForceDrawingSessionSync', 'true', 'false'),
+    ('Player.RedrawAfterResizeDelayMs', '25', '250'),
+    # The points of pen, ellipse and rectangle masks are drawn in the Program monitor and can be dragged.
+    ('NewMasking.ForceSoftwareMode', 'true', 'false'),
+]
+
+# Preferences: the interface drawn by the GPU leaves panels black and puts labels of Effect Controls on top of each
+# other ("Unassigned Masks" over "Motion"), so the interface is drawn by the CPU. Video stays on the GPU.
+GPU_UI = 'MZ.Prefs.UseGpuAcceleration'
+# Premiere's audio class under Wine is MME, whose own latency default is 200 ms. 30 ms played without a gap.
+AUDIO = 'App.Prefs.AudioHardwareSetup'
+MME_DEFAULT, MME_LATENCY = 200, 30
+AUDIO_SETUP = {
+    'abe.io.audio.classes': [
+        {'abe.io.audio.asio.inputdevicename': '', 'abe.io.audio.asio.inputdeviceuid': '',
+         'abe.io.audio.asio.ioblocksize': 512, 'abe.io.audio.asio.masterdevice': False,
+         'abe.io.audio.asio.max.ioblocksize': 0, 'abe.io.audio.asio.min.ioblocksize': 0,
+         'abe.io.audio.asio.outputdevicename': '', 'abe.io.audio.asio.outputdeviceuid': '',
+         'abe.io.audio.asio.samplerate': 44100, 'abe.io.audio.asio.srvalue': [],
+         'abe.io.audio.class.default': False, 'abe.io.audio.class.id': 1634953583},
+        {'abe.io.audio.class.default': True, 'abe.io.audio.class.id': 1835885856,
+         'abe.io.audio.mme.inputdevicename': '', 'abe.io.audio.mme.inputdeviceuid': '22222222-2222-2222-2222-22222222',
+         'abe.io.audio.mme.latency': MME_LATENCY, 'abe.io.audio.mme.masterdevice': False,
+         'abe.io.audio.mme.outputdevicename': 'System Default - Speakers (PulseAudio Output)',
+         'abe.io.audio.mme.outputdeviceuid': '11111111-1111-1111-1111-11111111', 'abe.io.audio.mme.samplerate': 48000},
+    ],
+    'abe.io.audio.outputonly': False,
+    'abe.io.audio.userdata': {
+        'abe.io.audio.DefaultDeviceClassID': {'type': 'std::uint32_t', 'value': 1835885856},
+        'abe.io.audio.UseDocumentSamplerate': {'type': 'bool', 'value': False},
+    },
+}
+# The frame of a preferences file as Premiere Pro 26 writes it
+NEW_PREFS = ('<?xml version="1.0" encoding="UTF-8"?>\n<PremiereData Version="3">\n\t<Preferences ObjectRef="1"/>\n'
+             '\t<Preferences ObjectID="1" ClassID="f06902ec-e637-4744-a586-c26202143e36" Version="30">\n'
+             '\t\t<Properties Version="1">\n\t\t</Properties>\n\t</Preferences>\n</PremiereData>\n').encode()
+PROPERTIES = b'<Properties Version="1">'
+
+
+def guarded(step, path):
+    """Runs step(path); a file that cannot be read or written is left as it is."""
+    try:
+        step(path)
+    except (OSError, ValueError, SyntaxError) as e:  # JSON errors are ValueErrors, XML ones SyntaxErrors
+        print('left as is: %s (%s)' % (path, e))
+
+
+def write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.tmp', 'wb') as f:
+        f.write(data)
+    os.replace(path + '.tmp', path)
+
+
+def debug_database(path):
+    want = {name: value for name, value, _ in DEBUG}
+    try:
+        with open(path, 'rb') as f:
+            text = f.read().decode('utf-8', 'surrogateescape')
+    except FileNotFoundError:
+        text = None
+    if text is None:
+        write(path, ''.join('%s\t%s\t%s\r\n' % row for row in DEBUG).encode())
+        print('created %s: %s' % (path, ', '.join('%s=%s' % (n, v) for n, v, _ in DEBUG)))
+        return
+    nl = '\r\r\n' if '\r\r\n' in text else '\r\n' if '\r\n' in text else '\n'
+    lines, seen, changed = text.split('\n'), set(), []
+    for i, line in enumerate(lines):
+        body = line.rstrip('\r')
+        cols = body.split('\t')
+        if cols[0] in want and len(cols) >= 2:
+            seen.add(cols[0])
+            if cols[1] != want[cols[0]]:
+                cols[1] = want[cols[0]]
+                lines[i] = '\t'.join(cols) + line[len(body):]
+                changed.append(cols[0])
+    text = '\n'.join(lines)
+    missing = [row for row in DEBUG if row[0] not in seen]
+    if missing:
+        if text and not text.endswith('\n'):
+            text += nl
+        text += ''.join('%s\t%s\t%s%s' % (row + (nl,)) for row in missing)
+    if changed or missing:
+        write(path, text.encode('utf-8', 'surrogateescape'))
+        print('%s: %s' % (path, ', '.join('%s=%s' % (n, want[n]) for n in changed + [row[0] for row in missing])))
+
+
+def xml_text(value):
+    return value.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+
+
+def set_property(data, name, value):
+    """Returns data with <name>value</name> in the preferences' property list (added when it is missing)."""
+    tag = re.escape(name.encode())
+    element = b'<%s>%s</%s>' % (name.encode(), value, name.encode())
+    m = re.search(rb'<' + tag + rb'>([^<]*)</' + tag + rb'>', data)
+    if m:
+        return data if m.group(1) == value else data[:m.start()] + element + data[m.end():]
+    at = data.find(PROPERTIES)
+    if at < 0:
+        raise ValueError('no <Properties Version="1"> in the preferences')
+    at += len(PROPERTIES)
+    return data[:at] + b'\n\t\t\t' + element + data[at:]
+
+
+def preferences_file(path):
+    try:
+        with open(path, 'rb') as f:
+            data = f.read()
+    except FileNotFoundError:
+        data = None
+    new = NEW_PREFS if data is None else data
+    done = []
+    old, new = new, set_property(new, GPU_UI, b'false')
+    if new != old:
+        done.append(GPU_UI + '=false')
+    m = re.search(rb'<App\.Prefs\.AudioHardwareSetup>([^<]*)</App\.Prefs\.AudioHardwareSetup>', new)
+    if m:
+        raw = m.group(1).decode('utf-8').replace('&lt;', '<').replace('&gt;', '>').replace('&quot;', '"')
+        setup = json.loads(raw.replace('&apos;', "'").replace('&amp;', '&'))
+        mme = [c for c in setup.get('abe.io.audio.classes', []) if c.get('abe.io.audio.mme.latency') == MME_DEFAULT]
+        for c in mme:
+            c['abe.io.audio.mme.latency'] = MME_LATENCY
+        if mme:
+            new = set_property(new, AUDIO, xml_text(json.dumps(setup, separators=(',', ':'), ensure_ascii=False)).encode())
+            done.append('MME latency %d ms' % MME_LATENCY)
+    else:
+        new = set_property(new, AUDIO, xml_text(json.dumps(AUDIO_SETUP, separators=(',', ':'))).encode())
+        done.append('MME output at %d ms' % MME_LATENCY)
+    if new == data:
+        return
+    ET.fromstring(new)  # still well-formed, or nothing is written
+    write(path, new)
+    print('%s %s: %s' % ('created' if data is None else 'updated', path, ', '.join(done)))
+
+
+def preferences(folder, user):
+    # Premiere keeps its preferences in Profile-<Windows user>; other profiles (a Creative Cloud one) only when it has them
+    name = 'Adobe Premiere Pro Prefs'
+    own = os.path.join(folder, 'Profile-' + user, name)
+    for path in [own] + sorted(set(glob.glob(os.path.join(folder, 'Profile-*', name))) - {own}):
+        guarded(preferences_file, path)
+
+
+def no_startup_report(path, create):
+    # Premiere ignores (and replaces) a state without the two entries of its own, so a new file gets them empty
+    try:
+        with open(path, encoding='utf-8') as f:
+            state = json.load(f)
+    except FileNotFoundError:
+        if not create:
+            return
+        state = {}
+    if not isinstance(state, dict):
+        return
+    new = dict(state)
+    new.setdefault('last_match_job', '')
+    new.setdefault('warn_matches', [])
+    new['show_issues_at_startup'] = False
+    if new == state:
+        return
+    state = new
+    write(path, json.dumps(state, separators=(',', ':')).encode())
+    print('%s: show_issues_at_startup=false' % path)
+
+
+def main():
+    user_dir, version = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else ''
+    roaming = os.path.join(user_dir, 'AppData', 'Roaming', 'Adobe', 'Premiere Pro')
+    major = version.split('.')[0]
+    checked = major.isdigit() and int(major) >= 26  # the versions these settings were checked with
+    if os.environ.get('PRNUX_SCR_DIALOG', '0') != '1':
+        # before the first start of a checked version the file is created, so that the report does not show even once
+        for folder in [os.path.join(roaming, version)] if version else glob.glob(os.path.join(roaming, '*', '')):
+            guarded(lambda path: no_startup_report(path, checked), os.path.join(folder, 'SCRPriorState.json'))
+    if os.environ.get('PRNUX_PREMIERE_SETTINGS', '1') != '0' and checked:
+        guarded(debug_database, os.path.join(roaming, version, 'Debug Database.txt'))
+        preferences(os.path.join(user_dir, 'Documents', 'Adobe', 'Premiere Pro', version),
+                    os.path.basename(os.path.normpath(user_dir)))
+
+
+if __name__ == '__main__':
+    main()

@@ -230,7 +230,7 @@ say "  Memory mappings   vm.max_map_count $MAPS$([ "$RAISE_MAPS" = 1 ] && echo "
 say "  Wine runner       $WINE_VER (Wine TkG staging, checked by SHA-256)"
 say "  dzn + OpenGL      $([ "$DZN" = 1 ] && echo "Mesa 25.2.8 prebuilt packages of NuxFX" || echo skipped)"
 say "  DXVK / vkd3d      3.0.1 / 3.0.1"
-say "  CUDA bridge       $([ "$CUDA" = 1 ] && echo "nvidia-libs 1.0.2" || echo "off (Premiere renders in software; --cuda to try the GPU renderer)")"
+say "  CUDA bridge       $([ "$CUDA" = 1 ] && echo "nvidia-libs 1.0.2" || echo "off (Premiere renders in software; --cuda for its CUDA renderer on an NVIDIA GPU)")"
 say "  WinRT JSON shim   winrt-json/ (Premiere needs IMap<HSTRING, IJsonValue> on JsonObject)"
 [ "$PP_MAJOR" -ge 25 ] && say "  Object Mask       $([ -n "$ML_SRC" ] && echo "models from $ML_SRC ($(du -sh "$ML_SRC" 2> /dev/null | cut -f1))" || echo "models not found in the Windows files")"
 [ "$DRY" = 1 ] && { say; say "dry run: nothing changed"; exit 0; }
@@ -295,12 +295,14 @@ noninteractive() {
 
 step "System packages"
 if [ "$PACKAGES" = 1 ]; then
-    BASE=(git curl tar gzip xz zstd cabextract pkg-config awk procps which rsync vulkan-loader fontconfig pactl)
+    BASE=(git curl tar gzip xz zstd cabextract pkg-config awk procps which rsync vulkan-loader fontconfig pactl python3 python3-xlib)
     WINE_LIBS=$(prnux_libs_missing "$PRNUX_WINE_SONAMES" | tr '\n' ' ')
     MESA_LIBS=""
     [ "$DZN" = 1 ] && MESA_LIBS=$(prnux_libs_missing "$PRNUX_MESA_SONAMES" | tr '\n' ' ')
     MISSING_ANY=0
-    for t in git curl tar gzip xz zstd cabextract awk pgrep which rsync fc-list pactl; do have "$t" || MISSING_ANY=1; done
+    for t in git curl tar gzip xz zstd cabextract awk pgrep which rsync fc-list pactl python3; do have "$t" || MISSING_ANY=1; done
+    # the launcher's window helper (scripts/premiere_panels.py) talks to X through python-xlib
+    python3 -c 'import Xlib' > /dev/null 2>&1 || MISSING_ANY=1
     prnux_have_lib libvulkan.so.1 || MISSING_ANY=1
     [ -n "$WINE_LIBS$MESA_LIBS" ] && MISSING_ANY=1
     # shellcheck disable=SC2206
@@ -417,7 +419,8 @@ for kv in "PRNUX_HOME=$PRNUX_HOME" "WINE_BIN_DIR=$WINE_BIN_DIR" "WINEPREFIX=$WIN
     sed -i "/^${kv%%=*}=/d" "$PRNUX_CONFIG"
     printf '%s\n' "$kv" >> "$PRNUX_CONFIG"
 done
-# With the CUDA bridge visible Premiere picks its GPU renderer, and the Program monitor stays blank (white or black)
+# With the CUDA bridge visible Premiere picks its CUDA renderer. Its Program monitor stays blank (white or black) on the
+# DirectX display path, which the launcher turns off for Premiere Pro 2026 (scripts/premiere_settings.py).
 sed -i '/^PRNUX_DISABLE_CUDA=/d' "$PRNUX_CONFIG"
 [ "$CUDA" = 1 ] || echo "PRNUX_DISABLE_CUDA=1" >> "$PRNUX_CONFIG"
 
@@ -556,8 +559,8 @@ chmod -R u+rwX,go+rX "$PP_DIR" 2> /dev/null || true
 
 step "Scripts and menu entry"
 mkdir -p "$PRNUX_HOME/scripts"
-cp "$HERE"/scripts/*.sh "$PRNUX_HOME/scripts/"
-chmod 755 "$PRNUX_HOME"/scripts/*.sh
+cp "$HERE"/scripts/*.sh "$HERE"/scripts/*.py "$PRNUX_HOME/scripts/"
+chmod 755 "$PRNUX_HOME"/scripts/*.sh "$PRNUX_HOME"/scripts/*.py
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 mkdir -p "$APPS"
 cat > "$APPS/premierenux.desktop" <<EOF
@@ -574,15 +577,15 @@ Actions=LowLatency;Buffered;Steady;CPU;
 
 [Desktop Action LowLatency]
 Name=Try 10 ms audio latency
-Exec=/usr/bin/env PULSE_LATENCY_MSEC=10 "DXVK_CONFIG=dxgi.maxFrameLatency = 1" "$PRNUX_HOME/scripts/launch_premiere.sh"
+Exec=/usr/bin/env PULSE_LATENCY_MSEC=10 "$PRNUX_HOME/scripts/launch_premiere.sh"
 
 [Desktop Action Buffered]
 Name=Try 20 ms audio latency
-Exec=/usr/bin/env PULSE_LATENCY_MSEC=20 "DXVK_CONFIG=dxgi.maxFrameLatency = 1" "$PRNUX_HOME/scripts/launch_premiere.sh"
+Exec=/usr/bin/env PULSE_LATENCY_MSEC=20 "$PRNUX_HOME/scripts/launch_premiere.sh"
 
 [Desktop Action Steady]
 Name=Try 40 ms audio latency (busy CPU)
-Exec=/usr/bin/env PULSE_LATENCY_MSEC=40 "DXVK_CONFIG=dxgi.maxFrameLatency = 1" "$PRNUX_HOME/scripts/launch_premiere.sh"
+Exec=/usr/bin/env PULSE_LATENCY_MSEC=40 "$PRNUX_HOME/scripts/launch_premiere.sh"
 
 [Desktop Action CPU]
 Name=Use software rendering

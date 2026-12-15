@@ -93,24 +93,44 @@ On a Turkish desktop, Premiere 26.5.2 reached the welcome screen after a restart
 `en_US.UTF-8` following a `MissingFonts` startup failure. The launcher applies this
 workaround for `tr_TR` when the English locale is installed. It affects only the Wine session.
 
-Wine reports Windows 10, which Premiere 2026 no longer supports, so its *System Compatibility
-Report* opened at every start and waited for a click. The launcher turns that start-up dialog
-off with Premiere's own setting (`show_issues_at_startup` in `SCRPriorState.json`, which Premiere
-writes after its first start, so the dialog shows once); the report stays behind the warning
-icon in the header. `PRNUX_SCR_DIALOG=1` keeps the dialog.
+Before each start the launcher runs `scripts/premiere_settings.py`, which writes what Premiere Pro 2026 needs under
+Wine. Each setting was checked with 26.5.2 on an RTX 4060 Ti, with the CUDA renderer, on a new profile (before the
+first start) and on a used one:
 
-Right-click the application menu entry to try a 10, 20 or 40 ms PulseAudio buffer request
-with a DXGI frame latency limit of one. Try 20 ms if audio breaks up, and 40 ms if it still
-breaks up while the CPU is busy (a build in the background, for example). Actual playback
-latency depends on the audio server and hardware. The normal launch keeps its defaults.
-Checked on the RTX 4060 Ti host by recording the output sink's monitor during 15 s of a test
-tone: with an idle CPU 20 and 40 ms played without a gap; with Premiere held on four cores
-that also ran four busy loops, 20 ms left 10–36 ms of gaps per run and 40 ms none (three runs
-each).
+| Setting | File | Without it |
+|---|---|---|
+| `DS.DisableDirectXDisplay true`, `Player.DirectXAcceleratedRenderer false`, `GF.DisableAcceleratedDisplay true` | `Debug Database.txt` | with the CUDA renderer the Program monitor stays white or black |
+| `DS.ForceDrawingSessionSync true`, `Player.RedrawAfterResizeDelayMs 25` (Premiere's default 250) | `Debug Database.txt` | parts of panels stay undrawn after a change or a resize |
+| `NewMasking.ForceSoftwareMode true` | `Debug Database.txt` | the points of pen, ellipse and rectangle masks are not drawn, so a mask cannot be edited in the Program monitor |
+| `MZ.Prefs.UseGpuAcceleration false` (the interface is drawn by the CPU; video stays on the GPU) | `Adobe Premiere Pro Prefs` | panels stay black, and labels of Effect Controls overlap ("Unassigned Masks" over "Motion") |
+| MME output latency 30 ms (*Audio Hardware*), while it is Premiere's default of 200 ms | `Adobe Premiere Pro Prefs` | Premiere buffers 200 ms of sound on top of the sound server's buffer |
+| `show_issues_at_startup false` | `SCRPriorState.json` | the *System Compatibility Report* waits for a click at every start (Wine reports Windows 10, which Premiere 2026 no longer supports); the report stays behind the warning icon in the header |
 
-With `--cuda`, Premiere loaded the CUDA bridge and GPUSniffer detected an RTX 4060 Ti.
-Timeline playback and export were not verified on this setup. If the Program monitor is
-blank, close Premiere and choose **Use software rendering** from the same menu.
+A setting is written only when it differs, and Premiere keeps the values when it saves these files. Another latency
+chosen in *Audio Hardware* stays. `PRNUX_PREMIERE_SETTINGS=0` leaves the Debug Database and the preferences alone,
+`PRNUX_SCR_DIALOG=1` keeps the report at start. Older versions of Premiere get only the report setting, and only once
+Premiere has written its own `SCRPriorState.json`. The launcher also sets `DXVK_CONFIG` to one queued frame, no wait
+for the vertical blank and the NVIDIA GPU reported as itself; a `DXVK_CONFIG` of your own replaces it.
+
+Beside Premiere, `scripts/premiere_panels.py` watches for the popup windows that Wine leaves behind as black boxes
+after a menu or a tool flyout closes (`OS_PopupWindow`, `Uploading File...`); they hide part of the interface and take
+its clicks. One that stays black for more than a second while the main window has the focus is moved behind the main
+window. `PRNUX_PANEL_FIX=0` turns this off. Both scripts need `python3`; the window helper also needs python-xlib (the
+installer adds both).
+
+Right-click the application menu entry to try a 10, 20 or 40 ms PulseAudio buffer request. Try 20 ms if audio breaks
+up, and 40 ms if it still breaks up while the CPU is busy (a build in the background, for example). Actual playback
+latency depends on the audio server and hardware. The normal launch keeps the server's default. Checked on the
+RTX 4060 Ti host by recording the output sink's monitor during 15 s of a test tone: with an idle CPU 20 and 40 ms
+played without a gap; with Premiere held on four cores that also ran four busy loops, 20 ms left 10–36 ms of gaps per
+run and 40 ms none (three runs each). On a busy desktop (a chat client starting, a screen recorder, a coding agent,
+19 GB in swap) 20 ms left 13 gaps (252 ms) in 14 s, 40 ms none; a buffer does not cover the stalls of a host that
+swaps (one of 1.5 s in a second 40 ms run).
+
+With `--cuda`, Premiere 2026 uses *Mercury Playback Engine GPU Acceleration (CUDA)*. Checked with 26.5.2 on the
+RTX 4060 Ti: the Program monitor plays, pen masks show their points and follow a dragged point, Object Mask tracks,
+and the export holds the masks, with the software encoder and with NVENC. If the Program monitor is blank anyway,
+close Premiere and choose **Use software rendering** from the same menu.
 
 Start Premiere with its menu entry or `~/.local/share/premierenux/scripts/launch_premiere.sh`. With several Premiere
 versions on the Windows side the installer takes the 2024 one; for 2026 run
@@ -119,7 +139,8 @@ its name in the prefix, because Premiere's own data holds that path). A later in
 menu entry and `launch_premiere.sh` to it; `PP_DIR=<folder in the prefix> launch_premiere.sh` starts the other one.
 
 Requirements: x86_64 Linux with a Vulkan 1.3 capable GPU driver, an X11 or XWayland session, a sound server (PipeWire
-with `pipewire-pulse`, or PulseAudio), `sudo`, `curl`, `git`.
+with `pipewire-pulse`, or PulseAudio), `sudo`, `curl`, `git`. The installer adds `python3` and python-xlib for the
+launcher when they are missing.
 
 If something goes wrong, `~/.local/share/premierenux/scripts/doctor.sh` prints what a bug report needs (installation,
 Wine, graphics route, sound server, fonts, last run); it changes nothing. `scripts/uninstall.sh` removes the install
@@ -167,6 +188,7 @@ Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-pac
 | `Common Files/Adobe/Premiere Pro/<version>/<id>/ObjectMask` (Premiere Pro 25 and newer) | the models of the Object Mask tool, 380 MB, copied into the prefix; without them the tool does nothing |
 | Premiere Pro 2024 or 2026 | copied into the prefix |
 | Audio check | looks for a sound server that answers and tells you when there is none (see Notes) |
+| `python3`, python-xlib | the launcher's settings for Premiere 2026 and its window helper (see *Premiere Pro 2026 launch options*) |
 
 ## Notes
 
@@ -185,15 +207,17 @@ Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-pac
   `PRNUX_AUDIO_CHECK=0` turns the look-up off. Checked by recording the monitor of the output sink while Premiere
   played a clip with a 440 Hz tone: 12.5 s of tone with no gap, and Premiere still gets its audio device when
   `PULSE_SERVER` names a socket that never answers.
-- Premiere renders in software. With the CUDA bridge installed (`--cuda`) it picks "Mercury Playback Engine GPU
-  Acceleration (CUDA)": its kernels run (89 launches in a 5 s project, no CUDA error) but the Program monitor stays
-  white, so the launcher hides the bridge (`PRNUX_DISABLE_CUDA=1` in `~/.config/premierenux/premierenux.conf`, written
-  by the installer unless `--cuda` is given). Export uses the software H.264 encoder.
+- Without `--cuda` Premiere renders in software: the launcher hides the CUDA bridge (`PRNUX_DISABLE_CUDA=1` in
+  `~/.config/premierenux/premierenux.conf`, written by the installer unless `--cuda` is given). With the bridge,
+  Premiere 2026 runs its CUDA renderer (see *Premiere Pro 2026 launch options*). Before the launcher wrote the display
+  settings, its kernels ran (89 launches in a 5 s project, no CUDA error) but the Program monitor stayed white;
+  Premiere 2024 with the bridge was not checked again.
 - Premiere 2026 starts in its *Learning* workspace; its Learn panel needs the internet and shows "Connection Issues"
   offline. *Window > Workspaces > Editing* gives the usual layout.
-- After a window or panel is resized, or after a selection changes, parts of the interface can stay undrawn until the
-  window is restored and maximized again. Some labels of Effect Controls overlap (for example "Masks" over "Motion").
-- The preview of the Export workspace keeps showing a loading ring; the export itself is not affected.
+- With Premiere 2024, or with `PRNUX_PREMIERE_SETTINGS=0`, parts of the interface can stay undrawn after a resize or a
+  selection change until the window is restored and maximized again, and some labels of Effect Controls overlap (for
+  example "Masks" over "Motion"). On 26.5.2 with the launcher's settings the preview of the Export workspace shows the
+  frames, masks included.
 - The shared plug-in folder `Program Files/Adobe/Common` (8 GB, shared with After Effects) is not copied.
 - Logs: `~/.local/share/premierenux/logs/` (`install_*.log`, `premiere_*/err.log`). `PRNUX_WINEDEBUG=+seh` and
   other Wine debug channels work with `launch_premiere.sh`.
