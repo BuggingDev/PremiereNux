@@ -9,6 +9,7 @@
 #
 #   ./install.sh [options]
 #     -y, --yes              take every default (needs Windows files it can find, or --windows / --premiere-dir)
+#     --setup PATH           run Set-up.exe from a file or extracted media directory with system Wine
 #     --windows DIR          root of a Windows installation: a mounted Windows partition, or a folder that has its layout
 #                            (Program Files/Adobe/..., Program Files (x86)/..., Windows/System32/...)
 #     --premiere-dir DIR     the "Adobe Premiere Pro 2024" (or 2026) folder alone (has Adobe Premiere Pro.exe)
@@ -25,10 +26,13 @@ set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 YES=0; DRY=0; FORCE=0; PACKAGES=1; CUDA=0; WEBVIEW=1; DZN=auto; BUILD_SHIM=0
-OPT_HOME=""; OPT_WIN=""; OPT_PP=""
+OPT_SETUP=""; OPT_HOME=""; OPT_WIN=""; OPT_PP=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -y|--yes) YES=1 ;;
+        --setup)
+            [ -n "${2:-}" ] || { echo "--setup requires a file or directory" >&2; exit 2; }
+            OPT_SETUP=$2; shift ;;
         --windows) OPT_WIN=${2:-}; shift ;;
         --premiere-dir) OPT_PP=${2:-}; shift ;;
         --home) OPT_HOME=${2:-}; shift ;;
@@ -39,7 +43,7 @@ while [ $# -gt 0 ]; do
         --build-shim) BUILD_SHIM=1 ;;
         --force) FORCE=1 ;;
         --dry-run) DRY=1 ;;
-        -h|--help) sed -n '10,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '10,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -105,6 +109,12 @@ head1 "PremiereNux $PRNUX_VERSION: Adobe Premiere Pro on Linux (Wine, DXVK, vkd3
 say "  Host:    $( . /etc/os-release 2> /dev/null; echo "${PRETTY_NAME:-Linux}" ) (packages: $FAMILY)"
 say "  GPU:     $([ "$DZN" = 1 ] && echo "reached through Direct3D 12 (/dev/dxg): Vulkan through dzn, OpenGL through Mesa's D3D12 driver" || echo "the host's own Vulkan driver")"
 say "  Install: $PRNUX_HOME"
+
+if [ -n "$OPT_SETUP" ]; then
+    [ -z "$OPT_WIN$OPT_PP" ] || die "--setup conflicts with --windows and --premiere-dir"
+    . "$HERE/scripts/setup_media.sh"
+    setup_media "$OPT_SETUP"
+fi
 
 # ---------- questions ----------
 
@@ -560,6 +570,19 @@ Icon=video-x-generic
 Terminal=false
 Categories=AudioVideo;Video;AudioVideoEditing;
 StartupWMClass=adobe premiere pro.exe
+Actions=LowLatency;Buffered;CPU;
+
+[Desktop Action LowLatency]
+Name=Try 10 ms audio latency
+Exec=/usr/bin/env PULSE_LATENCY_MSEC=10 "DXVK_CONFIG=dxgi.maxFrameLatency = 1" "$PRNUX_HOME/scripts/launch_premiere.sh"
+
+[Desktop Action Buffered]
+Name=Try 20 ms audio latency
+Exec=/usr/bin/env PULSE_LATENCY_MSEC=20 "DXVK_CONFIG=dxgi.maxFrameLatency = 1" "$PRNUX_HOME/scripts/launch_premiere.sh"
+
+[Desktop Action CPU]
+Name=Use software rendering
+Exec=/usr/bin/env PRNUX_DISABLE_CUDA=1 "$PRNUX_HOME/scripts/launch_premiere.sh"
 EOF
 good "menu entry: $APPS/premierenux.desktop"
 

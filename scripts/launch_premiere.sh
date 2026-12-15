@@ -21,6 +21,13 @@ if [ -n "$(prnux_prefix_pids 'Adobe Premiere Pro[.]exe' | head -n 1)" ]; then
 fi
 "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1 || true
 sleep 1
+# Premiere 2026 hit MissingFonts during startup under tr_TR.
+case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+    tr_TR*)
+        if locale -a 2>/dev/null | grep -Eix 'en_US\.utf-?8' >/dev/null; then
+            export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+        fi ;;
+esac
 prnux_env
 if [ "$(prnux_vulkan_mode)" = dzn ] && [ ! -f "$VK_ICD_FILENAMES" ]; then
     echo "dzn ICD not found: $VK_ICD_FILENAMES (run install.sh again)" >&2
