@@ -93,9 +93,20 @@ On a Turkish desktop, Premiere 26.5.2 reached the welcome screen after a restart
 `en_US.UTF-8` following a `MissingFonts` startup failure. The launcher applies this
 workaround for `tr_TR` when the English locale is installed. It affects only the Wine session.
 
-Right-click the application menu entry to try a 10 or 20 ms PulseAudio buffer request
-with a DXGI frame latency limit of one. Try 20 ms if audio breaks up. Actual playback
+Wine reports Windows 10, which Premiere 2026 no longer supports, so its *System Compatibility
+Report* opened at every start and waited for a click. The launcher turns that start-up dialog
+off with Premiere's own setting (`show_issues_at_startup` in `SCRPriorState.json`, which Premiere
+writes after its first start, so the dialog shows once); the report stays behind the warning
+icon in the header. `PRNUX_SCR_DIALOG=1` keeps the dialog.
+
+Right-click the application menu entry to try a 10, 20 or 40 ms PulseAudio buffer request
+with a DXGI frame latency limit of one. Try 20 ms if audio breaks up, and 40 ms if it still
+breaks up while the CPU is busy (a build in the background, for example). Actual playback
 latency depends on the audio server and hardware. The normal launch keeps its defaults.
+Checked on the RTX 4060 Ti host by recording the output sink's monitor during 15 s of a test
+tone: with an idle CPU 20 and 40 ms played without a gap; with Premiere held on four cores
+that also ran four busy loops, 20 ms left 10–36 ms of gaps per run and 40 ms none (three runs
+each).
 
 With `--cuda`, Premiere loaded the CUDA bridge and GPUSniffer detected an RTX 4060 Ti.
 Timeline playback and export were not verified on this setup. If the Program monitor is
