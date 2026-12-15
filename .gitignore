@@ -3,3 +3,4 @@
 !winrt-json/premierenux_json.dll
 *.exe
 *.o
+*.so
