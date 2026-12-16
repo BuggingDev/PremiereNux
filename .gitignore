@@ -5,3 +5,4 @@
 *.exe
 *.o
 *.so
+/media-view/media-view

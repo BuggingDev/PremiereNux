@@ -205,6 +205,26 @@ drop of 235 H.264 clips from a read-only NTFS folder with spaces and Turkish let
 The saved project reopened with the same 235 clips. An AV1 MP4 on a second disk imported as audio only on
 the same machine. A ProRes copy of that file included video and audio.
 
+#### Preparing video and images for Premiere 2027
+
+An MP4 file can contain AV1, VP9 or H.264 video. Some AV1 files opened with audio alone on the test machine.
+With FFmpeg and ffprobe installed, run the following to print an importable path for each input.
+
+```bash
+python3 scripts/prepare_media.py "$HOME/Videos/Editing copies" /mnt/data/clip.mp4 /mnt/data/photo.webp
+```
+
+The tool returns ordinary H.264/AAC MP4s and supported still images directly. It can copy H.264 streams while
+converting Opus to AAC, convert 8-bit AV1 or VP9 to H.264, and prepare PNGs from WebP or AVIF. High bit depth
+video gets a larger ProRes copy. For supported NVIDIA hardware it tries GPU decoding and encoding for compatible
+8-bit input, with a CPU fallback. An editing copy can change compression, metadata, timing or color. Keep the
+source. Copies stay in the output folder for reuse and projects link to them. Do not clear it while projects
+use these files. The tool leaves 4 GiB free as a working margin. Use `--force` before the output directory for
+an input that passes the initial checks yet fails to import.
+
+Custom Bubblewrap launchers can also enable [automatic conversion on drop and filtered access to mounted
+disks](media-view/README.md). The regular installer leaves these features off.
+
 The menu entry also opens `.prproj` files (MIME type `application/x-premiere-project`), and `launch_premiere.sh FILE...`
 passes files to Premiere. Wine's `winemenubuilder` is off, in the prefix and in the setup prefix. In the setup prefix it
 had added a second "Adobe Premiere Pro 2026" menu entry and a `.prproj` type. Both started Premiere in the setup prefix

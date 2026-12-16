@@ -154,6 +154,12 @@ else
     "${SCOPE[@]}" env LD_PRELOAD="$PRELOAD" wine "Adobe Premiere Pro.exe" "${FILES[@]}" \
         > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null &
     premiere_pid=$!
+    media_pid=
+    # Only a wrapper with its own private socket and a writable output directory opts in.
+    if [ -n "${PRNUX_MEDIA_SOCKET:-}" ] && [ -n "${PRNUX_MEDIA_OUTPUT:-}" ]; then
+        python3 -I "$HERE/media_drop.py" "$premiere_pid" > "$LOGD/media.log" 2>&1 &
+        media_pid=$!
+    fi
     latency_pid=
     if [ "${PRNUX_THREAD_HINTS:-1}" = 1 ] && command -v python3 > /dev/null 2>&1; then
         python3 -I "$HERE/premiere_latency.py" "$premiere_pid" > "$LOGD/latency.log" 2>&1 &
@@ -166,6 +172,10 @@ else
     fi
     wait "$premiere_pid"
     rc=$?
+    if [ -n "$media_pid" ]; then
+        kill "$media_pid" 2> /dev/null || true
+        wait "$media_pid" 2> /dev/null || true
+    fi
     if [ -n "$latency_pid" ]; then
         kill "$latency_pid" 2> /dev/null || true
         wait "$latency_pid" 2> /dev/null || true

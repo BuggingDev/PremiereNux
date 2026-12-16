@@ -15,7 +15,7 @@ The threads are the interface thread (Premiere's main thread), "Display Thread" 
     thread priorities in that same range, and when it raises one again, it is lowered again);
   - a minimum utilization (uclampset -m): the frequency governor (schedutil) keeps the core fast while it runs.
 A hint that the kernel or the tools do not have is skipped; realtime policies are never used. Threads are looked for
-every second for half a minute, then every 3 s (a project opened later starts its playback threads then); a thread's
+every 200 ms at startup, then every second for half a minute and every 3 s afterwards (a project opened later starts its playback threads then); a thread's
 name is read during its first 10 s only, as Windows programs name a thread when it starts. Ends when Premiere ends.
 Prints one line per thread it changed, with what the kernel reports then.
 """
@@ -127,7 +127,9 @@ def watch(pid):
                 hinted[tid] = wanted[0]
         if len(seen) > len(tids) + 64:  # forget the threads that ended
             seen = {tid: v for tid, v in seen.items() if tid in alive}
-        time.sleep(1 if now - start < 30 else 3)
+        # Give the UI thread its first hint while Wine is loading the workspace.
+        elapsed = now - start
+        time.sleep(.2 if elapsed < 6 else 1 if elapsed < 30 else 3)
 
 
 if __name__ == '__main__':
