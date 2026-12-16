@@ -140,7 +140,7 @@ def set_property(data, name, value):
     return data[:at] + b'\n\t\t\t' + element + data[at:]
 
 
-def preferences_file(path):
+def preferences_file(path, full=True):
     try:
         with open(path, 'rb') as f:
             data = f.read()
@@ -151,22 +151,23 @@ def preferences_file(path):
     old, new = new, set_property(new, GPU_UI, b'false')
     if new != old:
         done.append(GPU_UI + '=false')
-    if data is None:
+    if full and data is None:
         new = set_property(new, ANALYSIS, b'false')
         done.append(ANALYSIS + '=false')
-    m = re.search(rb'<App\.Prefs\.AudioHardwareSetup>([^<]*)</App\.Prefs\.AudioHardwareSetup>', new)
-    if m:
-        raw = m.group(1).decode('utf-8').replace('&lt;', '<').replace('&gt;', '>').replace('&quot;', '"')
-        setup = json.loads(raw.replace('&apos;', "'").replace('&amp;', '&'))
-        mme = [c for c in setup.get('abe.io.audio.classes', []) if c.get('abe.io.audio.mme.latency') == MME_DEFAULT]
-        for c in mme:
-            c['abe.io.audio.mme.latency'] = MME_LATENCY
-        if mme:
-            new = set_property(new, AUDIO, xml_text(json.dumps(setup, separators=(',', ':'), ensure_ascii=False)).encode())
-            done.append('MME latency %d ms' % MME_LATENCY)
-    else:
-        new = set_property(new, AUDIO, xml_text(json.dumps(AUDIO_SETUP, separators=(',', ':'))).encode())
-        done.append('MME output at %d ms' % MME_LATENCY)
+    if full:
+        m = re.search(rb'<App\.Prefs\.AudioHardwareSetup>([^<]*)</App\.Prefs\.AudioHardwareSetup>', new)
+        if m:
+            raw = m.group(1).decode('utf-8').replace('&lt;', '<').replace('&gt;', '>').replace('&quot;', '"')
+            setup = json.loads(raw.replace('&apos;', "'").replace('&amp;', '&'))
+            mme = [c for c in setup.get('abe.io.audio.classes', []) if c.get('abe.io.audio.mme.latency') == MME_DEFAULT]
+            for c in mme:
+                c['abe.io.audio.mme.latency'] = MME_LATENCY
+            if mme:
+                new = set_property(new, AUDIO, xml_text(json.dumps(setup, separators=(',', ':'), ensure_ascii=False)).encode())
+                done.append('MME latency %d ms' % MME_LATENCY)
+        else:
+            new = set_property(new, AUDIO, xml_text(json.dumps(AUDIO_SETUP, separators=(',', ':'))).encode())
+            done.append('MME output at %d ms' % MME_LATENCY)
     if new == data:
         return
     ET.fromstring(new)  # still well-formed, or nothing is written
@@ -174,12 +175,12 @@ def preferences_file(path):
     print('%s %s: %s' % ('created' if data is None else 'updated', path, ', '.join(done)))
 
 
-def preferences(folder, user):
+def preferences(folder, user, full=True):
     # Premiere keeps its preferences in Profile-<Windows user>; other profiles (a Creative Cloud one) only when it has them
     name = 'Adobe Premiere Pro Prefs'
     own = os.path.join(folder, 'Profile-' + user, name)
     for path in [own] + sorted(set(glob.glob(os.path.join(folder, 'Profile-*', name))) - {own}):
-        guarded(preferences_file, path)
+        guarded(lambda path: preferences_file(path, full), path)
 
 
 def no_startup_report(path, create):
@@ -209,6 +210,7 @@ def main():
     roaming = os.path.join(user_dir, 'AppData', 'Roaming', 'Adobe', 'Premiere Pro')
     major = version.split('.')[0]
     checked = major.isdigit() and int(major) >= 26  # the versions these settings were checked with
+    ui_checked = major.isdigit() and int(major) >= 25  # Premiere 25 draws its UI with Direct2D, which Wine lacks
     if os.environ.get('PRNUX_SCR_DIALOG', '0') != '1':
         # before the first start of a checked version the file is created, so that the report does not show even once
         for folder in [os.path.join(roaming, version)] if version else glob.glob(os.path.join(roaming, '*', '')):
@@ -216,7 +218,11 @@ def main():
     if os.environ.get('PRNUX_PREMIERE_SETTINGS', '1') != '0' and checked:
         guarded(debug_database, os.path.join(roaming, version, 'Debug Database.txt'))
         preferences(os.path.join(user_dir, 'Documents', 'Adobe', 'Premiere Pro', version),
-                    os.path.basename(os.path.normpath(user_dir)))
+                    os.path.basename(os.path.normpath(user_dir)), full=True)
+    elif os.environ.get('PRNUX_PREMIERE_SETTINGS', '1') != '0' and ui_checked:
+        # 25.x: only the interface renderer is switched to software, the other settings were checked with 26 only
+        preferences(os.path.join(user_dir, 'Documents', 'Adobe', 'Premiere Pro', version),
+                    os.path.basename(os.path.normpath(user_dir)), full=False)
 
 
 if __name__ == '__main__':
