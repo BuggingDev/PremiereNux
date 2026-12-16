@@ -6,8 +6,8 @@ Premiere (PRNUX_THREAD_HINTS=0 leaves it out).
 
     premiere_latency.py PID
 
-The threads are the interface thread (Premiere's main thread), "Display Thread" (it puts frames into the monitors) and
-"AR::AudioPrefetch" (it reads the sound ahead during playback). Each gets:
+Premiere's main thread, the playback module (ML::PlayModuleT in /proc), Display Thread and AR::AudioPrefetch
+each get these hints.
   - a time slice of 0.5 ms in place of the kernel's default (1.6 ms on the test machine; chrt --other --sched-runtime,
     Linux 6.12 and newer): the scheduler (EEVDF) gives a thread with a shorter slice an earlier deadline, so it runs
     sooner after it wakes up, also when other threads keep the cores busy;
@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 
 # Linux keeps the first 15 bytes of a thread's name. Name: (nice, minimum utilization of 1024)
-THREADS = {'Display Thread': (-7, 768), 'AR::AudioPrefet': (-6, 512)}
+THREADS = {'Display Thread': (-7, 768), 'ML::PlayModuleT': (-6, 768), 'AR::AudioPrefet': (-6, 512)}
 MAIN = (-5, 640)
 SLICE_NS = 500000
 

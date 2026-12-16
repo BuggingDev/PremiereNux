@@ -8,7 +8,7 @@
 # moves empty popup windows out of the way (PRNUX_PANEL_FIX=0 turns that off). Wine loads premierenux_drop.so, which lets a
 # dialog that Premiere opens for dropped files take clicks and keys (PRNUX_DROP_FIX=0 leaves it out). Premiere runs in a
 # systemd scope of its own that comes first for CPU and disk time and keeps it in memory (PRNUX_PRIORITY=0 leaves it
-# out), and premiere_latency.py gives its interface, display and audio threads a short time slice (PRNUX_THREAD_HINTS=0
+# out), and premiere_latency.py gives its interface, playback, display and audio threads a short time slice (PRNUX_THREAD_HINTS=0
 # leaves that out). PRNUX_AUDIO_LATENCY=MS asks the sound server for a buffer of MS milliseconds (as PULSE_LATENCY_MSEC
 # does). Under a tr_TR locale Premiere runs with en_US.UTF-8 (PRNUX_LOCALE_FIX=0 keeps tr_TR).
 #
@@ -103,6 +103,15 @@ if command -v python3 > /dev/null 2>&1; then
         > "$LOGD/settings.log" 2>&1 || true
 fi
 
+# A wrapper can opt in for a dedicated local projects directory. No disk crawl.
+mask_cache() {
+    [ -n "${PRNUX_MASK_ROOT:-}" ] && [ "$SECS" = 0 ] || return 0
+    local cache="$PRNUX_HOME/backups/object-masks"
+    [ "$1" != restore ] || [ -d "$cache" ] || return 0
+    python3 -I "$HERE/mask_cache.py" "$1" "$PRNUX_MASK_ROOT" "$cache" >> "$LOGD/masks.log" 2>&1 || true
+}
+mask_cache restore
+
 # Wine's X11 driver hands dropped files to Premiere while it handles the drop message, and until that returns the thread
 # reads no X events: a dialog opened for the drop ("File Import Failure") takes no input and Premiere stops responding.
 # premierenux_drop.so (x11-drop/ in the repository) lets the dialog read X events. ld.so splits LD_PRELOAD at spaces.
@@ -187,4 +196,5 @@ else
 fi
 echo "rc=$rc" > "$LOGD/rc"
 "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1 || true
+if [ "$rc" = 0 ]; then mask_cache save; fi
 echo "log directory: $LOGD (rc=$rc)"

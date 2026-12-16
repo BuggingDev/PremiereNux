@@ -155,8 +155,8 @@ Premiere in RAM. In the test, 5.3 GB of an idle Premiere had gone to swap, more 
 it back costs time, and systemd-oomd stops the application with the most swap when RAM and swap are both over 90 % full.
 `PRNUX_PRIORITY=0` leaves the scope out; where `systemd-run --user` does not work, Premiere starts as before.
 
-Inside the scope, `scripts/premiere_latency.py` gives three threads that a click or playback waits for (the interface
-thread; *Display Thread*, which puts frames into the monitors; *AR::AudioPrefetch*, which reads the sound ahead) a time
+Inside the scope, `scripts/premiere_latency.py` gives the interface thread, the playback module (shown as
+`ML::PlayModuleT` in Linux), *Display Thread* and *AR::AudioPrefetch* a time
 slice of 0.5 ms in place of the kernel's default (`chrt --other --sched-runtime`, Linux 6.12 and newer), a lower nice
 value where the user may set one, and a minimum utilization (`uclampset -m`). The scheduler (EEVDF) gives a thread with
 a shorter slice an earlier deadline, so it runs sooner after it wakes up while other threads keep the cores busy, and
@@ -417,7 +417,7 @@ set up and `doctor.sh` reports:
   (`/etc/security/limits.d/99-premierenux.conf`, the limit of Arch Linux's `realtime` group; it takes effect at the
   next login). In a process of normal priority Wine then gives a *time critical* thread -11, a *highest* one -3 and an
   *above normal* one -1, a *below normal* one 2 and an *idle* one 11.
-- **Thread hints.** The launcher's `premiere_latency.py` gives the interface, display and audio threads a short time
+- **Thread hints.** The launcher's `premiere_latency.py` gives the interface, playback, display and audio threads a short time
   slice, a lower nice value and a minimum utilization (see *Premiere Pro 2026 and 2027 launch options*).
 
 ## Notes
@@ -427,7 +427,14 @@ set up and `doctor.sh` reports:
 - **Object Mask** (Premiere Pro 25 and newer) needs the models folder of the Windows installation (the installer copies
   it) and, on hosts that reach the GPU through Direct3D 12, the dzn with patch 28. The first hover after the start takes
   up to a minute, while the models load; then a click on an object makes the mask, and an *Object Mask Data Storage*
-  notice asks to be confirmed once.
+  notice asks to be confirmed once. Keep the `<project name> Masks` folder alongside the `.prproj` when moving
+  a project. Regenerating a missing track can change its edges.
+- **Object Mask recovery (optional).** A launcher can set `PRNUX_MASK_ROOT` to a dedicated local project directory.
+  After a clean exit, PremiereNux caches the original `.prmf` files for projects directly in that directory.
+  Before launch it restores a missing Masks folder only when the saved project matches byte for byte (SHA-256).
+  It leaves existing folders, including partial ones, alone. Subdirectories, symlinks and mixed folders are skipped.
+  The cache under `$PRNUX_HOME/backups/object-masks` holds up to 512 MiB, dropping older entries first. Keep
+  independent backups. Check `masks.log` in the launch log directory for recovery events.
 - **Sound** goes through the PulseAudio protocol (PulseAudio, or PipeWire with `pipewire-pulse`). Without a sound output
   Wine reports no device and Premiere stops at a box "No output device is available" that blocks its main window.
   A server whose socket exists but never answers does the same, so `launch_premiere.sh` asks the candidates in turn

@@ -134,13 +134,13 @@ NICE_HARD=$(ulimit -H -e 2> /dev/null || echo 0)
 case "$NICE_HARD" in unlimited) NICE_HARD=40 ;; ''|*[!0-9]*) NICE_HARD=0 ;; esac
 if [ "$NICE_HARD" -gt 20 ]; then ok "Wine sets nice values from Windows thread priorities (down to $((20 - NICE_HARD)))"
 else warn "nice values cannot go below 0 here (RLIMIT_NICE $NICE_HARD): Wine leaves Windows thread priorities out, and Premiere's playback threads count no more than its background work (install.sh sets a limit)"; fi
-# premiere_latency.py: a short time slice (Linux 6.12 and newer) and a minimum utilization for the interface, display
-# and audio threads; each is tried on a short-lived command here
-if [ "${PRNUX_THREAD_HINTS:-1}" = 0 ]; then warn "PRNUX_THREAD_HINTS=0: Premiere's interface, display and audio threads get no hints"
-elif ! command -v python3 > /dev/null 2>&1; then warn "python3 missing: Premiere's interface, display and audio threads get no hints"
+# premiere_latency.py: a short time slice (Linux 6.12 and newer) and a minimum utilization for the interface, playback,
+# display and audio threads; each is tried on a short-lived command here
+if [ "${PRNUX_THREAD_HINTS:-1}" = 0 ]; then warn "PRNUX_THREAD_HINTS=0: Premiere's interface, playback, display and audio threads get no hints"
+elif ! command -v python3 > /dev/null 2>&1; then warn "python3 missing: Premiere's interface, playback, display and audio threads get no hints"
 else
     if chrt --other --sched-runtime 500000 0 grep -q 'se.slice *: *500000$' /proc/self/sched 2> /dev/null; then
-        ok "thread hints: a 0.5 ms time slice for the interface, display and audio threads"
+        ok "thread hints: a 0.5 ms time slice for the interface, playback, display and audio threads"
     else warn "thread hints: no short time slice (needs Linux 6.12 and newer, and chrt of util-linux 2.41 or newer)"; fi
     if uclampset -m 512 grep -q 'uclamp.min *: *512$' /proc/self/sched 2> /dev/null; then
         ok "thread hints: the cores stay fast while those threads run (uclamp)"

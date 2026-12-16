@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # premiere_latency.py on a stand-in for Premiere: a process named "Adobe Premiere" whose threads take the names of
-# Premiere's display and audio threads after they start (as a Windows program names its threads), one of them only
+# Premiere's playback, display and audio threads after they start (as a Windows program names its threads), one of them only
 # after 2 s. Each of them, and the main thread, must get the hints that this kernel and user allow, and no other thread.
 # The display thread sets its nice value back after 2.5 s, as Wine does when a program sets a thread priority again:
 # the helper must lower it again.
@@ -25,7 +25,8 @@ def worker(n, delay):
         os.setpriority(os.PRIO_PROCESS, 0, max(first, os.getpriority(os.PRIO_PROCESS, 0)))
     time.sleep(60)
 name('Adobe Premiere Pro.exe')
-for n, delay in (('Display Thread', 0.2), ('AR::AudioPrefetch', 2.2), ('DispatchQueueWorker', 0.2)):
+for n, delay in (('Display Thread', 0.2), ('AR::AudioPrefetch', 2.2), ('ML::PlayModuleT', 0.4),
+                 ('ML::PlayWorker', 0.2), ('DispatchQueueWorker', 0.2)):
     threading.Thread(target=worker, args=(n, delay), daemon=True).start()
 time.sleep(60)
 PY
@@ -50,11 +51,12 @@ check() { # TID NAME NICE
 check "$fake" 'Adobe Premiere' -5
 while read -r tid n; do
     case "$n" in
+        'ML::PlayModuleT') check "$tid" 'ML::PlayModuleT' -6 ;;
         'Display Thread') check "$tid" 'Display Thread' -7 ;;
         'AR::AudioPrefetch') check "$tid" 'AR::AudioPrefet' -6 ;;
         *) if grep -q "^$tid " "$tmp/log"; then echo "thread hints: FAILED: $n was changed"; fail=1; fi ;;
     esac
 done < "$tmp/tids"
-[ "$(wc -l < "$tmp/log")" = 3 ] || { echo "thread hints: FAILED: wanted 3 lines:"; cat "$tmp/log"; fail=1; }
+[ "$(wc -l < "$tmp/log")" = 4 ] || { echo "thread hints: FAILED: wanted 4 lines:"; cat "$tmp/log"; fail=1; }
 [ "$fail" = 0 ] && echo "thread hints: passed"
 exit "$fail"
