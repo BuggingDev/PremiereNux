@@ -87,7 +87,7 @@ SHIM_SHA=9beafdb145d4ff27de9624cef9dccf98fddc8a164f451a9c88ae7114723c84af
 GDIPLUS_STOCK_SHA=24e93266ecd45c576931f6f363446f651f00b562019d17ab98323478068ab7bd
 GDIPLUS_SHA=0aa007b818ce778fe3172525435e6a73887297508e256c54e018624a9864ce90
 WINMM_STOCK_SHA=254b04685cf111a1640f34a38c98afacb7f6bf9ceb53485baec8f818c80dad11
-WINMM_SHA=1d3bef0574c9a45a55e3d312eacae72390f8ff4bf16b1095531555b94673d118
+WINMM_SHA=3f9ed3fd321d6de1c3ee761c8f44b6472deea065321a0f76680775b1a7f1c877
 WINEPULSE_STOCK_SHA=d27baefb40e6f67207de3d5a1e24ffbd5d18191be4d8425c7a9ad0f85972d1d4
 WINEPULSE_SHA=6871e68e00390ed5776b8aabb8fb002b8f458a5e107e592a7ccb9d8487145208
 WIN32U_STOCK_SHA=3938b040e1db56a760bddcb185083ea1912c2ad11a5f60a779081fb4b7f748f1
@@ -463,7 +463,8 @@ step "Faster drawing and an even sound clock (wine-speed/)"
 # Premiere draws its interface through gdiplus, on one thread that also handles the input: Wine's gdiplus with the speed
 # patch of wine-speed/, and win32u.so keeping 64 unused fonts in place of 10, take away two thirds of that thread's
 # work during playback. winepulse.so and winmm.dll of wine-speed/ move the sound clock that a player times its video by
-# (waveOutGetPosition, IAudioClock) in steps of 1 ms in place of 10, and give Wine's sound threads the priority they ask
+# (waveOutGetPosition, IAudioClock) in steps of 1 ms in place of 10, hand Premiere's sound buffers on and back as they
+# play (the launcher then sets 20 ms of MME latency in place of 30), and give Wine's sound threads the priority they ask
 # for (README, "Speed"). Only the
 # installer's own runner changes, only files known by their SHA-256, and the runner's own files stay in
 # backups/runner-stock (--stock-wine puts them back).

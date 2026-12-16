@@ -1,6 +1,7 @@
-waveOutGetPosition by the audio clock (PremiereNux, wine-speed/). Applies to Wine 11.17 (staging/ does not change this
-file). Wine's winmm tests, with the playback that WINETEST_INTERACTIVE turns on (they check the position before and
-after playing, with pauses and loops), give the same results with it as without it.
+waveOutGetPosition by the audio clock, and buffers handed on and given back as the sound plays (PremiereNux,
+wine-speed/). Applies to Wine 11.17 (staging/ does not change this file). Wine's winmm tests, with the playback that
+WINETEST_INTERACTIVE turns on (they check the position before and after playing, with pauses and loops), give the same
+results with it as without it.
 
 waveform.c
   - WINMM_GetPosition: an output device gives the frames that the clock of its audio client has played (IAudioClock),
@@ -9,23 +10,35 @@ waveform.c
     buffer. Windows gives what has played.
   - WOD_Open, WOD_PushData, WOD_Reset: keep how much had been sent when the clock of the audio client was last at 0 (a
     new audio client, one stopped and reset once every buffer was done, a reset).
+  - waveOutWrite: a buffer written while the device plays goes to the audio client at once (the devices thread is
+    woken for it), not at the next period of the audio client, up to 10 ms later.
+  - WOD_MarkDoneHeaders, WINMM_DevicesThreadProc: the devices thread also wakes when the first buffer of the queue
+    will have played by the audio clock, and gives it back then (WOM_DONE), not at the next period of the audio client,
+    up to 10 ms after it had played. A program that keeps little sound queued ran dry meanwhile. Only while the clock
+    moves; with a driver whose clock moves only at its periods (Wine's own winepulse; winepulse-clock.patch moves it
+    in between), buffers still come back at the periods.
   - WINMM_DevicesThreadProc: the thread that hands the buffers of every device to its audio client, and calls back
     when one is done, runs at time critical priority, as mmdevapi's own sound threads are meant to, and is named
     winmm_devices.
 
 --- a/dlls/winmm/waveform.c
 +++ b/dlls/winmm/waveform.c
-@@ -105,6 +105,9 @@
+@@ -105,6 +105,14 @@
      /* stored in frames of sample rate, *not* AC::GetFrequency */
      UINT64 last_clock_pos;
  
 +    /* output: played_frames when the audio client's clock was last at 0; the played position is this plus the clock */
 +    UINT32 clock_base;
 +
++    /* output: when the first header of the queue will have played by the audio clock (QueryPerformanceCounter; 0:
++     * none, or the clock does not move), and the clock (in frames) when that was worked out */
++    LONGLONG done_due;
++    UINT64 due_clock_frames;
++
      HANDLE event;
      CRITICAL_SECTION lock;
  
-@@ -1034,6 +1037,8 @@
+@@ -1034,6 +1042,8 @@
          device->loop_counter = 0;
          device->first = device->last = device->playing = device->loop_start = NULL;
      }
@@ -34,7 +47,69 @@ waveform.c
  
      device->stopped = TRUE;
      device->last_clock_pos = 0;
-@@ -1484,6 +1489,8 @@
+@@ -1245,6 +1255,7 @@
+ static HRESULT WINMM_CloseDevice(WINMM_Device *device)
+ {
+     device->open = FALSE;
++    device->done_due = 0;
+ 
+     if(!device->stopped){
+         IAudioClient_Stop(device->client);
+@@ -1410,7 +1421,7 @@
+     return WINMM_HeaderLenBytes(device, header) / device->bytes_per_frame;
+ }
+ 
+-static WAVEHDR *WOD_MarkDoneHeaders(WINMM_Device *device)
++static WAVEHDR *WOD_MarkDoneHeaders(WINMM_Device *device, LONGLONG last_due)
+ {
+     HRESULT hr;
+     WAVEHDR *first = device->first, *queue = first, *last = NULL;
+@@ -1454,6 +1465,26 @@
+         }
+     }
+ 
++    /* The devices thread wakes when the first header that is left will have played, and calls back then: waiting for
++     * the next period of the audio client (10 ms) told the program up to a period late that a buffer was free, and
++     * the program's next buffer came that much later. Only while the clock moves (not paused, not run dry). */
++    device->done_due = 0;
++    if(queue && !device->loop_counter){
++        LARGE_INTEGER now, freq;
++
++        QueryPerformanceCounter(&now);
++        if(clock_frames != device->due_clock_frames){
++            UINT64 played = clock_frames - device->last_clock_pos + device->remainder_frames;
++            UINT64 left = queue_frames > played ? queue_frames - played : 0;
++
++            QueryPerformanceFrequency(&freq);
++            device->done_due = now.QuadPart +
++                (left * freq.QuadPart + device->samples_per_sec - 1) / device->samples_per_sec;
++        }else if(last_due > now.QuadPart)
++            device->done_due = last_due; /* the clock has not moved since that time was worked out */
++    }
++    device->due_clock_frames = clock_frames;
++
+     if(last){
+         last->lpNext = NULL;
+         return first;
+@@ -1464,6 +1495,7 @@
+ static void WOD_PushData(WINMM_Device *device)
+ {
+     WINMM_CBInfo cb_info;
++    LONGLONG last_due;
+     HRESULT hr;
+     UINT32 pad, bufsize, avail_frames, queue_frames, written, ofs;
+     UINT32 queue_bytes, nloops;
+@@ -1474,6 +1506,9 @@
+ 
+     EnterCriticalSection(&device->lock);
+ 
++    last_due = device->done_due;
++    device->done_due = 0;
++
+     if(!device->device)
+         goto exit;
+ 
+@@ -1484,6 +1519,8 @@
          device->last_clock_pos = 0;
          IAudioClient_Stop(device->client);
          IAudioClient_Reset(device->client);
@@ -43,15 +118,25 @@ waveform.c
          goto exit;
      }
  
-@@ -1845,6 +1852,7 @@
+@@ -1499,7 +1536,7 @@
+         goto exit;
+     }
+ 
+-    first = WOD_MarkDoneHeaders(device);
++    first = WOD_MarkDoneHeaders(device, last_due);
+ 
+     /* determine which is larger between the available buffer size and
+      * the amount of data left in the queue */
+@@ -1845,6 +1882,8 @@
      device->first = device->last = device->playing = NULL;
      device->ofs_bytes = 0;
      device->played_frames = 0;
 +    device->clock_base = 0;
++    device->done_due = 0;
      device->loop_counter = 0;
      device->last_clock_pos = 0;
      IAudioClient_Reset(device->client);
-@@ -1898,6 +1906,23 @@
+@@ -1898,6 +1937,23 @@
      sample_rate = device->orig_fmt->nSamplesPerSec;
      bytes_per_sec = device->orig_fmt->nAvgBytesPerSec;
  
@@ -75,7 +160,7 @@ waveform.c
      LeaveCriticalSection(&device->lock);
  
      return WINMM_FramesToMMTime(time, played_frames, sample_rate, bytes_per_sec);
-@@ -2281,6 +2306,11 @@
+@@ -2281,6 +2337,11 @@
      HANDLE evt = arg;
      HRESULT hr;
  
@@ -87,3 +172,55 @@ waveform.c
      hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
      if(FAILED(hr)){
          WARN("CoInitializeEx failed: %08lx\n", hr);
+@@ -2308,10 +2369,37 @@
+     evt = NULL; /* do not use after this point */
+ 
+     while(1){
+-        DWORD wait;
++        DWORD wait, timeout = INFINITE;
++        LARGE_INTEGER now, freq;
++        UINT i;
++
++        /* until the first header of a device that plays will have played, or an event */
++        QueryPerformanceCounter(&now);
++        QueryPerformanceFrequency(&freq);
++        for(i = 0; i < g_devhandle_count; ++i){
++            LONGLONG due = g_handle_devices[i]->done_due;
++            DWORD ms;
++
++            if(!due)
++                continue;
++            ms = due > now.QuadPart ? (due - now.QuadPart + freq.QuadPart / 1000 - 1) * 1000 / freq.QuadPart : 0;
++            if(ms < timeout)
++                timeout = ms;
++        }
+         wait = MsgWaitForMultipleObjects(g_devhandle_count, g_device_handles,
+-                FALSE, INFINITE, QS_ALLINPUT);
+-        if(wait == g_devhandle_count + WAIT_OBJECT_0){
++                FALSE, timeout, QS_ALLINPUT);
++        if(wait == WAIT_TIMEOUT){
++            QueryPerformanceCounter(&now);
++            for(i = 0; i < g_devhandle_count; ++i){
++                WINMM_Device *device = g_handle_devices[i];
++                LONGLONG due = device->done_due;
++
++                if(due && due <= now.QuadPart + freq.QuadPart / 2000 && device->render){
++                    TRACE("%p: the first buffer is due back by the audio clock\n", device);
++                    WOD_PushData(device);
++                }
++            }
++        }else if(wait == g_devhandle_count + WAIT_OBJECT_0){
+             MSG msg;
+             if(PeekMessageW(&msg, g_devices_hwnd, 0, 0, PM_REMOVE))
+                 WARN("Unexpected message: 0x%x\n", msg.message);
+@@ -2729,6 +2817,10 @@
+ 
+     if(device->stopped)
+         WOD_PushData(device);
++    else
++        /* the devices thread hands it to the audio client at once, not at the next period of the client (up to 10 ms
++         * later): the sound server gets it while it can still play it in time */
++        SetEvent(device->event);
+ 
+     mr = WINMM_BeginPlaying(device);
+ 

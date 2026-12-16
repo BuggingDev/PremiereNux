@@ -96,10 +96,16 @@ if [ "${PRNUX_AUDIO_CHECK:-1}" = 1 ]; then
 fi
 
 # Premiere's settings for Wine (premiere_settings.py says what each one is for). Its settings folders are named after the
-# major version: 26.0 for Premiere Pro 2026, 27.0 for 2027.
+# major version: 26.0 for Premiere Pro 2026, 27.0 for 2027. The sound output gets 20 ms of latency with the winmm.dll and
+# winepulse.so of wine-speed/, which give buffers back as soon as they have played, and 30 ms with others.
 PPV=$(sed -n 's/.*<Data key="ProductVersion">\([0-9][0-9.]*\).*/\1/p' "$PP_DIR/AMT/application.xml" 2> /dev/null | head -n 1)
+MME_MS=30
+if LC_ALL=C grep -qa 'due back by the audio clock' "$WINE_BIN_DIR/../lib/wine/x86_64-windows/winmm.dll" 2> /dev/null &&
+   LC_ALL=C grep -qa 'steady clock offset' "$WINE_BIN_DIR/../lib/wine/x86_64-unix/winepulse.so" 2> /dev/null; then
+    MME_MS=20
+fi
 if command -v python3 > /dev/null 2>&1; then
-    python3 "$HERE/premiere_settings.py" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}" "${PPV:+${PPV%%.*}.0}" \
+    python3 "$HERE/premiere_settings.py" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}" "${PPV:+${PPV%%.*}.0}" "$MME_MS" \
         > "$LOGD/settings.log" 2>&1 || true
 fi
 

@@ -4,13 +4,15 @@
 # AVCLOCK_EXE=...) with the runner as it is, then, when files are given (winepulse.so, winmm.dll), with those in their
 # place. The runner does not change: the second run uses a folder of links to the runner's files, with copies of the
 # files by whose place Wine finds the others, and of the given ones. The sound goes to a null sink of its own (pactl),
-# never to a speaker; with parec the script records it and counts the gaps in the tone. A new Wine prefix in TMPDIR.
+# never to a speaker; with parec the script records it and finds each gap and break in the tone, to the sample. A new
+# Wine prefix in TMPDIR.
 #   avclock.sh AVCLOCK_EXE RUNNER_DIR [FILE...]
 # ARGS gives avclock's arguments (default "mme 3 10 10": MME, 3 buffers of 10 ms, 10 s; "wasapi 10" for an
-# IAudioClient). LOAD=N keeps N busy loops running beside it, as a busy machine. Exit status 0 when every run played.
+# IAudioClient); several, separated by ";", run one after the other in the same prefix ("mme 3 10 10; mme 2 5 10").
+# LOAD=N keeps N busy loops running beside it, as a busy machine. Exit status 0 when every run played.
 set -eu
 if [ $# -lt 2 ]; then
-    sed -n '3,10s/^# \{0,1\}//p' "$0"
+    sed -n '3,12s/^# \{0,1\}//p' "$0"
     exit 2
 fi
 EXE=$1 RUNNER=${2%/}
@@ -117,24 +119,52 @@ play() { # RUNNER_DIR TITLE [FILE...]: runs avclock.exe and prints what it saw
     grep -q '^  60 fps video' "$t/out" || { tail -n 5 "$t/err"; echo "avclock: FAILED: avclock.exe did not play"; return 1; }
     [ -s "$t/rec.raw" ] && command -v python3 > /dev/null 2>&1 || return 0
     python3 -I - "$t/rec.raw" << 'PY'
-import array, sys
+import array, math, sys
+# The recorded 440 Hz tone, to the sample (48 kHz, mono, s16). A gap is a run of 2 samples or more that stay near 0:
+# the tone passes 0 within one sample. A break is any other place where x[n-1] + x[n+1] is not 2 cos(w) x[n], which a
+# clean sine keeps within a few units: sound that was lost, repeated or moved. A drop of under 5 ms is heard as a click.
 s = array.array('h', open(sys.argv[1], 'rb').read())
-blocks = [max(map(abs, s[i:i + 240])) for i in range(0, len(s) - 240, 240)]  # 5 ms each
-on = [i for i, v in enumerate(blocks) if v > 200]
-if not on:
+rate, loud, quiet, jump = 48000, 200, 40, 60
+first = next((i for i, v in enumerate(s) if abs(v) > loud), None)
+if first is None:
     print('sound: no tone was recorded')
     sys.exit()
-gaps, run = [], 0
-for v in blocks[on[0]:on[-1] + 1]:
-    if v <= 200:
+last = len(s) - 1 - next(i for i, v in enumerate(reversed(s)) if abs(v) > loud)
+c = 2 * math.cos(2 * math.pi * 440 / rate)
+gaps, run, marks = [], 0, []
+for n in range(first + 3, last - rate // 100):  # the tone starts at 0; not its last 10 ms, where it stops
+    if abs(s[n]) <= quiet:
         run += 1
-    elif run:
-        gaps.append(run * 5)
+    else:
+        if run >= 2:
+            gaps.append((n - run, n))
         run = 0
-print('sound: %.2f s of tone, %d gaps (%d ms), the longest %d ms' % ((on[-1] - on[0] + 1) * 0.005, len(gaps), sum(gaps),
-                                                                   max(gaps, default=0)))
+    if abs(s[n - 1] + s[n + 1] - c * s[n]) > jump:
+        marks.append(n)
+breaks = []  # marks less than 2 ms apart are one break; one next to a gap belongs to the gap
+for n in marks:
+    if breaks and n - breaks[-1][1] <= rate // 500:
+        breaks[-1][1] = n
+    else:
+        breaks.append([n, n])
+other = [b for b in breaks if not any(g0 - 4 <= b[1] and b[0] <= g1 + 4 for g0, g1 in gaps)]
+ms = [(g1 - g0) * 1000 / rate for g0, g1 in gaps]
+print('sound: %.2f s of tone, %d gaps (%.1f ms), the longest %.1f ms, %d other breaks' %
+      ((last - first + 1) / rate, len(gaps), sum(ms), max(ms, default=0), len(other)))
+where = sorted([(g0, '%.1f ms gap' % m) for (g0, g1), m in zip(gaps, ms)] + [(b[0], 'break') for b in other])
+if where:  # the first ones, in seconds from the start of the tone
+    print('  at ' + ', '.join('%.3f s (%s)' % ((n - first) / rate, what) for n, what in where[:8]) +
+          (', ...' if len(where) > 8 else ''))
 PY
 }
 
-play "$RUNNER" "the runner's own files, LOAD=$LOAD, avclock $ARGS"
-[ $# = 0 ] || play "$t/runner" "with $*, LOAD=$LOAD, avclock $ARGS" "$@"
+status=0
+IFS=';' read -r -a configs <<< "$ARGS"
+for ARGS in "${configs[@]}"; do
+    # shellcheck disable=SC2086
+    ARGS=$(echo $ARGS)  # without the spaces around it
+    [ -n "$ARGS" ] || continue
+    play "$RUNNER" "the runner's own files, LOAD=$LOAD, avclock $ARGS" || status=1
+    [ $# = 0 ] || play "$t/runner" "with $*, LOAD=$LOAD, avclock $ARGS" "$@" || status=1
+done
+exit "$status"

@@ -113,12 +113,14 @@ renderer, on a new profile (before the first start) and on a used one:
 | `DS.ForceDrawingSessionSync true`, `Player.RedrawAfterResizeDelayMs 25` (Premiere's default 250) | `Debug Database.txt` | parts of panels stay undrawn after a change or a resize |
 | `NewMasking.ForceSoftwareMode true` | `Debug Database.txt` | the points of pen, ellipse and rectangle masks are not drawn, so a mask cannot be edited in the Program monitor |
 | `MZ.Prefs.UseGpuAcceleration false` (the interface is drawn by the CPU; video stays on the GPU) | `Adobe Premiere Pro Prefs` | panels stay black, and labels of Effect Controls overlap ("Unassigned Masks" over "Motion") |
-| MME output latency 30 ms (*Audio Hardware*), while it is Premiere's default of 200 ms | `Adobe Premiere Pro Prefs` | Premiere buffers 200 ms of sound on top of the sound server's buffer |
+| MME output latency (*Audio Hardware*) 20 ms with the `winmm.dll` and `winepulse.so` of `wine-speed/`, 30 ms with others, in place of Premiere's default of 200 ms and of the other one of these two | `Adobe Premiere Pro Prefs` | Premiere buffers 200 ms of sound on top of the sound server's buffer; with Wine's own `winmm.dll` 25 ms already left a gap of 10 ms (see *The sound clock*) |
 | `show_issues_at_startup false` | `SCRPriorState.json` | the *System Compatibility Report* waits for a click at every start (Wine reports Windows 10, which Premiere 2026 no longer supports); the report stays behind the warning icon in the header |
 | `BE.Prefs.MediaIntelligence.AnalyzeImportedMediaForMISO false`, only in a new preferences file (the first start) | `Adobe Premiere Pro Prefs` | after each import Premiere decodes every clip again for its media search, and playback from the same disk stutters meanwhile (see below) |
 
-A setting is written only when it differs, and Premiere keeps the values when it saves these files. Another latency
-chosen in *Audio Hardware* stays, and so does media analysis once Premiere has written its preferences. `PRNUX_PREMIERE_SETTINGS=0` leaves the Debug Database and the preferences alone,
+A setting is written only when it differs, and Premiere keeps the values when it saves these files. A latency chosen
+in *Audio Hardware* stays unless it is 20 or 30 ms, the two that follow the runner's sound files (for more than 20 ms
+with `wine-speed/`, choose another value, such as 40), and so does media analysis once Premiere has written its
+preferences. `PRNUX_PREMIERE_SETTINGS=0` leaves the Debug Database and the preferences alone,
 `PRNUX_SCR_DIALOG=1` keeps the report at start. Premiere Pro 25 draws its interface on the GPU too, and under Wine
 that gives buttons and fields odd shapes: it gets `MZ.Prefs.UseGpuAcceleration false` once Premiere has written its
 preferences, and `DS.DisableDirectXDisplay true` and `Player.DirectXAcceleratedRenderer false`. Older versions of
@@ -305,7 +307,7 @@ Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-pac
 | Step | Why |
 |---|---|
 | Wine TkG staging 11.17, DXVK 3.0.1, vkd3d-proton 3.0.1 (nvidia-libs 1.0.2 only with `--cuda`) | the NuxFX stack (it was tested with Wine 11.12; 11.17 is needed for Premiere Pro 2026: Wine 11.12's gdiplus replaces the family name of a private font by its full name, so 2026 stops with "FontFamilyNotFound Font: Adobe Clean"); every download is pinned by SHA-256 |
-| `wine-speed/`: Wine's `gdiplus.dll` with two speed patches, Wine keeping 64 unused fonts in place of 10 (`win32u.so`), and Wine's `winmm.dll` and `winepulse.so` with an even sound clock | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, and text is measured and drawn 4 to 10 times faster. The clock of the sound that Premiere plays (MME) moves on in steps of 1 ms in place of 10 ms steps that came 5 to 16 ms apart, and Wine's sound threads get the priority they ask for (see *Speed*). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
+| `wine-speed/`: Wine's `gdiplus.dll` with two speed patches, Wine keeping 64 unused fonts in place of 10 (`win32u.so`), and Wine's `winmm.dll` and `winepulse.so` with an even sound clock | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, and text is measured and drawn 4 to 10 times faster. The clock of the sound that Premiere plays (MME) moves on in steps of 1 ms in place of 10 ms steps that came 5 to 16 ms apart, its buffers go to the sound server at once and come back as soon as they have played, so Premiere's sound needs 20 ms of latency in place of 30, and Wine's sound threads get the priority they ask for (see *Speed*). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
 | The `ntsync` module, loaded now and at each boot (`/etc/modules-load.d/premierenux-ntsync.conf`), when the kernel has it and does not load it | Wine waits on events, mutexes and semaphores in the kernel through `/dev/ntsync`; without it each wait is a round trip to the wineserver (see *Speed*) |
 | A nice limit of -11 for the user (`/etc/security/limits.d/99-premierenux.conf`, from the next login), when the user may set no nice value below 0 | Wine gives a thread the nice value of its Windows priority only when it may lower nice values: then Premiere's playback and audio threads come before its background work (see *Speed*) |
 | On hosts that reach the GPU through Direct3D 12 (`/dev/dxg`): Mesa 25.2.8 dzn and OpenGL driver | prebuilt by NuxFX (Vulkan on Direct3D 12), with its patch 28 that Object Mask needs (the DirectML kernel of the tool crashed the Direct3D 12 driver of an NVIDIA GPU); a package of another build is replaced. Other hosts use their own Vulkan and OpenGL and skip this (`--no-dzn`) |
@@ -409,15 +411,19 @@ the same.
 
 ### The sound clock
 
-Premiere plays its sound through MME (Windows' `waveOut`, with the 30 ms latency that the launcher sets), and a player
-keeps its video in step with the sound by the clock that the sound gives: how far it has played (`waveOutGetPosition`)
-or which buffers came back done (`WOM_DONE`). Under Wine 11.17 that clock moved unevenly:
+Premiere plays its sound through MME (Windows' `waveOut`, with the latency that the launcher sets), and a player keeps
+its video in step with the sound by the clock that the sound gives: how far it has played (`waveOutGetPosition`) or
+which buffers came back done (`WOM_DONE`). Under Wine 11.17 that clock moved unevenly, and the sound needed more
+latency than it should:
 
 - Wine's PulseAudio driver moves a stream on by a period of 10 ms each time its timer thread wakes, and it timed that
   thread by the sound server's clock, which PipeWire moves in steps of its own period (512 frames at 48 kHz: 10.7 ms).
   The periods came 5 to 16 ms apart, and the position stood still in between.
 - `waveOutGetPosition` gave what had been sent to the sound server, not what had played: 20 ms ahead with three
   buffers of 10 ms, in steps of a buffer.
+- A buffer that a program wrote while the sound played waited for the next period before it went on to the sound
+  server, and a buffer came back done only at a period too, up to 10 ms after it had played. A program that keeps
+  little sound queued ran dry: Premiere needed 30 ms of MME latency (25 ms left a gap of 10 ms).
 - Wine asks for *time critical* priority for its sound threads on the Linux side, but makes them as system threads,
   which have no Windows thread block: the wineserver never learns their Linux thread, and they kept the name and the
   nice value of the thread that opened the sound (0 or -1 in place of -11).
@@ -429,8 +435,10 @@ or which buffers came back done (`WOM_DONE`). Under Wine 11.17 that clock moved 
   between two periods the position moves on with the clock, as far as the next period takes it; the two threads set
   their own name (`audio_client_main`, `audio_client_timer`) and nice value; and the time stamps of the sound clock no
   longer overflow after 25.6 hours of uptime.
-- `winmm.dll` (`winmm-clock.patch`): `waveOutGetPosition` gives what the audio clock has played, as Windows does, and
-  the thread that hands the buffers of `waveOut` on (`winmm_devices`) runs at *time critical* priority.
+- `winmm.dll` (`winmm-clock.patch`): `waveOutGetPosition` gives what the audio clock has played, as Windows does; a
+  buffer written while the sound plays goes on to the sound server at once, and the first one queued comes back done
+  as soon as the audio clock has played it; and the thread that hands the buffers of `waveOut` on (`winmm_devices`)
+  runs at *time critical* priority.
 
 `wine-speed/check/avclock.sh` measures it on a test program that plays a tone through `waveOut` in three buffers of
 10 ms, reads the position about every millisecond, and shows a 60 fps video by it (frame N once the clock passes
@@ -441,22 +449,47 @@ of 512 frames). Two runs each, the lower and the higher value where they differ:
 | `waveOutGetPosition` | Runner's own files | `wine-speed/` |
 |---|---|---|
 | Moves on in steps of | 10 ms | as often as it is read (here every 1.05 ms) |
-| Steps apart: 95th percentile / longest | 14.8–15.8 / 16.0 ms | 1.1 / 1.2 ms |
-| Distance from an even clock: 95th percentile / most | 7.4–9.2 / 11.1–14.7 ms | 0.6–1.2 / 0.9–2.1 ms |
-| 60 fps video by it, time between frames: median / 95th percentile / longest | 17.9 / 24.3–25.3 / 29.7–30.5 ms | 16.9 / 17.0 / 17.9 ms |
-| The same with 12 busy loops | 17.7–18.0 / 23.8–24.2 / 28.5–29.7 ms | 16.7 / 17.9–18.1 / 19.3–21.4 ms |
+| Steps apart: 95th percentile / longest | 14.9–15.8 / 16.0 ms | 1.1 / 1.5–2.2 ms |
+| Distance from an even clock: 95th percentile / most | 7.7 / 10.8 ms | 0.8–1.1 / 1.1–1.4 ms |
+| 60 fps video by it, time between frames: median / 95th percentile / longest | 17.9 / 24.2–25.2 / 30.5–30.6 ms | 16.9 / 17.0 / 18.0 ms |
+| The same with 12 busy loops | 17.6–18.2 / 25.0–25.3 / 30.6–31.1 ms | 16.6–16.7 / 18.0–18.1 / 19.8–20.3 ms |
 | Ahead of the buffers done (`WOM_DONE`), on average | 20 ms (the two buffers queued) | 5 ms (the part of the next buffer that has played) |
 
-The buffers come back done 10 ms apart as before, but more evenly: 95th percentile 10.6 ms in place of 14.8–15.8 ms
-(11.6–11.7 in place of 15.7–16.2 ms with 12 busy loops). A program that plays through WASAPI gets the same clock from
-`IAudioClock` (one run each: frames 17.1 in place of 24.3 ms apart at the 95th percentile, and 18.0 in place of 24.6 ms
-with 12 busy loops, where the longest took 19.2 in place of 49.5 ms). The tone had no gap in these runs, except with
-the runner's own files in the WASAPI run with 12 busy loops (3 gaps, 30 ms in all). The test machine had been up for
-more than 28 hours, past the 25.6 after which the time stamps of `IAudioClock_GetPosition` overflow: with the runner's
-own `winepulse.so`, a position moved on by the time since its time stamp came out negative.
+The buffers come back done 10 ms apart as before, but more evenly: 95th percentile 10.6 ms in place of 14.9–15.8 ms
+(11.4–11.6 in place of 15.7 ms with 12 busy loops). A program that plays through WASAPI gets the same clock from
+`IAudioClock`: frames 17.0 in place of 24.3–24.4 ms apart at the 95th percentile, and 18.1–18.2 in place of 24.1–24.3 ms
+with 12 busy loops, where the longest took 20.3–29.7 in place of 30.4–31.0 ms. The tone had no gap and no other break
+in these runs (`avclock.sh` checks the recording to the sample). The test machine had been up for more than 28 hours,
+past the 25.6 after which the time stamps of `IAudioClock_GetPosition` overflow: with the runner's own `winepulse.so`,
+a position moved on by the time since its time stamp came out negative.
 
-Wine's own tests of mmdevapi and dsound, and those of winmm's `waveOut` with the playback that `WINETEST_INTERACTIVE`
-turns on (into the default output), give the same results with these files as with the runner's own: no failures.
+How little sound a program can keep queued and still play through: the same program with fewer or shorter buffers,
+10 s a run, two or three runs (one for 10 ms with 12 busy loops), the gaps in the tone found to the sample:
+
+| Queued in `waveOut` | Runner's own files | `wine-speed/` | Runner's own, 12 busy loops | `wine-speed/`, 12 busy loops |
+|---|---|---|---|---|
+| 30 ms: 3 buffers of 10 ms | no gap | no gap | no gap | no gap |
+| 20 ms: 2 of 10 ms | no gap; once 2 gaps, 31 ms | no gap | 2 gaps, 21–31 ms | no gap |
+| 20 ms: 4 of 5 ms | 2 gaps, 31–32 ms | no gap | 2 gaps, 31–32 ms | no gap |
+| 15 ms: 3 of 5 ms | 185–188 gaps, 3.0 s | no gap | 188–192 gaps, 3.1 s | no gap; once 2 gaps, 26 ms |
+| 10 ms: 2 of 5 ms | 296–300 gaps, 5.5 s | no gap | 304 gaps, 5.5 s | no gap |
+| 9 ms: 3 of 3 ms | 330–331 gaps, 5.9–6.0 s | no gap | 331 gaps, 6.0 s | no gap; once 2 gaps, 31 ms |
+
+Each time the sound server runs dry, it plays a period of silence (10.7 ms), and Wine's PulseAudio driver then puts
+silence in front of what comes next, up to its buffer target: about 20 ms more, so one late buffer is a gap of about
+30 ms. The runner's own files gave each buffer back up to 10 ms after it had played, so 15 ms queued ran dry about 9
+times a second, and 20 ms once in most runs, often at the start of playback (0.08 to 0.1 s in). With `wine-speed/`,
+10 ms played through, from the start. In 60 s with 12 busy loops, 30 ms played through with both, 20 ms in four buffers
+too, and 20 ms in two buffers ran dry once with `wine-speed/` (35 s in, 22 ms of gap; the runner's own files at the
+start). On a sink that reports latency (a USB headset here: 64 ms), libpulse holds a stream's clock at 0 for that long
+after each start; with that put in front of libpulse (`LD_PRELOAD`, on the null sink) `wine-speed/` played 30, 20, 15
+and 10 ms through, and the runner's own files broke up from 20 ms down as above. The new `winmm.dll` with the runner's
+own `winepulse.so`, whose clock moves only at its periods, still broke up at 15 ms (2 gaps, 32 ms), so the launcher sets
+20 ms only with both files of `wine-speed/`: twice the smallest queue that played through.
+
+Wine's own tests of mmdevapi and dsound, and those of winmm (`waveOut` and MCI with the playback that
+`WINETEST_INTERACTIVE` turns on, into the default output, and capture), give the same results with these files as with
+the runner's own: no failures, but for the same ones in MCI, whose video part has no window here.
 Measured with the test program, not with Premiere.
 
 ### Waiting and scheduling
@@ -529,8 +562,9 @@ set up and `doctor.sh` reports:
 - `wine-speed/build.sh` rebuilds `gdiplus.dll`, `winmm.dll` and `winepulse.so` (downloads Wine's source; needs flex,
   bison, libpulse's development files and the MinGW-w64 cross compiler or clang with lld). `tests/wine_speed.sh
   wine-11.17.tar.xz` compares the patched functions of gdiplus with the original ones and checks that the sound clock
-  patches apply, `wine-speed/check/avclock.sh` shows the sound clock with the runner's own files and with others, and
-  `scripts/font_cache.py --show` tells how many unused fonts a `win32u.so` keeps.
+  patches apply, `wine-speed/check/avclock.sh` shows the sound clock with the runner's own files and with others (and
+  where the tone broke up; `ARGS="mme 3 10 10; mme 2 5 10"` tries several queues), and `scripts/font_cache.py --show`
+  tells how many unused fonts a `win32u.so` keeps.
 
 ## Credits and license
 

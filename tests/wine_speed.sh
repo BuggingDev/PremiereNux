@@ -6,7 +6,8 @@
 #  - font_cache.py: on a copy of the runner's win32u.so, when the installed runner (or PRNUX_HOME's) has the one that
 #    install.sh knows.
 #  - winepulse-clock.patch and winmm-clock.patch (with staging/): they apply to Wine 11.17's files. Needs the tarball.
-#  - gdiplus.dll, winmm.dll, winepulse.so: the SHA-256 values that install.sh pins.
+#  - gdiplus.dll, winmm.dll, winepulse.so: the SHA-256 values that install.sh pins, and the strings in them by which
+#    doctor.sh and launch_premiere.sh know them in a runner.
 #  - the installer's wine-speed/ step, on copies of the runner's own files when they are here.
 #   tests/wine_speed.sh [wine-11.17.tar.xz]      (default: $WORK/wine-11.17.tar.xz, as wine-speed/build.sh keeps it)
 set -eu
@@ -29,6 +30,27 @@ for f in gdiplus.dll:GDIPLUS_SHA winmm.dll:WINMM_SHA winepulse.so:WINEPULSE_SHA;
         echo "wine_speed: FAILED: git does not have wine-speed/$name (see .gitignore)"; fail=1
     fi
 done
+
+# doctor.sh and launch_premiere.sh know these files in a runner by strings in them (Wine's trace messages); the launcher
+# sets 20 ms of MME latency for Premiere only with these two
+marks=1
+while IFS=: read -r name text scripts; do
+    if ! LC_ALL=C grep -qaF "$text" "wine-speed/$name"; then
+        echo "wine_speed: FAILED: wine-speed/$name lacks \"$text\""; marks=0
+    fi
+    for s in $scripts; do
+        grep -qF "'$text'" "scripts/$s" || { echo "wine_speed: FAILED: scripts/$s does not look for \"$text\""; marks=0; }
+    done
+done << 'EOF'
+winepulse.so:steady clock offset:doctor.sh launch_premiere.sh
+winmm.dll:by the audio clock:doctor.sh
+winmm.dll:due back by the audio clock:doctor.sh launch_premiere.sh
+EOF
+if [ "$marks" = 1 ]; then
+    echo "wine_speed: doctor.sh and launch_premiere.sh find their strings in winepulse.so and winmm.dll"
+else
+    fail=1
+fi
 
 # font_cache.py on a copy of the runner's win32u.so
 W32U="${PRNUX_HOME:-$HOME/.local/share/premierenux}/runner/lib/wine/x86_64-unix/win32u.so"

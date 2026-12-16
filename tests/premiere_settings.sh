@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # premiere_settings.py on a made-up prefix: new files, files as Premiere writes them, a second run that changes nothing,
-# a latency the user chose, the switches that turn it off, broken files, Premiere 27, Premiere 25 and an older Premiere.
+# a latency the user chose, the one for the runner's winmm.dll, the switches that turn it off, broken files, Premiere 27,
+# Premiere 25 and an older Premiere.
 set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -10,6 +11,7 @@ u="$tmp/users/me"
 app="$u/AppData/Roaming/Adobe/Premiere Pro/26.0"
 prefs="$u/Documents/Adobe/Premiere Pro/26.0/Profile-me/Adobe Premiere Pro Prefs"
 run() { python3 scripts/premiere_settings.py "$u" "${1-26.0}"; }
+run_mme() { python3 scripts/premiere_settings.py "$u" "$1" "$2"; }  # run_mme VERSION MME_MS
 check_prefs() {  # check_prefs GPU_UI MME_LATENCY [ENTRY_THAT_MUST_STAY]
     python3 - "$prefs" "$@" <<'PY'
 import json, sys, xml.etree.ElementTree as ET
@@ -66,6 +68,24 @@ if grep -q AnalyzeImportedMediaForMISO "$prefs"; then exit 1; fi  # media analys
 sed -i 's/"abe.io.audio.mme.latency":30/"abe.io.audio.mme.latency":80/' "$prefs"
 [[ -z $(run) ]]
 check_prefs false 80
+[[ -z $(run_mme 26.0 20) ]]
+check_prefs false 80
+
+# With wine-speed/'s winmm.dll the launcher asks for 20 ms: it replaces 30 and Premiere's 200, and gives way to 30 again
+# with another winmm.dll; any other latency stays
+sed -i 's/"abe.io.audio.mme.latency":80/"abe.io.audio.mme.latency":30/' "$prefs"
+[[ $(run_mme 26.0 20) == *"MME latency 20 ms"* ]]
+check_prefs false 20 text.panel.ui.check.spelling
+[[ -z $(run_mme 26.0 20) ]]
+[[ $(run) == *"MME latency 30 ms"* ]]
+check_prefs false 30
+sed -i 's/"abe.io.audio.mme.latency":30/"abe.io.audio.mme.latency":200/' "$prefs"
+run_mme 26.0 20 > /dev/null
+check_prefs false 20
+sed -i 's/"abe.io.audio.mme.latency":20/"abe.io.audio.mme.latency":25/' "$prefs"
+[[ -z $(run_mme 26.0 20) && -z $(run) ]]
+check_prefs false 25
+sed -i 's/"abe.io.audio.mme.latency":25/"abe.io.audio.mme.latency":80/' "$prefs"
 
 # The switches: PRNUX_PREMIERE_SETTINGS=0 and PRNUX_SCR_DIALOG=1 leave their files alone
 sed -i 's/<MZ.Prefs.UseGpuAcceleration>false/<MZ.Prefs.UseGpuAcceleration>true/' "$prefs"
@@ -116,6 +136,9 @@ grep -q $'^DS.DisableDirectXDisplay\ttrue\tfalse\r$' "$v27/Debug Database.txt"
 prefs="$p27" check_prefs false 30
 grep -q '<BE.Prefs.MediaIntelligence.AnalyzeImportedMediaForMISO>false</BE' "$p27"
 [[ -z $(run 27.0) ]]
+rm "$p27"
+[[ $(run_mme 27.0 20) == *"MME output at 20 ms"* ]]
+prefs="$p27" check_prefs false 20
 
 # An older Premiere (24.0): only a start-up report state that Premiere wrote changes; with an unknown version that file
 # changes in every folder

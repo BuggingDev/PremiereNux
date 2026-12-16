@@ -3,15 +3,17 @@
 # Copyright (C) 2026 PremiereNux contributors
 """Settings that Premiere Pro needs under Wine. launch_premiere.sh runs this before each start.
 
-    premiere_settings.py USER_DIR VERSION
+    premiere_settings.py USER_DIR VERSION [MME_MS]
 
 USER_DIR is the Windows user folder in the prefix (drive_c/users/<name>), VERSION the name of Premiere's settings
-folders (26.0 for Premiere Pro 2026, 27.0 for 2027; empty when unknown). A setting is written only when it differs, so a
-second run changes nothing. A file that does not exist yet is created with these settings alone; Premiere adds its own
-entries when it saves it. A new preferences file also starts with media analysis off, which Premiere's Import view can
-turn back on. The settings were checked with Premiere Pro 26.5.2; 27 and newer get them as 26 does. Version 25 gets the
-interface setting, in a preferences file that Premiere has written, and two of the monitor display entries; older
-versions get only the start-up report setting, in a file that Premiere has written. Prints one line per change.
+folders (26.0 for Premiere Pro 2026, 27.0 for 2027; empty when unknown). MME_MS is the latency of Premiere's sound
+output for the runner: 30 ms (the default) with Wine's own winmm.dll, 20 with the winmm.dll and winepulse.so of
+wine-speed/, which launch_premiere.sh looks for. A setting is written only when it differs, so a second run changes nothing. A file that
+does not exist yet is created with these settings alone; Premiere adds its own entries when it saves it. A new
+preferences file also starts with media analysis off, which Premiere's Import view can turn back on. The settings were
+checked with Premiere Pro 26.5.2; 27 and newer get them as 26 does. Version 25 gets the interface setting, in a
+preferences file that Premiere has written, and two of the monitor display entries; older versions get only the
+start-up report setting, in a file that Premiere has written. Prints one line per change.
 
     PRNUX_PREMIERE_SETTINGS=0   leaves the Debug Database and the preferences alone
     PRNUX_SCR_DIALOG=1          keeps the System Compatibility Report at start
@@ -53,9 +55,13 @@ GPU_UI = 'MZ.Prefs.UseGpuAcceleration'
 # a clip from the same hard disk meanwhile. Only a new preferences file gets it off; the
 # setting is the user's afterwards ("Media analysis" in the Import view).
 ANALYSIS = 'BE.Prefs.MediaIntelligence.AnalyzeImportedMediaForMISO'
-# Premiere's audio class under Wine is MME, whose own latency default is 200 ms. 30 ms played without a gap.
+# Premiere's audio class under Wine is MME, whose own latency default is 200 ms. With Wine's own winmm.dll 30 ms played
+# without a gap (25 left one of 10 ms). wine-speed/'s winmm.dll hands each buffer on at once and gives it back as soon
+# as its winepulse.so has played it, and a test program had no gap with 10 ms queued (README, "The sound clock"): 20 ms
+# with them. Both are PremiereNux's own values and follow the runner's files (Premiere's 200 too); another latency
+# chosen in Premiere stays.
 AUDIO = 'App.Prefs.AudioHardwareSetup'
-MME_DEFAULT, MME_LATENCY = 200, 30
+MME_DEFAULT, MME_STOCK, MME_FAST = 200, 30, 20
 AUDIO_SETUP = {
     'abe.io.audio.classes': [
         {'abe.io.audio.asio.inputdevicename': '', 'abe.io.audio.asio.inputdeviceuid': '',
@@ -66,7 +72,7 @@ AUDIO_SETUP = {
          'abe.io.audio.class.default': False, 'abe.io.audio.class.id': 1634953583},
         {'abe.io.audio.class.default': True, 'abe.io.audio.class.id': 1835885856,
          'abe.io.audio.mme.inputdevicename': '', 'abe.io.audio.mme.inputdeviceuid': '22222222-2222-2222-2222-22222222',
-         'abe.io.audio.mme.latency': MME_LATENCY, 'abe.io.audio.mme.masterdevice': False,
+         'abe.io.audio.mme.latency': MME_STOCK, 'abe.io.audio.mme.masterdevice': False,
          'abe.io.audio.mme.outputdevicename': 'System Default - Speakers (PulseAudio Output)',
          'abe.io.audio.mme.outputdeviceuid': '11111111-1111-1111-1111-11111111', 'abe.io.audio.mme.samplerate': 48000},
     ],
@@ -149,9 +155,10 @@ def set_property(data, name, value):
     return data[:at] + b'\n\t\t\t' + element + data[at:]
 
 
-def preferences_file(path, full=True):
+def preferences_file(path, full=True, mme=MME_STOCK):
     # full: every setting; else only the interface setting, and only in a file that Premiere has written (the frame of a
-    # new file is the one of Premiere 26)
+    # new file is the one of Premiere 26). mme: the MME latency for the runner, in place of Premiere's default and of
+    # PremiereNux's other value
     try:
         with open(path, 'rb') as f:
             data = f.read()
@@ -172,15 +179,20 @@ def preferences_file(path, full=True):
         if m:
             raw = m.group(1).decode('utf-8').replace('&lt;', '<').replace('&gt;', '>').replace('&quot;', '"')
             setup = json.loads(raw.replace('&apos;', "'").replace('&amp;', '&'))
-            mme = [c for c in setup.get('abe.io.audio.classes', []) if c.get('abe.io.audio.mme.latency') == MME_DEFAULT]
-            for c in mme:
-                c['abe.io.audio.mme.latency'] = MME_LATENCY
-            if mme:
+            ours = {MME_DEFAULT, MME_STOCK, MME_FAST} - {mme}
+            classes = [c for c in setup.get('abe.io.audio.classes', []) if c.get('abe.io.audio.mme.latency') in ours]
+            for c in classes:
+                c['abe.io.audio.mme.latency'] = mme
+            if classes:
                 new = set_property(new, AUDIO, xml_text(json.dumps(setup, separators=(',', ':'), ensure_ascii=False)).encode())
-                done.append('MME latency %d ms' % MME_LATENCY)
+                done.append('MME latency %d ms' % mme)
         else:
-            new = set_property(new, AUDIO, xml_text(json.dumps(AUDIO_SETUP, separators=(',', ':'))).encode())
-            done.append('MME output at %d ms' % MME_LATENCY)
+            setup = json.loads(json.dumps(AUDIO_SETUP))
+            for c in setup['abe.io.audio.classes']:
+                if 'abe.io.audio.mme.latency' in c:
+                    c['abe.io.audio.mme.latency'] = mme
+            new = set_property(new, AUDIO, xml_text(json.dumps(setup, separators=(',', ':'))).encode())
+            done.append('MME output at %d ms' % mme)
     if new == data:
         return
     ET.fromstring(new)  # still well-formed, or nothing is written
@@ -188,12 +200,12 @@ def preferences_file(path, full=True):
     print('%s %s: %s' % ('created' if data is None else 'updated', path, ', '.join(done)))
 
 
-def preferences(folder, user, full=True):
+def preferences(folder, user, full=True, mme=MME_STOCK):
     # Premiere keeps its preferences in Profile-<Windows user>; other profiles (a Creative Cloud one) only when it has them
     name = 'Adobe Premiere Pro Prefs'
     own = os.path.join(folder, 'Profile-' + user, name)
     for path in [own] + sorted(set(glob.glob(os.path.join(folder, 'Profile-*', name))) - {own}):
-        guarded(lambda path: preferences_file(path, full), path)
+        guarded(lambda path: preferences_file(path, full, mme), path)
 
 
 def no_startup_report(path, create):
@@ -220,6 +232,7 @@ def no_startup_report(path, create):
 
 def main():
     user_dir, version = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else ''
+    mme = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3].isdigit() and int(sys.argv[3]) > 0 else MME_STOCK
     roaming = os.path.join(user_dir, 'AppData', 'Roaming', 'Adobe', 'Premiere Pro')
     major = version.split('.')[0]
     checked = major.isdigit() and int(major) >= 26  # the versions these settings were checked with
@@ -231,7 +244,7 @@ def main():
     if os.environ.get('PRNUX_PREMIERE_SETTINGS', '1') != '0' and checked:
         guarded(debug_database, os.path.join(roaming, version, 'Debug Database.txt'))
         preferences(os.path.join(user_dir, 'Documents', 'Adobe', 'Premiere Pro', version),
-                    os.path.basename(os.path.normpath(user_dir)), full=True)
+                    os.path.basename(os.path.normpath(user_dir)), full=True, mme=mme)
     elif os.environ.get('PRNUX_PREMIERE_SETTINGS', '1') != '0' and ui_checked:
         # 25.x: the interface drawn by the GPU gives buttons and fields odd shapes, so the CPU draws it, and the monitors
         # avoid the DirectX display path (needed with the CUDA renderer); the other settings were checked with 26 only
