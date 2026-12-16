@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # premiere_settings.py on a made-up prefix: new files, files as Premiere writes them, a second run that changes nothing,
-# a latency the user chose, the switches that turn it off, broken files and an older Premiere.
+# a latency the user chose, the switches that turn it off, broken files, Premiere 25 and an older Premiere.
 set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -81,6 +81,31 @@ out=$(run)
 [[ $out == *"left as is"* && $(cat "$app/SCRPriorState.json") == 'not json' ]]
 [[ $(cat "$prefs") == '<PremiereData><Properties Version="1">' ]]
 ls "$app" "$(dirname "$prefs")" | grep -q '\.tmp$' && exit 1
+
+# Premiere 25: two monitor entries in the Debug Database, and the interface setting only in a preferences file that
+# Premiere wrote (no audio setting, media analysis left alone)
+a25="$u/AppData/Roaming/Adobe/Premiere Pro/25.0"
+p25="$u/Documents/Adobe/Premiere Pro/25.0/Profile-me/Adobe Premiere Pro Prefs"
+run 25.0 > /dev/null
+grep -q $'^DS.DisableDirectXDisplay\ttrue\tfalse\r$' "$a25/Debug Database.txt"
+grep -q $'^Player.DirectXAcceleratedRenderer\tfalse\ttrue\r$' "$a25/Debug Database.txt"
+[[ $(wc -l < "$a25/Debug Database.txt") == 2 && ! -e "$p25" && ! -e "$a25/SCRPriorState.json" ]]
+mkdir -p "$(dirname "$p25")"
+cat > "$p25" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<PremiereData Version="3">
+	<Preferences ObjectRef="1"/>
+	<Preferences ObjectID="1" ClassID="f06902ec-e637-4744-a586-c26202143e36" Version="29">
+		<Properties Version="1">
+			<MZ.Prefs.UseGpuAcceleration>true</MZ.Prefs.UseGpuAcceleration>
+		</Properties>
+	</Preferences>
+</PremiereData>
+EOF
+run 25.0 > /dev/null
+grep -q '<MZ.Prefs.UseGpuAcceleration>false</MZ.Prefs.UseGpuAcceleration>' "$p25"
+if grep -q -e AudioHardwareSetup -e AnalyzeImportedMediaForMISO "$p25"; then exit 1; fi
+[[ -z $(run 25.0) ]]
 
 # An older Premiere (24.0): only a start-up report state that Premiere wrote changes; with an unknown version that file
 # changes in every folder

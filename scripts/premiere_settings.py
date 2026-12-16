@@ -9,9 +9,9 @@ USER_DIR is the Windows user folder in the prefix (drive_c/users/<name>), VERSIO
 folders (26.0 for Premiere Pro 2026; empty when unknown). A setting is written only when it differs, so a second run
 changes nothing. A file that does not exist yet is created with these settings alone; Premiere adds its own entries
 when it saves it. A new preferences file also starts with media analysis off, which Premiere's Import view can turn
-back on. The settings were checked with Premiere Pro 26.5.2; version 25 gets the interface setting, the monitor
-display entries and media analysis off, older versions get only the start-up report setting in a file that Premiere
-has written. Prints one line per change.
+back on. The settings were checked with Premiere Pro 26.5.2. Version 25 gets the interface setting, in a
+preferences file that Premiere has written, and two of the monitor display entries; older versions get only the
+start-up report setting, in a file that Premiere has written. Prints one line per change.
 
     PRNUX_PREMIERE_SETTINGS=0   leaves the Debug Database and the preferences alone
     PRNUX_SCR_DIALOG=1          keeps the System Compatibility Report at start
@@ -149,18 +149,22 @@ def set_property(data, name, value):
     return data[:at] + b'\n\t\t\t' + element + data[at:]
 
 
-def preferences_file(path, full=True, analysis=False):
+def preferences_file(path, full=True):
+    # full: every setting; else only the interface setting, and only in a file that Premiere has written (the frame of a
+    # new file is the one of Premiere 26)
     try:
         with open(path, 'rb') as f:
             data = f.read()
     except FileNotFoundError:
+        if not full:
+            return
         data = None
     new = NEW_PREFS if data is None else data
     done = []
     old, new = new, set_property(new, GPU_UI, b'false')
     if new != old:
         done.append(GPU_UI + '=false')
-    if (full and data is None) or analysis:
+    if data is None:
         new = set_property(new, ANALYSIS, b'false')
         done.append(ANALYSIS + '=false')
     if full:
@@ -184,12 +188,12 @@ def preferences_file(path, full=True, analysis=False):
     print('%s %s: %s' % ('created' if data is None else 'updated', path, ', '.join(done)))
 
 
-def preferences(folder, user, full=True, analysis=False):
+def preferences(folder, user, full=True):
     # Premiere keeps its preferences in Profile-<Windows user>; other profiles (a Creative Cloud one) only when it has them
     name = 'Adobe Premiere Pro Prefs'
     own = os.path.join(folder, 'Profile-' + user, name)
     for path in [own] + sorted(set(glob.glob(os.path.join(folder, 'Profile-*', name))) - {own}):
-        guarded(lambda path: preferences_file(path, full, analysis), path)
+        guarded(lambda path: preferences_file(path, full), path)
 
 
 def no_startup_report(path, create):
@@ -219,7 +223,7 @@ def main():
     roaming = os.path.join(user_dir, 'AppData', 'Roaming', 'Adobe', 'Premiere Pro')
     major = version.split('.')[0]
     checked = major.isdigit() and int(major) >= 26  # the versions these settings were checked with
-    ui_checked = major.isdigit() and int(major) >= 25  # Premiere 25 draws its UI with Direct2D, which Wine lacks
+    ui_checked = major.isdigit() and int(major) >= 25  # 25: the interface and monitor settings, checked with 25
     if os.environ.get('PRNUX_SCR_DIALOG', '0') != '1':
         # before the first start of a checked version the file is created, so that the report does not show even once
         for folder in [os.path.join(roaming, version)] if version else glob.glob(os.path.join(roaming, '*', '')):
@@ -229,11 +233,11 @@ def main():
         preferences(os.path.join(user_dir, 'Documents', 'Adobe', 'Premiere Pro', version),
                     os.path.basename(os.path.normpath(user_dir)), full=True)
     elif os.environ.get('PRNUX_PREMIERE_SETTINGS', '1') != '0' and ui_checked:
-        # 25.x: the interface is drawn by the software renderer, the monitors avoid the DirectX display path (needed with
-        # the CUDA renderer), and media analysis is off; the other settings were checked with 26 only
+        # 25.x: the interface drawn by the GPU gives buttons and fields odd shapes, so the CPU draws it, and the monitors
+        # avoid the DirectX display path (needed with the CUDA renderer); the other settings were checked with 26 only
         guarded(lambda path: debug_database(path, MONITOR), os.path.join(roaming, version, 'Debug Database.txt'))
         preferences(os.path.join(user_dir, 'Documents', 'Adobe', 'Premiere Pro', version),
-                    os.path.basename(os.path.normpath(user_dir)), full=False, analysis=True)
+                    os.path.basename(os.path.normpath(user_dir)), full=False)
 
 
 if __name__ == '__main__':

@@ -17,17 +17,6 @@ set -u
 # DXVK: a queue of one frame, no wait for the vertical blank, and Direct3D names the NVIDIA GPU as what it is (DXVK can
 # report it as an AMD one). A DXVK_CONFIG from the environment replaces this.
 export DXVK_CONFIG="${DXVK_CONFIG:-dxgi.maxFrameLatency = 1; dxgi.syncInterval = 0; dxgi.hideNvidiaGpu = False}"
-# DXVK takes the first Vulkan device, which on a laptop with two GPUs is often the integrated one, while Premiere's
-# renderer (with the CUDA bridge the NVIDIA GPU) runs on the discrete GPU; frames would then cross the two GPUs. This
-# points DXVK at the discrete GPU when there is one (a DXVK_FILTER_DEVICE_NAME from the environment stays).
-if [ -z "${DXVK_FILTER_DEVICE_NAME:-}" ] && command -v vulkaninfo > /dev/null 2>&1; then
-    DISCRETE_DEVICE=$(vulkaninfo --summary 2> /dev/null | awk '
-        /^[[:space:]]*deviceType[[:space:]]*=/ { type = $0; sub(/^[^=]*=[[:space:]]*/, "", type) }
-        /^[[:space:]]*deviceName[[:space:]]*=/ && type ~ /DISCRETE_GPU/ {
-            name = $0; sub(/^[^=]*=[[:space:]]*/, "", name); print name; exit }
-    ')
-    [ -n "$DISCRETE_DEVICE" ] && export DXVK_FILTER_DEVICE_NAME="$DISCRETE_DEVICE"
-fi
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/common.sh"
 SECS=0
