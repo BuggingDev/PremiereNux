@@ -9,7 +9,7 @@
 # (~/.config/premierenux/premierenux.conf, KEY=value lines), else from the defaults below.
 
 PRNUX_CONFIG="${PRNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/premierenux/premierenux.conf}"
-PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_DISABLE_CUDA PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_THREAD_HINTS PRNUX_LOCALE_FIX"
+PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_DISABLE_CUDA PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_THREAD_HINTS PRNUX_LOCALE_FIX PRNUX_START_PROJECT"
 if [ -f "$PRNUX_CONFIG" ]; then
     while IFS= read -r _line || [ -n "$_line" ]; do
         _line=${_line%$'\r'}
@@ -177,12 +177,22 @@ prnux_desktop_dir() {
 # finds no sound output. Wine talks to a PulseAudio-protocol server (PulseAudio, or PipeWire's pipewire-pulse) or to ALSA.
 # A server whose socket exists but does not answer is as bad as none, hence the time limit.
 
-# prnux_pulse_probe SERVER: success when that server answers within 4 s and has an output. SERVER "" is libpulse's own search
-# (PULSE_SERVER, the X11 property, client.conf, the default socket). The environment keeps SERVER on success.
+# prnux_pulse_probe SERVER: require an output, with a timeout on each query. SERVER "" uses libpulse's default
+# search. Reuse the replies for the log so that startup never opens extra, unbounded connections to the server.
 prnux_pulse_probe() {
     if [ -n "$1" ]; then export PULSE_SERVER="$1"; else unset PULSE_SERVER; fi
-    timeout 4 pactl info > /dev/null 2>&1 || return 1
-    [ -n "$(timeout 4 pactl list short sinks 2> /dev/null)" ]
+    local info sinks line name=PulseAudio count=0
+    info=$(LC_ALL=C timeout 4 pactl info 2> /dev/null) || return 1
+    sinks=$(timeout 4 pactl list short sinks 2> /dev/null) || return 1
+    [ -n "$sinks" ] || return 1
+    while IFS= read -r line; do
+        case "$line" in "Server Name: "*) name=${line#Server Name: }; break ;; esac
+    done <<< "$info"
+    while IFS= read -r line; do
+        [ -z "$line" ] || count=$((count + 1))
+    done <<< "$sinks"
+    [ "$count" -gt 0 ] || return 1
+    PRNUX_AUDIO_INFO="$name, $count output(s), server ${1:-by default}"
 }
 
 # prnux_audio_setup: looks for a sound server that answers and leaves PULSE_SERVER pointing at it (unset for libpulse's
@@ -201,7 +211,6 @@ prnux_audio_setup() {
         case "$cand" in unix:*) [ -S "${cand#unix:}" ] || continue ;; esac
         if prnux_pulse_probe "$cand"; then
             PRNUX_AUDIO=ok
-            PRNUX_AUDIO_INFO="$(pactl info 2> /dev/null | sed -n 's/^Server Name: //p' | head -n 1), $(pactl list short sinks 2> /dev/null | wc -l) output(s), server ${cand:-by default}"
             return 0
         fi
     done

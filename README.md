@@ -182,11 +182,40 @@ stay valid as long as the disk is mounted at the same place. Checked with Wine 1
 unbuffered overlapped reads, and a mapped view), all through Unicode names such as `!maç.mp4`; two internal NTFS SSDs
 were reached through Z:. `doctor.sh` lists the drive letters.
 
+**Media in a Bubblewrap sandbox.** Wine only sees the folders available inside the sandbox. If a file manager
+drop reports *File Import Failure*, check the source path inside the sandbox first. Map each media folder read-only
+at its original Linux path. This keeps drag and drop, the Import dialog and saved project paths consistent. Leave
+projects, exports and the media cache in a writable folder on a fast local disk.
+
+For a custom Bash wrapper, create a host file with one absolute directory per line, for example
+`/mnt/data/Clips` or `/run/media/alex/SSD/Video`. Use literal names without quotes or shell escapes.
+Keep the script and list outside the sandbox's writable folders. Add the following before starting Bubblewrap.
+
+```bash
+source /path/to/PremiereNux/scripts/media_mounts.sh
+media_args=()
+prnux_media_mounts media_args "$HOME/.config/premierenux/media-dirs"
+# Include "${media_args[@]}" after the base mounts and before the command in your bwrap invocation.
+```
+
+The helper accepts directories under `/mnt`, `/media` and `/run/media`. It skips missing or redirected paths.
+Mount the disk before starting Premiere. Restart Premiere after adding a folder or reconnecting a disk.
+The regular launcher runs without Bubblewrap and needs no list. With Premiere 2027 and Wine 11.17, a single
+drop of 235 H.264 clips from a read-only NTFS folder with spaces and Turkish letters imported all 235.
+The saved project reopened with the same 235 clips. An AV1 MP4 on a second disk imported as audio only on
+the same machine. A ProRes copy of that file included video and audio.
+
 The menu entry also opens `.prproj` files (MIME type `application/x-premiere-project`), and `launch_premiere.sh FILE...`
 passes files to Premiere. Wine's `winemenubuilder` is off, in the prefix and in the setup prefix. In the setup prefix it
 had added a second "Adobe Premiere Pro 2026" menu entry and a `.prproj` type. Both started Premiere in the setup prefix
 with the system's Wine, without the launcher's settings, the drop library or the CUDA bridge. The installer removes such
 entries, and `doctor.sh` counts them.
+
+**Open directly in the editing workspace.** To skip the Home screen, add
+`PRNUX_START_PROJECT=/home/alex/Videos/Editing.prproj` to `~/.config/premierenux/premierenux.conf`.
+Use the absolute Linux path of an existing project, without quotes. A small project on a local SSD works well.
+This opens the same editable project each time, so use *Save As* for a new edit. An explicit project takes priority.
+Use `launch_premiere.sh --home` for the Home screen. A missing startup project also falls back to Home.
 
 Right-click the application menu entry to try a 10, 20 or 40 ms PulseAudio buffer request. Try 20 ms if audio breaks
 up, and 40 ms if it still breaks up while the CPU is busy (a build in the background, for example). Actual playback

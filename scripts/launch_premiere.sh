@@ -12,7 +12,7 @@
 # leaves that out). PRNUX_AUDIO_LATENCY=MS asks the sound server for a buffer of MS milliseconds (as PULSE_LATENCY_MSEC
 # does). Under a tr_TR locale Premiere runs with en_US.UTF-8 (PRNUX_LOCALE_FIX=0 keeps tr_TR).
 #
-#   launch_premiere.sh [SECONDS] [FILE...]
+#   launch_premiere.sh [SECONDS] [--home | FILE...]
 #
 # SECONDS stops Premiere after that many seconds (default 0: no limit). FILE is a project (or media) for Premiere to
 # open, as the menu entry passes a .prproj that is opened from the file manager.
@@ -27,6 +27,18 @@ case "${1:-}" in
     '' | *[!0-9]*) ;;
     *) SECS=$1; shift ;;
 esac
+# A local project goes straight to the editing workspace, skipping the Home screen. An explicit file wins.
+# Never turn a missing path or a timed diagnostic run into an implicit project open.
+if [ "$#" = 1 ] && [ "$1" = --home ]; then
+    shift
+elif [ "$#" = 0 ] && [ "$SECS" = 0 ]; then
+    case "${PRNUX_START_PROJECT:-}" in
+        /*.[pP][rR][pP][rR][oO][jJ])
+            if [ -f "$PRNUX_START_PROJECT" ] && [ -r "$PRNUX_START_PROJECT" ]; then
+                set -- "$PRNUX_START_PROJECT"
+            fi ;;
+    esac
+fi
 # Wine's drive Z: is the Linux root, so /a/b.prproj is Z:\a\b.prproj
 FILES=()
 for f in "$@"; do
