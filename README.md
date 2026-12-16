@@ -5,6 +5,8 @@ Install Adobe Premiere Pro 2024 or 2026 on Linux with one command.
 PremiereNux sets up Wine (TkG staging) with DXVK and vkd3d-proton, and copies **your own** Premiere Pro
 and the few Adobe and Microsoft components it needs from a Windows installation. It follows the
 [MattKC forum guide](https://forum.mattkc.com/viewtopic.php?t=337) and adds what Premiere Pro 24.4 and 26.0 need beyond it.
+With its patched gdiplus and a larger font cache, Premiere's interface thread does about half the work under Wine (see
+[Speed](#speed)).
 The GPU stack is the one of [NuxFX](https://github.com/BuggingDev/NuxFX).
 
 PremiereNux contains no Adobe software.
@@ -206,13 +208,14 @@ the folders into one directory with this layout and run `./install.sh --windows 
 may stay blank).
 
 Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-packages`, `--cuda`, `--no-webview`,
-`--no-dzn`, `--build-shim`, `--force`, `--dry-run`; `./install.sh --help`.
+`--no-dzn`, `--build-shim`, `--build-gdiplus`, `--stock-wine`, `--force`, `--dry-run`; `./install.sh --help`.
 
 ## What the installer does
 
 | Step | Why |
 |---|---|
 | Wine TkG staging 11.17, DXVK 3.0.1, vkd3d-proton 3.0.1 (nvidia-libs 1.0.2 only with `--cuda`) | the NuxFX stack (it was tested with Wine 11.12; 11.17 is needed for Premiere Pro 2026: Wine 11.12's gdiplus replaces the family name of a private font by its full name, so 2026 stops with "FontFamilyNotFound Font: Adobe Clean"); every download is pinned by SHA-256 |
+| `wine-speed/`: Wine's `gdiplus.dll` with a speed patch, and Wine keeping 64 unused fonts in place of 10 (`win32u.so`) | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works 43% less during playback and 59% less while scrubbing or zooming, and the window answers sooner (see *Speed*). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
 | On hosts that reach the GPU through Direct3D 12 (`/dev/dxg`): Mesa 25.2.8 dzn and OpenGL driver | prebuilt by NuxFX (Vulkan on Direct3D 12), with its patch 28 that Object Mask needs (the DirectML kernel of the tool crashed the Direct3D 12 driver of an NVIDIA GPU); a package of another build is replaced. Other hosts use their own Vulkan and OpenGL and skip this (`--no-dzn`) |
 | Noto, DejaVu and Liberation fonts | Adobe's text engine throws `invalid map<K, T> key` and Premiere stops with "Initialization Failure" when Wine sees no system fonts |
 | `libpulse`, `libasound`, `pactl` | Wine's sound drivers (PulseAudio protocol, ALSA) and the check of the sound server |
@@ -228,6 +231,47 @@ Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-pac
 | `python3`, python-xlib | the launcher's settings for Premiere 2026 and its window helper (see *Premiere Pro 2026 launch options*) |
 | `x11-drop/premierenux_drop.so`, built with the system's C compiler (`gcc`) | without it a dialog that Premiere opens for dropped files takes no input, and Premiere stops responding (see *Premiere Pro 2026 launch options*) |
 | Menu entry with the `.prproj` type (`~/.local/share/mime/packages/premierenux.xml`); Wine menu entries that name the setup prefix are removed | a double-clicked project opens through the launcher, not in the setup prefix |
+
+## Speed
+
+Premiere draws its panels, the timeline and the time ruler through Windows' GDI+ (Wine's `gdiplus`), on the one thread
+that also takes the mouse and the keyboard. Under Wine that thread was busy for nearly all of playback, and a click or a
+scroll waited for it. `wine-speed/` changes two things in the runner:
+
+- **gdiplus.dll** is Wine 11.17's, with wine-staging's `gdiplus-Performance-Improvements` as the TkG runner has it,
+  plus `wine-speed/gdiplus-fast.patch`:
+  - a fill or clip that is one rectangle becomes one rectangle at once, in place of an edge for each scanline, sorted;
+  - other shapes sort their edges in about linear time in place of `qsort`;
+  - equal scanlines join before they become a GDI region, which takes rectangles one at a time;
+  - blending into 32-bit bitmaps works on the pixels directly, in place of two function calls for each pixel;
+  - a solid fill uses one row of its colour, in place of a buffer the size of the area.
+
+  Every result stays the same. `tests/wine_speed.sh` runs the changed functions next to the original ones on millions
+  of random shapes, rectangles and pixels. Screenshots of Premiere after the same steps are equal to the pixel.
+  `wine-speed/build.sh` builds the DLL from Wine's source; with the same compiler (here clang 23 with lld) every build
+  gives the same bytes.
+- **win32u.so** keeps 64 unused fonts in place of 10 (`scripts/font_cache.py`). Premiere's interface uses 16 sizes and
+  widths of Tahoma at a time, so with 10 Wine freed fonts and loaded them again more than 2000 times a second during
+  playback. Each load opened the font file in FreeType and ran its hinting program.
+
+Measured with Premiere Pro 26.5.2 in a hidden X server, on a project with a sequence of 26 game recordings. The
+same steps ran with each runner: half-resolution playback, scrubbing, zooming the timeline, selecting clips, opening
+menus. The table gives the time the interface thread ran per second of each step, and how long the window took to
+answer the window manager's ping (`_NET_WM_PING`, about four a second): the 95th percentile and the longest. That time
+is how long a click would wait.
+
+| Step | Interface thread, ms of work per s: stock → wine-speed | Window's answer, 95th percentile / longest: stock | with wine-speed |
+|---|---|---|---|
+| Playback at ½ resolution | 864 → 492 | 10 / 85 ms | 4 / 29 ms |
+| Scrubbing | 369 → 151 | 15 / 17 ms | 3 / 35 ms |
+| Zooming the timeline | 216 → 89 | 54 / 93 ms | 6 / 68 ms |
+| Selecting clips | 116 → 85 | 23 / 39 ms | 2 / 15 ms |
+| Opening menus | 15 → 16 | 2 / 2 ms | 2 / 4 ms |
+| Playback again | 889 → 511 | 12 / 100 ms | 4 / 4 ms |
+
+During playback the interface thread was busy 97% of the time with the stock runner, and 54% with `wine-speed/`.
+The longest single answer changes from run to run (zooming: 23, 39 and 68 ms in three runs with `wine-speed/`); the
+95th percentile stays put. The screenshots of both runs, at the start and after the last step, are the same.
 
 ## Notes
 
@@ -266,6 +310,9 @@ Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-pac
   Wine's `win32u.so` and `libX11.so.6`.
 - `tests/premiere_settings.sh`, `tests/setup_media.sh` and `tests/menu_entry.sh` check the launcher's settings for
   Premiere, the run of Adobe setup and the installer's menu step, without Wine.
+- `wine-speed/build.sh` rebuilds `gdiplus.dll` (downloads Wine's source; needs flex, bison and the MinGW-w64 cross
+  compiler or clang with lld). `tests/wine_speed.sh wine-11.17.tar.xz` compares the patched functions with the original
+  ones, and `scripts/font_cache.py --show` tells how many unused fonts a `win32u.so` keeps.
 
 ## Credits and license
 

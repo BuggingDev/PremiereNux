@@ -1,0 +1,434 @@
+Faster drawing in Wine's gdiplus, for the interface of Adobe Premiere Pro (PremiereNux, wine-speed/).
+Applies to Wine 11.17 with wine-staging 11.17's gdiplus-Performance-Improvements (staging/0003 and staging/0004), the
+gdiplus of the Wine TkG staging runner. Every result stays the same; tests/wine_speed.sh runs the changed functions
+next to the original ones.
+
+region.c
+  - flat_path_to_rect: a path that is one rectangle with sides along the axes (GdipFillRectangle, GdipAddPathRectangle)
+    gives one rectangle at once, as its edge list would, for HRGNs (get_path_hrgn) and spans (region_element_to_spans).
+  - sort_edges: the edge lists are sorted by a counting sort on the scanline and a short sort within each scanline,
+    in place of qsort.
+  - merge_scans: scanlines with the same scans join into one band before ExtCreateRegion, which adds rectangles one at
+    a time at a cost that grows with the region.
+graphics.c
+  - Blending into 32-bit ARGB, PARGB and RGB bitmaps reads and writes the pixels directly, in place of a
+    GdipBitmapGetPixel and a GdipBitmapSetPixel call for each pixel.
+  - A solid fill into a bitmap uses one row of its colour for every row, in place of a buffer the size of the area.
+
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -511,6 +511,52 @@
+     return stat;
+ }
+ 
++/* GdipBitmapGetPixel and GdipBitmapSetPixel for the 32-bit formats, with the same results, so that blending into
++ * a bitmap does not take two calls, two checks and a switch on the format for each pixel. */
++static inline BOOL is_32bpp_blend_format(PixelFormat format)
++{
++    return format == PixelFormat32bppARGB || format == PixelFormat32bppPARGB || format == PixelFormat32bppRGB;
++}
++
++static inline ARGB get_32bpp_pixel(PixelFormat format, DWORD pixel)
++{
++    BYTE a, r, g, b;
++    DWORD q;
++
++    if (format == PixelFormat32bppARGB)
++        return pixel;
++    if (format == PixelFormat32bppRGB)
++        return pixel | 0xff000000;
++
++    a = pixel >> 24;
++    if (!a)
++        return pixel;
++    r = pixel >> 16;
++    g = pixel >> 8;
++    b = pixel;
++    q = (255 << 15) / a;
++    r = (r > a) ? 0xff : (r * q) >> 15;
++    g = (g > a) ? 0xff : (g * q) >> 15;
++    b = (b > a) ? 0xff : (b * q) >> 15;
++    return ((DWORD)a << 24) | (r << 16) | (g << 8) | b;
++}
++
++static inline DWORD make_32bpp_pixel(PixelFormat format, ARGB color)
++{
++    BYTE a, r, g, b;
++
++    if (format == PixelFormat32bppARGB)
++        return color;
++    if (format == PixelFormat32bppRGB)
++        return color & 0xffffff;
++
++    a = color >> 24;
++    r = (((color >> 16) & 0xff) * a + 127) / 255;
++    g = (((color >> 8) & 0xff) * a + 127) / 255;
++    b = ((color & 0xff) * a + 127) / 255;
++    return ((DWORD)a << 24) | (r << 16) | (g << 8) | b;
++}
++
+ /* Draw ARGB data to the given graphics object */
+ static GpStatus alpha_blend_bmp_pixels(GpGraphics *graphics, INT dst_x, INT dst_y,
+     const BYTE *src, INT src_width, INT src_height, INT src_stride, const PixelFormat fmt)
+@@ -519,6 +565,43 @@
+     INT x, y;
+     CompositingMode comp_mode = graphics->compmode;
+ 
++    if (is_32bpp_blend_format(dst_bitmap->format))
++    {
++        PixelFormat format = dst_bitmap->format;
++        INT x0 = (dst_x < 0) ? -dst_x : 0, y0 = (dst_y < 0) ? -dst_y : 0;
++        INT x1 = src_width, y1 = src_height;
++
++        /* GdipBitmapSetPixel leaves pixels outside the bitmap alone */
++        if (x1 > dst_bitmap->width - dst_x) x1 = dst_bitmap->width - dst_x;
++        if (y1 > dst_bitmap->height - dst_y) y1 = dst_bitmap->height - dst_y;
++
++        for (y = y0; y < y1; y++)
++        {
++            const ARGB *src_row = (const ARGB *)(src + src_stride * y);
++            DWORD *dst_row = (DWORD *)(dst_bitmap->bits + dst_bitmap->stride * (y + dst_y));
++
++            for (x = x0; x < x1; x++)
++            {
++                ARGB src_color = src_row[x];
++                DWORD *pixel = &dst_row[x + dst_x];
++
++                if (comp_mode == CompositingModeSourceCopy)
++                    *pixel = make_32bpp_pixel(format, (src_color & 0xff000000) ? src_color : 0);
++                else if (src_color & 0xff000000)
++                {
++                    ARGB dst_color = get_32bpp_pixel(format, *pixel);
++
++                    if (fmt & PixelFormatPAlpha)
++                        *pixel = make_32bpp_pixel(format, color_over_fgpremult(dst_color, src_color));
++                    else
++                        *pixel = make_32bpp_pixel(format, color_over(dst_color, src_color));
++                }
++            }
++        }
++
++        return Ok;
++    }
++
+     for (y=0; y<src_height; y++)
+     {
+         for (x=0; x<src_width; x++)
+@@ -4654,6 +4737,30 @@
+ {
+     int x;
+ 
++    if (is_32bpp_blend_format(dst_bitmap->format))
++    {
++        PixelFormat format = dst_bitmap->format;
++        DWORD *dst_row;
++
++        /* GdipBitmapSetPixel leaves pixels outside the bitmap alone */
++        if (y < 0 || y >= dst_bitmap->height)
++            return;
++        if (start_x < 0) start_x = 0;
++        if (end_x > dst_bitmap->width) end_x = dst_bitmap->width;
++        dst_row = (DWORD *)(dst_bitmap->bits + dst_bitmap->stride * y);
++
++        for (x = start_x; x < end_x; x++)
++        {
++            ARGB src_color = src_row[x - row_x];
++
++            if (comp_mode == CompositingModeSourceCopy)
++                dst_row[x] = make_32bpp_pixel(format, (src_color & 0xff000000) ? src_color : 0);
++            else if (src_color & 0xff000000)
++                dst_row[x] = make_32bpp_pixel(format, color_over(get_32bpp_pixel(format, dst_row[x]), src_color));
++        }
++        return;
++    }
++
+     for (x = start_x; x < end_x; x++)
+     {
+         ARGB dst_color, src_color;
+@@ -5159,14 +5266,22 @@
+ 
+     if (stat == Ok)
+     {
+-        pixel_data = calloc(gp_bound_rect.Width * gp_bound_rect.Height, sizeof(*pixel_data));
++        /* A solid colour is the same on every row, so into a bitmap one row of it is read again for each row (a
++         * stride of 0), in place of a buffer the size of the area to clear and fill: megabytes for a panel. */
++        BOOL one_row = brush->bt == BrushTypeSolidColor && device_region;
++        GpRect fill_rect = gp_bound_rect;
++
++        if (one_row)
++            fill_rect.Height = 1;
++
++        pixel_data = calloc(fill_rect.Width * fill_rect.Height, sizeof(*pixel_data));
+         if (!pixel_data)
+             stat = OutOfMemory;
+ 
+         if (stat == Ok)
+         {
+             stat = brush_fill_pixels(graphics, brush, pixel_data,
+-                &gp_bound_rect, gp_bound_rect.Width);
++                &fill_rect, gp_bound_rect.Width);
+ 
+             if (stat == Ok)
+             {
+@@ -5178,7 +5293,7 @@
+                 else
+                     stat = alpha_blend_pixels_gpregion(graphics, gp_bound_rect.X,
+                         gp_bound_rect.Y, (BYTE*)pixel_data, gp_bound_rect.Width,
+-                        gp_bound_rect.Height, gp_bound_rect.Width * 4, device_region);
++                        gp_bound_rect.Height, one_row ? 0 : gp_bound_rect.Width * 4, device_region);
+             }
+ 
+             free(pixel_data);
+--- a/dlls/gdiplus/region.c
++++ b/dlls/gdiplus/region.c
+@@ -1140,6 +1140,113 @@
+     return (edge1->x > edge2->x) - (edge1->x < edge2->x);
+ }
+ 
++/* The edges of a flattened path come one for each scanline a segment crosses, so their y values lie in a range
++ * that is small next to their number. A counting sort by y and then a sort by x within each scanline give the order
++ * of cmp_edges in about linear time: qsort with cmp_edges took a fifth of what the interface thread of Adobe
++ * Premiere Pro did during playback. Edges at the same point can end up in another order than with qsort; the
++ * callers take all edges at one point together, and give the same result for any order of them. */
++static void sort_edges(struct edge_list *edges)
++{
++    size_t i, j, start, n = edges->length, rows, *next;
++    struct edge *sorted;
++    int min_y, max_y;
++
++    if (n < 2)
++        return;
++
++    min_y = max_y = edges->edges[0].y;
++    for (i = 1; i < n; i++)
++    {
++        if (edges->edges[i].y < min_y) min_y = edges->edges[i].y;
++        if (edges->edges[i].y > max_y) max_y = edges->edges[i].y;
++    }
++    rows = (size_t)((INT64)max_y - min_y) + 1;
++
++    sorted = NULL;
++    next = (rows <= 4 * n) ? calloc(rows + 1, sizeof(*next)) : NULL;
++    if (next)
++        sorted = malloc(n * sizeof(*sorted));
++    if (!sorted)
++    {
++        free(next);
++        qsort(edges->edges, n, sizeof(edges->edges[0]), cmp_edges);
++        return;
++    }
++
++    for (i = 0; i < n; i++)
++        next[edges->edges[i].y - min_y + 1]++;
++    for (i = 1; i <= rows; i++)
++        next[i] += next[i - 1];
++    for (i = 0; i < n; i++)
++        sorted[next[edges->edges[i].y - min_y]++] = edges->edges[i];
++
++    for (start = 0; start < n; start = i)
++    {
++        for (i = start + 1; i < n && sorted[i].y == sorted[start].y; i++)
++            ;
++
++        if (i - start > 32)
++        {
++            qsort(&sorted[start], i - start, sizeof(*sorted), cmp_edges);
++            continue;
++        }
++
++        for (j = start + 1; j < i; j++)
++        {
++            struct edge edge = sorted[j];
++            size_t k;
++
++            for (k = j; k > start && sorted[k - 1].x > edge.x; k--)
++                sorted[k] = sorted[k - 1];
++            sorted[k] = edge;
++        }
++    }
++
++    free(next);
++    free(edges->edges);
++    edges->edges = sorted;
++    edges->capacity = n;
++}
++
++/* A scanline with the same scans as the band above it joins that band. ExtCreateRegion adds rectangles one at a
++ * time, at a cost that grows with the region, so a rectangle for each scan of each scanline made tall shapes slow;
++ * the region stays the same. */
++static INT merge_scans(RECT *scans, INT count)
++{
++    INT i = 0, out = 0, prev = 0, prev_count = 0;
++
++    while (i < count)
++    {
++        INT row = i, n, k;
++        LONG y = scans[i].top;
++
++        while (i < count && scans[i].top == y)
++            i++;
++        n = i - row;
++
++        if (n == prev_count && scans[prev].bottom == y)
++        {
++            for (k = 0; k < n; k++)
++                if (scans[prev + k].left != scans[row + k].left || scans[prev + k].right != scans[row + k].right)
++                    break;
++            if (k == n)
++            {
++                for (k = 0; k < n; k++)
++                    scans[prev + k].bottom = y + 1;
++                continue;
++            }
++        }
++
++        if (out != row)
++            memmove(&scans[out], &scans[row], n * sizeof(*scans));
++        prev = out;
++        prev_count = n;
++        out += n;
++    }
++
++    return out;
++}
++
+ static GpStatus edge_list_to_rgndata(struct edge_list *edges, FillMode fill_mode, RGNDATA **rgndata)
+ {
+     int i, start_x = 0, winding_count = 0;
+@@ -1148,7 +1255,7 @@
+     RECT *scans, bound = {0};
+ 
+     /* sort edges */
+-    qsort(edges->edges, edges->length, sizeof(edges->edges[0]), cmp_edges);
++    sort_edges(edges);
+ 
+     /* allocate rgndata */
+     *rgndata = malloc(sizeof(RGNDATAHEADER) + sizeof(RECT) * edges->length / 2);
+@@ -1191,6 +1298,8 @@
+         }
+     }
+ 
++    scan_count = merge_scans(scans, scan_count);
++
+     (*rgndata)->rdh.dwSize = sizeof(RGNDATAHEADER);
+     (*rgndata)->rdh.iType = RDH_RECTANGLES;
+     (*rgndata)->rdh.nCount = scan_count;
+@@ -1200,12 +1309,81 @@
+     return Ok;
+ }
+ 
++/* A path of one rectangle with sides along the axes, as GdipAddPathRectangle and GdipFillRectangle make it, has the
++ * same two edges on each scanline, so its scans make one rectangle. This finds that rectangle as line_to_edge_list,
++ * the sort and the scans would, without a pass over each scanline. Most of what Adobe Premiere Pro fills is such a
++ * rectangle: during playback the edge lists took 13% of its interface thread, and 5% with this. FALSE for other
++ * paths, and for coordinates out of +-2^30 (or not numbers), which take the long way. */
++static BOOL flat_path_to_rect(const GpPath *path, const RECT *bounds, RECT *rect)
++{
++    const GpPointF *pt = path->pathdata.Points;
++    const BYTE *types = path->pathdata.Types;
++    REAL x1, x2, y1, y2, limit = (REAL)(1 << 30);
++    INT left, right, top, bottom, i;
++
++    if (path->pathdata.Count != 4 || types[0] != PathPointTypeStart)
++        return FALSE;
++    for (i = 1; i < 4; i++)
++        if ((types[i] & PathPointTypePathTypeMask) != PathPointTypeLine ||
++            (i < 3 && (types[i] & PathPointTypeCloseSubpath)))
++            return FALSE;
++    for (i = 0; i < 4; i++)
++        if (!(pt[i].X >= -limit && pt[i].X <= limit && pt[i].Y >= -limit && pt[i].Y <= limit))
++            return FALSE;
++
++    if (pt[0].Y == pt[1].Y && pt[1].X == pt[2].X && pt[2].Y == pt[3].Y && pt[3].X == pt[0].X)
++    {
++        x1 = pt[0].X;
++        x2 = pt[1].X;
++        y1 = pt[0].Y;
++        y2 = pt[2].Y;
++    }
++    else if (pt[0].X == pt[1].X && pt[1].Y == pt[2].Y && pt[2].X == pt[3].X && pt[3].Y == pt[0].Y)
++    {
++        x1 = pt[0].X;
++        x2 = pt[2].X;
++        y1 = pt[0].Y;
++        y2 = pt[1].Y;
++    }
++    else
++        return FALSE;
++
++    /* the two sides that are not level, as line_to_edge_list takes them */
++    top = rgn_round(min(y1, y2));
++    bottom = rgn_round(max(y1, y2));
++    if (top < bounds->top)
++        top = bounds->top;
++    if (bottom > bounds->bottom)
++        bottom = bounds->bottom;
++
++    left = rgn_round(x1);
++    right = rgn_round(x2);
++    if (left > right)
++    {
++        INT x = left;
++        left = right;
++        right = x;
++    }
++    left = max(bounds->left, min(left, bounds->right));
++    right = max(bounds->left, min(right, bounds->right));
++
++    if (bottom <= top || right <= left)
++        left = top = right = bottom = 0;
++
++    rect->left = left;
++    rect->top = top;
++    rect->right = right;
++    rect->bottom = bottom;
++    return TRUE;
++}
++
+ static GpStatus get_path_hrgn(GpPath *path, const RECT *bounds, HRGN *hrgn)
+ {
+     GpStatus stat = Ok;
+     GpPath *flat_path = NULL;
+     struct edge_list edge_list = { 0 };
+     RGNDATA *rgndata = NULL;
++    RECT rect;
+ 
+     if (!path->pathdata.Count)
+     {
+@@ -1213,6 +1391,12 @@
+         return *hrgn ? Ok : OutOfMemory;
+     }
+ 
++    if (flat_path_to_rect(path, bounds, &rect))
++    {
++        *hrgn = CreateRectRgnIndirect(&rect);
++        return *hrgn ? Ok : OutOfMemory;
++    }
++
+     if (stat == Ok)
+         stat = GdipClonePath(path, &flat_path);
+ 
+@@ -2479,6 +2663,14 @@
+         {
+             GpPath *path = element->elementdata.path;
+             struct edge_list edge_list = { 0 };
++            RECT rc;
++
++            if (flat_path_to_rect(path, bounds, &rc))
++            {
++                if (rc.right > rc.left)
++                    stat = rect_to_spans(&rc, spans);
++                break;
++            }
+ 
+             stat = GdipFlattenPath(path, NULL, FlatnessDefault);
+ 
+@@ -2487,7 +2679,7 @@
+ 
+             if (stat == Ok)
+             {
+-                qsort(edge_list.edges, edge_list.length, sizeof(edge_list.edges[0]), cmp_edges);
++                sort_edges(&edge_list);
+ 
+                 if (path->fill == FillModeWinding)
+                     stat = edge_list_to_spans_winding(&edge_list, spans);
