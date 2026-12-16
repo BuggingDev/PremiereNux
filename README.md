@@ -475,15 +475,16 @@ set up and `doctor.sh` reports:
   selection change until the window is restored and maximized again, and some labels of Effect Controls overlap (for
   example "Masks" over "Motion"). On 26.5.2 with the launcher's settings the preview of the Export workspace shows the
   frames, masks included.
-- The shared plug-in folder `Program Files/Adobe/Common` (8 GB, shared with After Effects) is not copied.
+- The shared plug-in folder `Program Files/Adobe/Common` (8 GB, shared with After Effects) is not copied; use
+  `--ext-location` to link its `Plug-ins/7.0/MediaCore` folder into the prefix (see *Premiere Pro 2026 launch options*).
 - Logs: `~/.local/share/premierenux/logs/` (`install_*.log`, `premiere_*/err.log`). `PRNUX_WINEDEBUG=+seh` and
   other Wine debug channels work with `launch_premiere.sh`.
 - `winrt-json/build.sh` rebuilds the shim (needs the MinGW-w64 cross compiler); `winrt-json/test_json.c` is its
   self-test (`wine test_json.exe`).
 - `x11-drop/build.sh` rebuilds the drop library; `tests/x11_drop.sh` checks it without Wine, against stand-ins for
   Wine's `win32u.so` and `libX11.so.6`.
-- `tests/premiere_settings.sh`, `tests/setup_media.sh`, `tests/menu_entry.sh`, `tests/thread_hints.sh` and
-  `tests/locale_fix.sh` check the launcher's settings for Premiere, the run of Adobe setup, the installer's menu step
+- `tests/premiere_settings.sh`, `tests/premiere_ext.sh`, `tests/setup_media.sh`, `tests/menu_entry.sh`, `tests/thread_hints.sh` and
+  `tests/locale_fix.sh` check the launcher's settings and plug-in links for Premiere, the run of Adobe setup, the installer's menu step
   (with the desktop shortcut), the thread hints and the locale that Premiere gets, without Wine.
 - `wine-speed/build.sh` rebuilds `gdiplus.dll` (downloads Wine's source; needs flex, bison and the MinGW-w64 cross
   compiler or clang with lld). `tests/wine_speed.sh wine-11.17.tar.xz` compares the patched functions with the original

@@ -12,10 +12,11 @@
 # leaves that out). PRNUX_AUDIO_LATENCY=MS asks the sound server for a buffer of MS milliseconds (as PULSE_LATENCY_MSEC
 # does). Under a tr_TR locale Premiere runs with en_US.UTF-8 (PRNUX_LOCALE_FIX=0 keeps tr_TR).
 #
-#   launch_premiere.sh [SECONDS] [--home | FILE...]
+#   launch_premiere.sh [SECONDS] [--ext-location DIR]... [--home | FILE...]
 #
 # SECONDS stops Premiere after that many seconds (default 0: no limit). FILE is a project (or media) for Premiere to
-# open, as the menu entry passes a .prproj that is opened from the file manager.
+# open, as the menu entry passes a .prproj that is opened from the file manager. --ext-location DIR (repeatable) links
+# plug-ins, CEP extensions and their data from DIR (a Windows root or a folder in it) into the prefix; the links stay.
 set -u
 # DXVK: a queue of one frame, no wait for the vertical blank, and Direct3D names the NVIDIA GPU as what it is (DXVK can
 # report it as an AMD one). A DXVK_CONFIG from the environment replaces this.
@@ -23,31 +24,47 @@ export DXVK_CONFIG="${DXVK_CONFIG:-dxgi.maxFrameLatency = 1; dxgi.syncInterval =
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/common.sh"
 SECS=0
-case "${1:-}" in
-    '' | *[!0-9]*) ;;
-    *) SECS=$1; shift ;;
-esac
+POS=0
+EXT_LOCATIONS=()
+FILES=()
+HOME_MODE=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --ext-location)
+            if [ $# -lt 2 ] || [ -z "$2" ]; then echo "--ext-location needs a folder" >&2; exit 2; fi
+            EXT_LOCATIONS+=("$2"); shift 2 ;;
+        --ext-location=*)
+            loc=${1#*=}
+            if [ -z "$loc" ]; then echo "--ext-location needs a folder" >&2; exit 2; fi
+            EXT_LOCATIONS+=("$loc"); shift ;;
+        --home)
+            HOME_MODE=1; shift ;;
+        *)
+            # the first positional argument is SECONDS when it is a number; the rest are files
+            if [ "$POS" = 0 ] && case "$1" in '' | *[!0-9]*) false ;; *) true ;; esac; then
+                SECS=$1
+            elif path=$(realpath -e -- "$1" 2> /dev/null); then
+                # Wine's drive Z: is the Linux root, so /a/b.prproj is Z:\a\b.prproj
+                FILES+=("Z:${path//\//\\}")
+            else
+                echo "not found: $1" >&2
+            fi
+            POS=$((POS + 1)); shift ;;
+    esac
+done
 # A local project goes straight to the editing workspace, skipping the Home screen. An explicit file wins.
 # Never turn a missing path or a timed diagnostic run into an implicit project open.
-if [ "$#" = 1 ] && [ "$1" = --home ]; then
-    shift
-elif [ "$#" = 0 ] && [ "$SECS" = 0 ]; then
+if [ "$POS" = 0 ] && [ "$HOME_MODE" = 0 ] && [ "$SECS" = 0 ]; then
     case "${PRNUX_START_PROJECT:-}" in
         /*.[pP][rR][pP][rR][oO][jJ])
             if [ -f "$PRNUX_START_PROJECT" ] && [ -r "$PRNUX_START_PROJECT" ]; then
                 set -- "$PRNUX_START_PROJECT"
+                if path=$(realpath -e -- "$1" 2> /dev/null); then
+                    FILES+=("Z:${path//\//\\}")
+                fi
             fi ;;
     esac
 fi
-# Wine's drive Z: is the Linux root, so /a/b.prproj is Z:\a\b.prproj
-FILES=()
-for f in "$@"; do
-    if path=$(realpath -e -- "$f" 2> /dev/null); then
-        FILES+=("Z:${path//\//\\}")
-    else
-        echo "not found: $f" >&2
-    fi
-done
 
 if [ "${PRNUX_RESTART:-0}" != 1 ] && [ -n "$(prnux_prefix_pids 'Adobe Premiere Pro[.]exe' | head -n 1)" ]; then
     MSG="Premiere Pro already runs in this prefix. Close it, or run again with PRNUX_RESTART=1."
