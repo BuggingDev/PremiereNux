@@ -9,10 +9,11 @@
 # dialog that Premiere opens for dropped files take clicks and keys (PRNUX_DROP_FIX=0 leaves it out). Premiere runs in a
 # systemd scope of its own that comes first for CPU and disk time and keeps it in memory (PRNUX_PRIORITY=0 leaves it out).
 #
-#   launch_premiere.sh [SECONDS] [FILE...]
+#   launch_premiere.sh [SECONDS] [--ext-location DIR]... [FILE...]
 #
 # SECONDS stops Premiere after that many seconds (default 0: no limit). FILE is a project (or media) for Premiere to
-# open, as the menu entry passes a .prproj that is opened from the file manager.
+# open, as the menu entry passes a .prproj that is opened from the file manager. --ext-location DIR (repeatable) links
+# plug-ins, CEP extensions and their data from DIR (a Windows root or a folder in it) into the prefix; the links stay.
 set -u
 # DXVK: a queue of one frame, no wait for the vertical blank, and Direct3D names the NVIDIA GPU as what it is (DXVK can
 # report it as an AMD one). A DXVK_CONFIG from the environment replaces this.
@@ -20,18 +21,30 @@ export DXVK_CONFIG="${DXVK_CONFIG:-dxgi.maxFrameLatency = 1; dxgi.syncInterval =
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/common.sh"
 SECS=0
-case "${1:-}" in
-    '' | *[!0-9]*) ;;
-    *) SECS=$1; shift ;;
-esac
-# Wine's drive Z: is the Linux root, so /a/b.prproj is Z:\a\b.prproj
+POS=0
+EXT_LOCATIONS=()
 FILES=()
-for f in "$@"; do
-    if path=$(realpath -e -- "$f" 2> /dev/null); then
-        FILES+=("Z:${path//\//\\}")
-    else
-        echo "not found: $f" >&2
-    fi
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --ext-location)
+            if [ $# -lt 2 ] || [ -z "$2" ]; then echo "--ext-location needs a folder" >&2; exit 2; fi
+            EXT_LOCATIONS+=("$2"); shift 2 ;;
+        --ext-location=*)
+            loc=${1#*=}
+            if [ -z "$loc" ]; then echo "--ext-location needs a folder" >&2; exit 2; fi
+            EXT_LOCATIONS+=("$loc"); shift ;;
+        *)
+            # the first positional argument is SECONDS when it is a number; the rest are files
+            if [ "$POS" = 0 ] && case "$1" in '' | *[!0-9]*) false ;; *) true ;; esac; then
+                SECS=$1
+            elif path=$(realpath -e -- "$1" 2> /dev/null); then
+                # Wine's drive Z: is the Linux root, so /a/b.prproj is Z:\a\b.prproj
+                FILES+=("Z:${path//\//\\}")
+            else
+                echo "not found: $1" >&2
+            fi
+            POS=$((POS + 1)); shift ;;
+    esac
 done
 
 if [ -n "$(prnux_prefix_pids 'Adobe Premiere Pro[.]exe' | head -n 1)" ]; then
@@ -65,6 +78,30 @@ fi
 LOGD="$PRNUX_LOG_DIR/premiere_$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$LOGD"
 echo "$LOGD" > "$PRNUX_LOG_DIR/LATEST"
+
+# Plug-ins and extensions; unsigned CEP extensions need debug mode.
+if [ "${#EXT_LOCATIONS[@]}" -gt 0 ]; then
+    if ! command -v python3 > /dev/null 2>&1; then echo "--ext-location needs python3" >&2; exit 1; fi
+    EXT_LOG="$LOGD/extensions.log"
+    if python3 "$HERE/premiere_ext.py" --register "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}" \
+            "${EXT_LOCATIONS[@]}" > "$EXT_LOG" 2>&1; then
+        cat "$EXT_LOG"
+    else
+        cat "$EXT_LOG" >&2
+        exit 1
+    fi
+    if grep -q '^extension ' "$EXT_LOG" && ! grep -aq '"PlayerDebugMode"="1"' "$WINEPREFIX/user.reg" 2> /dev/null; then
+        REGTMP=$(mktemp)
+        {
+            printf 'Windows Registry Editor Version 5.00\r\n\r\n'
+            for v in 9 10 11 12; do
+                printf '[HKEY_CURRENT_USER\\Software\\Adobe\\CSXS.%s]\r\n"PlayerDebugMode"="1"\r\n\r\n' "$v"
+            done
+        } > "$REGTMP"
+        wine regedit /s "$REGTMP" > "$LOGD/cep-debug.log" 2>&1 || true
+        rm -f "$REGTMP"
+    fi
+fi
 
 # Sound: pick a server that answers before Wine opens its audio. Without one Premiere stops at a modal box.
 if [ "${PRNUX_AUDIO_CHECK:-1}" = 1 ]; then
