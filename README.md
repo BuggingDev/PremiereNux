@@ -543,9 +543,14 @@ set up and `doctor.sh` reports:
   next login). In a process of normal priority Wine then gives a *time critical* thread -11, a *highest* one -3 and an
   *above normal* one -1, a *below normal* one 2 and an *idle* one 11. Wine's own sound threads on the Linux side never
   got theirs; with `wine-speed/` they run at -11 too (see *The sound clock*).
-- **Thread hints.** The launcher's `premiere_latency.py` gives the interface, playback, display and audio threads, and
-  Wine's sound threads, a short time slice, a lower nice value and a minimum utilization (see *Premiere Pro 2026 and
-  2027 launch options*).
+- **Thread hints.** The launcher's `premiere_latency.py` gives the interface, playback, display and audio threads, the
+  threads that take a frame to the screen (DXVK's `dxvk-cs`, `dxvk-submit` and `dxvk-queue`, vkd3d-proton's
+  `vkd3d_queue` and `vkd3d_fence`, Premiere's `AsyncDisplaySurface`) and Wine's sound threads a short time slice, a
+  lower nice value and a minimum utilization (see *Premiere Pro 2026 and 2027 launch options*). Adobe's `DispatchQueue`
+  workers do background work too (media cache, analysis) and get none. With 12 busy loops on the 12 threads of the test
+  machine, a thread that sleeps 2 ms and then works 0.1 ms, 3000 times, woke up late by 55 µs in the median, 1531 µs at
+  the 99th percentile and 2986 µs at most; with the hints (nice -7, a slice of 0.5 ms) by 53, 58 and 480 µs. KWin,
+  Xwayland and PipeWire run at nice -12 on the test machine, above every thread of Premiere.
 
 ## Notes
 

@@ -6,11 +6,13 @@ Premiere (PRNUX_THREAD_HINTS=0 leaves it out).
 
     premiere_latency.py PID
 
-Premiere's main thread, the playback module (ML::PlayModuleT in /proc), Display Thread and AR::AudioPrefetch
-each get these hints, and so do Wine's sound threads, by the names that wine-speed/'s winepulse.so and winmm.dll give
-them: audio_client_timer (one per stream: it moves the sound on by a period and wakes the program), audio_client_main
-(it talks to the sound server, and the timer waits for its answer) and winmm_devices (it hands the buffers of waveOut,
-which Premiere plays through, to the stream).
+Premiere's main thread, the playback module (ML::PlayModuleT in /proc), Display Thread, AsyncDisplaySurface and
+AR::AudioPrefetch each get these hints, and so do the threads that take a frame to the screen: DXVK's (dxvk-cs runs the
+Direct3D 11 commands, dxvk-submit hands them to the GPU, dxvk-queue presents) and vkd3d-proton's (vkd3d_queue submits
+Direct3D 12 work, vkd3d_fence tells the program when the GPU is done). So do Wine's sound threads, by the names that
+wine-speed/'s winepulse.so and winmm.dll give them: audio_client_timer (one per stream: it moves the sound on by a
+period and wakes the program), audio_client_main (it talks to the sound server, and the timer waits for its answer) and
+winmm_devices (it hands the buffers of waveOut, which Premiere plays through, to the stream).
   - a time slice of 0.5 ms in place of the kernel's default (1.6 ms on the test machine; chrt --other --sched-runtime,
     Linux 6.12 and newer): the scheduler (EEVDF) gives a thread with a shorter slice an earlier deadline, so it runs
     sooner after it wakes up, also when other threads keep the cores busy;
@@ -18,9 +20,9 @@ which Premiere plays through, to the stream).
     thread priorities in that same range, and when it raises one again, it is lowered again);
   - a minimum utilization (uclampset -m): the frequency governor (schedutil) keeps the core fast while it runs.
 A hint that the kernel or the tools do not have is skipped; realtime policies are never used. Threads are looked for
-every 200 ms at startup, then every second for half a minute and every 3 s afterwards (a project opened later starts its playback threads then); a thread's
-name is read during its first 10 s only, as Windows programs name a thread when it starts. Ends when Premiere ends.
-Prints one line per thread it changed, with what the kernel reports then.
+every 200 ms at startup, then every second for half a minute and every 3 s afterwards (a project opened later starts its
+playback threads then); a thread's name is read during its first 10 s only, as Windows programs name a thread when it
+starts. Ends when Premiere ends. Prints one line per thread it changed, with what the kernel reports then.
 """
 import os
 import shutil
@@ -32,6 +34,9 @@ from pathlib import Path
 # Linux keeps the first 15 bytes of a thread's name. Name: (nice, minimum utilization of 1024)
 PLAYBACK = 'ML::PlayModuleT'
 THREADS = {'Display Thread': (-7, 768), PLAYBACK: (-6, 768), 'AR::AudioPrefet': (-6, 512),
+           # the way of a frame to the screen; Adobe's DispatchQueue workers also do background work and get nothing
+           'AsyncDisplaySur': (-7, 512), 'dxvk-cs': (-6, 768), 'dxvk-submit': (-7, 512), 'dxvk-queue': (-7, 512),
+           'vkd3d_queue': (-7, 512), 'vkd3d_fence': (-7, 512),
            # Wine's sound threads have the nice value of a time critical thread (-11 with the installer's limit) already
            'audio_client_ti': (-11, 512), 'audio_client_ma': (-11, 512), 'winmm_devices': (-11, 512)}
 MAIN = (-5, 640)

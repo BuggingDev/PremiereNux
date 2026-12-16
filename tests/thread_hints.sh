@@ -1,10 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # premiere_latency.py on a stand-in for Premiere: a process named "Adobe Premiere" whose threads take the names of
-# Premiere's playback, display and audio threads after they start (as a Windows program names its threads), one of them only
-# after 2 s. Each of them, and the main thread, must get the hints that this kernel and user allow, and no other thread.
-# The display thread sets its nice value back after 2.5 s, as Wine does when a program sets a thread priority again:
-# the helper must lower it again.
+# Premiere's playback, display and audio threads, and of DXVK's and vkd3d-proton's, after they start (as a Windows
+# program names its threads), one of them only after 2 s. Each of them, and the main thread, must get the hints that
+# this kernel and user allow, and no other thread. The display thread sets its nice value back after 2.5 s, as Wine does
+# when a program sets a thread priority again: the helper must lower it again.
 set -eu
 cd "$(dirname "$0")/.."
 command -v python3 > /dev/null 2>&1 || { echo "thread hints: skipped (no python3)"; exit 0; }
@@ -27,7 +27,9 @@ def worker(n, delay):
 name('Adobe Premiere Pro.exe')
 for n, delay in (('Display Thread', 0.2), ('AR::AudioPrefetch', 2.2), ('ML::PlayModuleT', 0.4),
                  ('EffectWorker', 1.6), ('ML::PlayWorker', 0.2), ('DispatchQueueWorker', 0.2),
-                 ('audio_client_timer', 1.0), ('winmm_devices', 0.6), ('winmm_other', 0.2)):
+                 ('audio_client_timer', 1.0), ('winmm_devices', 0.6), ('winmm_other', 0.2),
+                 ('dxvk-cs', 0.2), ('dxvk-queue', 0.3), ('vkd3d_fence', 0.4), ('AsyncDisplaySurface', 0.5),
+                 ('dxvk-frame', 0.2)):
     threading.Thread(target=worker, args=(n, delay), daemon=True).start()
 time.sleep(60)
 PY
@@ -57,10 +59,14 @@ while read -r tid n; do
         'AR::AudioPrefetch') check "$tid" 'AR::AudioPrefet' -6 ;;
         'audio_client_timer') check "$tid" 'audio_client_ti' -11 ;;
         'winmm_devices') check "$tid" 'winmm_devices' -11 ;;
+        'dxvk-cs') check "$tid" 'dxvk-cs' -6 ;;
+        'dxvk-queue') check "$tid" 'dxvk-queue' -7 ;;
+        'vkd3d_fence') check "$tid" 'vkd3d_fence' -7 ;;
+        'AsyncDisplaySurface') check "$tid" 'AsyncDisplaySur' -7 ;;
         *) if grep -q "^$tid " "$tmp/log"; then echo "thread hints: FAILED: $n was changed"; fail=1; fi ;;
     esac
 done < "$tmp/tids"
-[ "$(wc -l < "$tmp/log")" = 6 ] || { echo "thread hints: FAILED: wanted 6 lines:"; cat "$tmp/log"; fail=1; }
+[ "$(wc -l < "$tmp/log")" = 10 ] || { echo "thread hints: FAILED: wanted 10 lines:"; cat "$tmp/log"; fail=1; }
 [ "$fail" = 0 ] && echo "thread hints: passed"
 [ "$fail" = 0 ] || exit "$fail"
 # Simulate a playback thread exiting after its workers have passed the
