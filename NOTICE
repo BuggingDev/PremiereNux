@@ -9,6 +9,10 @@ Wine (https://www.winehq.org), LGPL-2.1-or-later:
   winrt-json/premierenux_json.c (and the DLL built from it) is derived from dlls/windows.web/json_object.c.
   Copyright (C) 2024 Mohamad Al-Jaf, Copyright (C) 2026 Olivia Ryan (and the Wine project).
   The source is in winrt-json/, build.sh rebuilds the DLL (LICENSE-LGPL-2.1.txt).
+  wine-speed/gdiplus.dll is Wine 11.17's dlls/gdiplus (Copyright (C) the Wine project) with wine-staging's patches in
+  wine-speed/staging/ (by Dmitry Timoshkov) and wine-speed/gdiplus-fast.patch; wine-speed/check/gdipcheck.c copies
+  parts of it. The source is the Wine 11.17 tarball that wine-speed/build.sh downloads (checked by SHA-256) and the
+  patches in wine-speed/; build.sh rebuilds the DLL (LICENSE-LGPL-2.1.txt).
 
 Downloaded at install time (checked by SHA-256, not part of this repository):
   Wine TkG staging builds by Kron4ek (https://github.com/Kron4ek/Wine-Builds), Wine: LGPL-2.1-or-later

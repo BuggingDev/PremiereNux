@@ -21,6 +21,14 @@ sec "Wine"
 if [ -x "$WINE_BIN_DIR/wine" ]; then ok "runner: $("$WINE_BIN_DIR/wine" --version 2> /dev/null)"; else warn "no runner in $WINE_BIN_DIR (run install.sh)"; fi
 if [ -f "$WINEPREFIX/system.reg" ]; then ok "prefix: $WINEPREFIX"; else warn "no prefix in $WINEPREFIX"; fi
 [ -f "$WINEPREFIX/drive_c/windows/system32/premierenux_json.dll" ] && ok "JSON shim installed" || warn "JSON shim missing: Premiere shows empty windows"
+# wine-speed/ (install.sh): Premiere's interface thread draws through gdiplus and loads fonts through win32u
+RT_LIB="$(dirname "$WINE_BIN_DIR")/lib/wine"
+if grep -qa flat_path_to_rect "$RT_LIB/x86_64-windows/gdiplus.dll" 2> /dev/null; then ok "gdiplus.dll with the speed patch (wine-speed/)"
+elif [ -f "$RT_LIB/x86_64-windows/gdiplus.dll" ]; then warn "the runner's own gdiplus.dll: Premiere's interface draws slower (install.sh without --stock-wine puts the faster one in)"; fi
+if command -v python3 > /dev/null 2>&1 && FONTS=$(python3 -I "$HERE/font_cache.py" --show "$RT_LIB/x86_64-unix/win32u.so" 2> /dev/null); then
+    if [ "$FONTS" -gt 10 ]; then ok "Wine keeps $FONTS unused fonts"
+    else warn "Wine keeps $FONTS unused fonts: Premiere's interface loads fonts again on each redraw (install.sh raises it to 64)"; fi
+fi
 DROP_LIB="$PRNUX_HOME/lib/premierenux_drop.so"
 if [ ! -f "$DROP_LIB" ]; then warn "drop library missing: a dialog that Premiere opens for dropped files takes no input (install.sh builds it with a C compiler)"
 elif [ "${PRNUX_DROP_FIX:-1}" = 0 ]; then warn "PRNUX_DROP_FIX=0: the drop library is left out"

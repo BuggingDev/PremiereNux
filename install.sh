@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PremiereNux contributors
 # One-command installer: asks first (where the Windows files are), shows the plan, then installs without further input:
-# system packages, Wine runner, GPU driver parts, Wine prefix, DXVK, vkd3d-proton, the JSON shim, the drop library and
-# Premiere Pro 2024 or 2026. Safe to run again: finished parts are skipped. Parts of the procedure (Wine runner, dzn, DXVK,
-# vkd3d-proton, nvidia-libs, the package tables) are those of NuxFX's installer (Copyright (C) 2026 NuxFX contributors,
-# GPL-3.0-or-later).
+# system packages, Wine runner (with the faster drawing of wine-speed/), GPU driver parts, Wine prefix, DXVK,
+# vkd3d-proton, the JSON shim, the drop library and Premiere Pro 2024 or 2026. Safe to run again: finished parts are
+# skipped. Parts of the procedure (Wine runner, dzn, DXVK, vkd3d-proton, nvidia-libs, the package tables) are those of
+# NuxFX's installer (Copyright (C) 2026 NuxFX contributors, GPL-3.0-or-later).
 #
 #   ./install.sh [options]
 #     -y, --yes              take every default (needs Windows files it can find, or --windows / --premiere-dir)
@@ -19,13 +19,15 @@
 #     --no-webview           do not copy the Microsoft Edge WebView2 runtime (the Home screen panels need it)
 #     --no-dzn               do not install dzn and Mesa's OpenGL driver (default when /dev/dxg is missing)
 #     --build-shim           build the JSON shim from winrt-json/ instead of using the shipped one (needs mingw-w64)
+#     --build-gdiplus        build gdiplus.dll from wine-speed/ in place of the shipped one (downloads Wine's source)
+#     --stock-wine           keep the runner's own gdiplus.dll and font cache (puts them back after wine-speed/)
 #     --force                redo parts that look finished
 #     --dry-run              show the plan and change nothing
 #     -h, --help             this text
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-YES=0; DRY=0; FORCE=0; PACKAGES=1; CUDA=0; WEBVIEW=1; DZN=auto; BUILD_SHIM=0
+YES=0; DRY=0; FORCE=0; PACKAGES=1; CUDA=0; WEBVIEW=1; DZN=auto; BUILD_SHIM=0; BUILD_GDIPLUS=0; STOCK_WINE=0
 OPT_SETUP=""; OPT_HOME=""; OPT_WIN=""; OPT_PP=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -41,9 +43,11 @@ while [ $# -gt 0 ]; do
         --no-webview) WEBVIEW=0 ;;
         --no-dzn) DZN=0 ;;
         --build-shim) BUILD_SHIM=1 ;;
+        --build-gdiplus) BUILD_GDIPLUS=1 ;;
+        --stock-wine) STOCK_WINE=1 ;;
         --force) FORCE=1 ;;
         --dry-run) DRY=1 ;;
-        -h|--help) sed -n '10,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '10,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -73,6 +77,12 @@ GL_ASSET=nuxfx-mesa-gl-25.2.8-sc92933ff732a-x86_64.tar.zst
 GL_SHA=3f77277a007cedbb9403a1980d745f2b413486ddf7c48003dfd3dedc85be6b32
 # winrt-json/premierenux_json.dll as built from winrt-json/premierenux_json.c (build.sh prints the hash)
 SHIM_SHA=9beafdb145d4ff27de9624cef9dccf98fddc8a164f451a9c88ae7114723c84af
+# wine-speed/: gdiplus.dll and win32u.so as the runner above has them, wine-speed/gdiplus.dll as wine-speed/build.sh
+# builds it (it prints the hash), and win32u.so after scripts/font_cache.py (64 unused fonts)
+GDIPLUS_STOCK_SHA=24e93266ecd45c576931f6f363446f651f00b562019d17ab98323478068ab7bd
+GDIPLUS_SHA=b6a8c52cb0d42ac580c0b2eb15920f9fbe598fbf3859389404002d940a648e2e
+WIN32U_STOCK_SHA=3938b040e1db56a760bddcb185083ea1912c2ad11a5f60a779081fb4b7f748f1
+WIN32U_FAST_SHA=c522bc34d50d77292340b832ad9a72adb77433d886165dcc174374b7a6092628
 
 if [ -t 1 ]; then B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; N=$'\033[0m'; else B=""; G=""; Y=""; R=""; N=""; fi
 say()   { printf '%s\n' "$*"; }
@@ -228,6 +238,7 @@ say "  Premiere Pro      $PP_SRC  ($(du -sh "$PP_SRC" 2> /dev/null | cut -f1))"
 say "  System packages   $([ "$PACKAGES" = 1 ] && echo "Wine libraries, fonts, python3, a C compiler (sudo)" || echo skipped)"
 say "  Memory mappings   vm.max_map_count $MAPS$([ "$RAISE_MAPS" = 1 ] && echo ", raised to 1048576 (sudo, /etc/sysctl.d/99-premierenux.conf)" || echo ", left alone")"
 say "  Wine runner       $WINE_VER (Wine TkG staging, checked by SHA-256)"
+say "  Faster drawing    $([ "$STOCK_WINE" = 1 ] && echo "off: the runner's own gdiplus.dll and font cache (--stock-wine)" || echo "wine-speed/: gdiplus.dll with a speed patch$([ "$BUILD_GDIPLUS" = 1 ] && echo ", built here"), font cache of 64")"
 say "  dzn + OpenGL      $([ "$DZN" = 1 ] && echo "Mesa 25.2.8 prebuilt packages of NuxFX" || echo skipped)"
 say "  DXVK / vkd3d      3.0.1 / 3.0.1"
 say "  CUDA bridge       $([ "$CUDA" = 1 ] && echo "nvidia-libs 1.0.2" || echo "off (Premiere renders in software; --cuda for its CUDA renderer on an NVIDIA GPU)")"
@@ -246,7 +257,7 @@ ask_yn "Start the installation?" y || { say "cancelled"; exit 1; }
 mkdir -p "$PRNUX_HOME/downloads" "$PRNUX_LOG_DIR"
 LOG="$PRNUX_LOG_DIR/install_$(date +%Y%m%d_%H%M%S).log"
 say "  log: $LOG"
-STEP=0; TOTAL=16
+STEP=0; TOTAL=17
 step() { STEP=$((STEP + 1)); head1 "[$STEP/$TOTAL] $*"; }
 
 # run DESCRIPTION CMD...: output goes to the log; on failure the tail is shown (stdin is closed, the log is capped)
@@ -363,6 +374,62 @@ else
     [ -x "$WINE_BIN_DIR/wine" ] || die "the runner has no bin/wine in $WINE_BIN_DIR"
 fi
 [ -e "$WINE_BIN_DIR/wine64" ] || ln -s wine "$WINE_BIN_DIR/wine64"
+
+step "Faster drawing (wine-speed/)"
+# Premiere draws its interface through gdiplus, on one thread that also handles the input: Wine's gdiplus with the speed
+# patch of wine-speed/, and win32u.so keeping 64 unused fonts in place of 10, take away 43% of that thread's work
+# during playback (README, "Speed"). Only the installer's own runner changes, only files known by their SHA-256, and
+# the runner's own files stay in backups/runner-stock (--stock-wine puts them back).
+RT_LIB="$PRNUX_HOME/runner/lib/wine"
+GDIP="$RT_LIB/x86_64-windows/gdiplus.dll"
+W32U="$RT_LIB/x86_64-unix/win32u.so"
+STOCK="$PRNUX_HOME/backups/runner-stock"
+sha_of() { sha256sum "$1" 2> /dev/null | cut -c1-64; }
+# put_file SRC DEST: a new file renamed over the old one, so that a Wine that runs keeps the one it has open
+put_file() { cp -f "$1" "$2.prnux-new" && chmod --reference="$2" "$2.prnux-new" && mv -f "$2.prnux-new" "$2"; }
+if [ "$WINE_BIN_DIR" != "$PRNUX_HOME/runner/bin" ]; then
+    note "skipped: the runner in $WINE_BIN_DIR is not the installer's own"
+elif [ "$STOCK_WINE" = 1 ]; then
+    if [ "$(sha_of "$GDIP")" != "$GDIPLUS_STOCK_SHA" ] && [ "$(sha_of "$STOCK/gdiplus.dll")" = "$GDIPLUS_STOCK_SHA" ]; then
+        run "putting the runner's own gdiplus.dll back" put_file "$STOCK/gdiplus.dll" "$GDIP"
+    fi
+    if [ "$(sha_of "$W32U")" != "$WIN32U_STOCK_SHA" ] && [ "$(sha_of "$STOCK/win32u.so")" = "$WIN32U_STOCK_SHA" ]; then
+        run "putting the runner's own win32u.so back" put_file "$STOCK/win32u.so" "$W32U"
+    fi
+    good "the runner keeps its own gdiplus.dll and font cache (--stock-wine)"
+else
+    mkdir -p "$STOCK"
+    CUR=$(sha_of "$GDIP")
+    [ "$CUR" = "$GDIPLUS_STOCK_SHA" ] && cp -f "$GDIP" "$STOCK/gdiplus.dll"
+    if [ "$CUR" = "$GDIPLUS_SHA" ] && [ "$BUILD_GDIPLUS" = 0 ]; then
+        good "gdiplus.dll with the speed patch is in the runner"
+    elif [ "$(sha_of "$STOCK/gdiplus.dll")" != "$GDIPLUS_STOCK_SHA" ]; then
+        note "the runner's gdiplus.dll is not the one this installer knows: left as it is"
+    elif [ "$BUILD_GDIPLUS" = 1 ]; then
+        mkdir -p "$DL/wine-speed"
+        run "building gdiplus.dll from wine-speed/ (downloads Wine's source)" env WORK="$DL/wine-speed" bash "$HERE/wine-speed/build.sh" "$DL/wine-speed/gdiplus.dll"
+        run "putting it into the runner" put_file "$DL/wine-speed/gdiplus.dll" "$GDIP"
+    elif [ "$(sha_of "$HERE/wine-speed/gdiplus.dll")" = "$GDIPLUS_SHA" ]; then
+        run "putting gdiplus.dll with the speed patch into the runner (checked by SHA-256)" put_file "$HERE/wine-speed/gdiplus.dll" "$GDIP"
+    else
+        note "wine-speed/gdiplus.dll does not have the SHA-256 that this installer pins: the runner keeps its own (--build-gdiplus builds one)"
+    fi
+    CUR=$(sha_of "$W32U")
+    [ "$CUR" = "$WIN32U_STOCK_SHA" ] && cp -f "$W32U" "$STOCK/win32u.so"
+    if [ "$CUR" = "$WIN32U_FAST_SHA" ]; then
+        good "Wine keeps 64 unused fonts (win32u.so)"
+    elif [ "$CUR" != "$WIN32U_STOCK_SHA" ]; then
+        note "the runner's win32u.so is not the one this installer knows: its font cache is left as it is"
+    elif ! have python3; then
+        note "python3 is missing: Wine's font cache stays at 10 fonts, and Premiere's interface loads fonts again on each redraw"
+    else
+        run "raising Wine's font cache from 10 to 64 fonts (win32u.so)" python3 -I "$HERE/scripts/font_cache.py" "$W32U" 64
+        if [ "$(sha_of "$W32U")" != "$WIN32U_FAST_SHA" ]; then
+            put_file "$STOCK/win32u.so" "$W32U"
+            note "win32u.so did not come out as expected: the runner's own is back"
+        fi
+    fi
+fi
 
 # install_mesa dzn|gl: unpacks a prebuilt Mesa package after checking what it holds, and that its libraries load here
 install_mesa() {
