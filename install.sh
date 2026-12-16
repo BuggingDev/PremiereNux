@@ -17,6 +17,7 @@
 #     --no-packages          do not install system packages
 #     --cuda                 install the CUDA bridge (nvidia-libs) and let Premiere use it; off by default (see README)
 #     --no-webview           do not copy the Microsoft Edge WebView2 runtime (the Home screen panels need it)
+#     --no-desktop-icon      do not put a shortcut to Premiere on the desktop (the menu entry is made anyway)
 #     --no-dzn               do not install dzn and Mesa's OpenGL driver (default when /dev/dxg is missing)
 #     --build-shim           build the JSON shim from winrt-json/ instead of using the shipped one (needs mingw-w64)
 #     --build-gdiplus        build gdiplus.dll from wine-speed/ in place of the shipped one (downloads Wine's source)
@@ -28,6 +29,7 @@ set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 YES=0; DRY=0; FORCE=0; PACKAGES=1; CUDA=0; WEBVIEW=1; DZN=auto; BUILD_SHIM=0; BUILD_GDIPLUS=0; STOCK_WINE=0
+DESKTOP_ICON=1
 OPT_SETUP=""; OPT_HOME=""; OPT_WIN=""; OPT_PP=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -41,13 +43,14 @@ while [ $# -gt 0 ]; do
         --no-packages) PACKAGES=0 ;;
         --cuda) CUDA=1 ;;
         --no-webview) WEBVIEW=0 ;;
+        --no-desktop-icon) DESKTOP_ICON=0 ;;
         --no-dzn) DZN=0 ;;
         --build-shim) BUILD_SHIM=1 ;;
         --build-gdiplus) BUILD_GDIPLUS=1 ;;
         --stock-wine) STOCK_WINE=1 ;;
         --force) FORCE=1 ;;
         --dry-run) DRY=1 ;;
-        -h|--help) sed -n '10,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '10,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -291,6 +294,12 @@ nice_plan() {
 
 # ---------- plan ----------
 
+# the desktop folder for the shortcut (empty: none, or --no-desktop-icon)
+DESK=""; DESK_DONE=""
+[ "$DESKTOP_ICON" = 1 ] && DESK=$(prnux_desktop_dir)
+if [ -n "$DESK" ]; then DESK_PLAN="$DESK/premierenux.desktop"
+elif [ "$DESKTOP_ICON" = 0 ]; then DESK_PLAN="skipped (--no-desktop-icon)"
+else DESK_PLAN="skipped: no desktop folder (XDG_DESKTOP_DIR)"; fi
 head1 "Plan"
 say "  Install folder    $PRNUX_HOME"
 say "  Premiere Pro      $PP_SRC  ($(du -sh "$PP_SRC" 2> /dev/null | cut -f1))"
@@ -305,6 +314,7 @@ say "  DXVK / vkd3d      3.0.1 / 3.0.1"
 say "  CUDA bridge       $([ "$CUDA" = 1 ] && echo "nvidia-libs 1.0.2" || echo "off (Premiere renders in software; --cuda for its CUDA renderer on an NVIDIA GPU)")"
 say "  WinRT JSON shim   winrt-json/ (Premiere needs IMap<HSTRING, IJsonValue> on JsonObject)"
 say "  Drop library      x11-drop/, built here (a dialog opened for dropped files takes no input without it)"
+say "  Desktop shortcut  $DESK_PLAN"
 [ "$PP_MAJOR" -ge 25 ] && say "  Object Mask       $([ -n "$ML_SRC" ] && echo "models from $ML_SRC ($(du -sh "$ML_SRC" 2> /dev/null | cut -f1))" || echo "models not found in the Windows files")"
 [ "$DRY" = 1 ] && { say; say "dry run: nothing changed"; exit 0; }
 # the wineserver of a running Premiere would keep "waiting for the wineserver" below from ever finishing
@@ -754,6 +764,22 @@ Exec=/usr/bin/env PRNUX_DISABLE_CUDA=1 "$PRNUX_HOME/scripts/launch_premiere.sh"
 EOF
 if have update-desktop-database; then update-desktop-database -q "$APPS" 2> /dev/null || true; fi
 good "menu entry: $APPS/premierenux.desktop (it also opens .prproj files)"
+# The same entry on the desktop. KDE and most file managers start a desktop file from there only when it is executable;
+# GNOME's desktop icons and Xfce also want it marked as trusted (gio metadata, ignored where gvfs does not run).
+if [ -n "$DESK" ]; then
+    ICON="$DESK/premierenux.desktop"
+    if install -m 755 "$APPS/premierenux.desktop" "$ICON"; then
+        if have gio; then
+            gio set "$ICON" metadata::trusted true > /dev/null 2>&1 || true
+            sum=$(sha256sum "$ICON" | cut -c1-64)
+            gio set -t string "$ICON" metadata::xfce-exe-checksum "$sum" > /dev/null 2>&1 || true
+        fi
+        good "desktop shortcut: $ICON"
+        DESK_DONE=1
+    else
+        note "could not write the desktop shortcut $ICON"
+    fi
+fi
 
 step "Drop library"
 # Wine's X11 driver hands dropped files to Premiere inside its handler of the drop message; a dialog that Premiere opens
@@ -794,7 +820,7 @@ else note "NTSync: $(ntsync_plan)"; fi
 
 ELAPSED=$(( $(date +%s) - T0 ))
 if [ "$ELAPSED" -lt 90 ]; then head1 "Done in $ELAPSED s"; else head1 "Done in $(( (ELAPSED + 30) / 60 )) min"; fi
-say "  Start:      $PRNUX_HOME/scripts/launch_premiere.sh   (or the \"$PP_NAME\" menu entry)"
+say "  Start:      $PRNUX_HOME/scripts/launch_premiere.sh   (or the \"$PP_NAME\" menu entry${DESK_DONE:+ or desktop shortcut})"
 say "  Problems:   $PRNUX_HOME/scripts/doctor.sh   (prints what a bug report needs)"
 say "  Remove:     $PRNUX_HOME/scripts/uninstall.sh"
 say "  Log:        $LOG"

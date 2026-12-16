@@ -10,7 +10,7 @@
 # systemd scope of its own that comes first for CPU and disk time and keeps it in memory (PRNUX_PRIORITY=0 leaves it
 # out), and premiere_latency.py gives its interface, display and audio threads a short time slice (PRNUX_THREAD_HINTS=0
 # leaves that out). PRNUX_AUDIO_LATENCY=MS asks the sound server for a buffer of MS milliseconds (as PULSE_LATENCY_MSEC
-# does).
+# does). Under a tr_TR locale Premiere runs with en_US.UTF-8 (PRNUX_LOCALE_FIX=0 keeps tr_TR).
 #
 #   launch_premiere.sh [SECONDS] [FILE...]
 #
@@ -56,13 +56,9 @@ case "${PRNUX_AUDIO_LATENCY:-}" in
     '' | *[!0-9]*) ;;
     *) export PULSE_LATENCY_MSEC="${PULSE_LATENCY_MSEC:-$PRNUX_AUDIO_LATENCY}" ;;
 esac
-# Premiere 2026 hit MissingFonts during startup under tr_TR.
-case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
-    tr_TR*)
-        if locale -a 2>/dev/null | grep -Eix 'en_US\.utf-?8' >/dev/null; then
-            export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
-        fi ;;
-esac
+# en_US.UTF-8 in place of a tr_TR locale (prnux_locale_fix in common.sh says why; PRNUX_LOCALE_FIX=0 keeps tr_TR)
+LOCALE_FIX=$(prnux_locale_fix)
+[ -n "$LOCALE_FIX" ] && export LANG="$LOCALE_FIX" LC_ALL="$LOCALE_FIX"
 prnux_env
 if [ "$(prnux_vulkan_mode)" = dzn ] && [ ! -f "$VK_ICD_FILENAMES" ]; then
     echo "dzn ICD not found: $VK_ICD_FILENAMES (run install.sh again)" >&2

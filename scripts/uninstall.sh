@@ -1,8 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PremiereNux contributors
-# Removes what install.sh put on this machine: the install folder (Wine runner, prefix with Premiere, drivers, logs), the
-# menu entry, the settings file and its files in /etc (vm.max_map_count, the ntsync module at boot, the nice limit).
+# Removes what install.sh put on this machine: the install folder (Wine runner, prefix with Premiere, drivers, logs),
+# the menu entry and its copy on the desktop, the settings file and its files in /etc (vm.max_map_count, the ntsync
+# module at boot, the nice limit).
 # Files that Premiere's users saved in the prefix (Documents, Desktop, Videos, Music, Pictures, Downloads of the Wine
 # user) are moved to ~/PremiereNux-user-files-<time>/ first. Windows files and system packages are left alone.
 #
@@ -37,9 +38,13 @@ done
 # the menu entry belongs to this installation when it starts a script from this install folder
 MENU=""
 grep -qF "Exec=$PRNUX_HOME/" "$APPS/premierenux.desktop" 2> /dev/null && MENU="$APPS/premierenux.desktop"
+DESK=$(prnux_desktop_dir)
+ICON=""
+[ -n "$DESK" ] && grep -qF "Exec=$PRNUX_HOME/" "$DESK/premierenux.desktop" 2> /dev/null && ICON="$DESK/premierenux.desktop"
 say "${B}PremiereNux $PRNUX_VERSION uninstall${N}"
 say "  install folder   $PRNUX_HOME ($(du -sh "$PRNUX_HOME" 2> /dev/null | cut -f1))"
 [ -n "$MENU" ] && say "  menu entry       $MENU"
+[ -n "$ICON" ] && say "  desktop shortcut $ICON"
 [ -f "$PRNUX_CONFIG" ] && say "  settings         $PRNUX_CONFIG"
 [ -n "$ETC_FILES" ] && say "  /etc files       ${ETC_FILES# } (needs sudo)"
 
@@ -74,6 +79,7 @@ if [ -n "$MENU" ]; then
     rm -f "$MENU"
     command -v update-desktop-database > /dev/null 2>&1 && update-desktop-database "$APPS" > /dev/null 2>&1
 fi
+[ -n "$ICON" ] && rm -f "$ICON"
 for f in $ETC_FILES; do
     sudo rm -f "$f" && say "  ${G}ok${N}    removed $f (what it set stays until the next boot or login)"
 done

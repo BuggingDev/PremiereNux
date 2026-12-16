@@ -9,7 +9,7 @@
 # (~/.config/premierenux/premierenux.conf, KEY=value lines), else from the defaults below.
 
 PRNUX_CONFIG="${PRNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/premierenux/premierenux.conf}"
-PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_DISABLE_CUDA PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_THREAD_HINTS"
+PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_DISABLE_CUDA PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_THREAD_HINTS PRNUX_LOCALE_FIX"
 if [ -f "$PRNUX_CONFIG" ]; then
     while IFS= read -r _line || [ -n "$_line" ]; do
         _line=${_line%$'\r'}
@@ -140,6 +140,35 @@ prnux_prefix_pids() {
     for pid in $(pgrep -u "$(id -u)" -f "$1" 2> /dev/null); do
         if tr '\0' '\n' 2> /dev/null < "/proc/$pid/environ" | grep -qxF "WINEPREFIX=$WINEPREFIX"; then echo "$pid"; fi
     done
+}
+
+# Premiere 2026 stopped with MissingFonts during start under tr_TR and started under en_US.UTF-8, so the launcher gives
+# it en_US.UTF-8 when the desktop's locale is tr_TR and en_US.UTF-8 is installed (PRNUX_LOCALE_FIX=0: never). Wine takes
+# the Windows locale and the ANSI code page from LC_CTYPE: 1252 then, which has no İ ı Ş ş Ğ ğ, so a program that opens
+# a file by its ANSI name cannot reach a path with one of them; Unicode names reach every path. Prints the locale for
+# Premiere, nothing when the desktop's one stays.
+prnux_locale_fix() {
+    [ "${PRNUX_LOCALE_FIX:-1}" = 1 ] || return 0
+    case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+        tr_TR*) locale -a 2> /dev/null | grep -Eqix 'en_US\.utf-?8' && echo en_US.UTF-8 ;;
+    esac
+    return 0
+}
+
+# The desktop folder (XDG_DESKTOP_DIR of user-dirs.dirs: ~/Desktop, or its translation such as ~/Masaüstü); nothing
+# when there is none, or when it is the home folder itself
+prnux_desktop_dir() {
+    local d="" conf="${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs"
+    if command -v xdg-user-dir > /dev/null 2>&1; then
+        d=$(xdg-user-dir DESKTOP 2> /dev/null)
+    elif [ -f "$conf" ]; then
+        d=$(sed -n 's/^XDG_DESKTOP_DIR="\(.*\)"$/\1/p' "$conf" | tail -n 1)
+        case "$d" in '$HOME'*) d="$HOME${d#'$HOME'}" ;; esac
+    fi
+    [ -n "$d" ] || d="$HOME/Desktop"
+    case "${d%/}" in "${HOME%/}" | "") return 0 ;; esac
+    [ -d "$d" ] && printf '%s\n' "${d%/}"
+    return 0
 }
 
 # ---------- audio ----------

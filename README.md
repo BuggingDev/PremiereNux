@@ -93,9 +93,15 @@ Keep the setup prefix until you have verified the import. Existing Premiere file
 
 ### Premiere Pro 2026 and 2027 launch options
 
-On a Turkish desktop, Premiere 26.5.2 reached the welcome screen after a restart with
-`en_US.UTF-8` following a `MissingFonts` startup failure. The launcher applies this
-workaround for `tr_TR` when the English locale is installed. It affects only the Wine session.
+On a Turkish desktop, Premiere 26.5.2 reached the welcome screen after a restart with `en_US.UTF-8` following a
+`MissingFonts` startup failure. The launcher applies this workaround for `tr_TR` when the English locale is installed.
+It affects only the Wine session. Wine takes the Windows locale and the ANSI code page from `LC_CTYPE`, so in that
+session Windows programs have code page 1252, which has no İ, ı, Ş, ş, Ğ or ğ: a program that opens a file by its ANSI
+name cannot reach a path with one of these letters, while Unicode names reach every path (checked with Wine 11.17 on a
+folder named `!YENİ KLİPLER`; under `tr_TR` the ANSI names open as well). If Premiere fails to import or relink only
+files whose path has such a letter, rename the folder, or start with `PRNUX_LOCALE_FIX=0` (also a line in
+`~/.config/premierenux/premierenux.conf`): it keeps the desktop's locale, and may bring the `MissingFonts` stop back.
+`doctor.sh` says which locale Premiere gets.
 
 Before each start the launcher runs `scripts/premiere_settings.py`, which writes what Premiere Pro 2026 needs under
 Wine (2027 gets the same, in its `27.0` folders). Each setting was checked with 26.5.2 on an RTX 4060 Ti, with the CUDA
@@ -167,6 +173,15 @@ dropped 1110 of 1230 frames meanwhile, with the scope above. After an import of 
 decoder was busy in 1 of 46 samples. A new preferences file therefore gets the analysis off; turn it on in the Import
 view to search your clips by what they show. `doctor.sh` says when it is on.
 
+Media on other disks: Wine's drive Z: is the Linux root, so Premiere's import dialog and Media Browser reach
+`/mnt/data/clips` as `Z:\mnt\data\clips`. A disk that udisks2 calls removable (a USB disk) also gets a drive letter of
+its own while it is mounted, and a file dropped from the file manager arrives with that letter. When such a disk comes
+back under another device name, Wine adds a second letter and the first one keeps working, so the paths in a project
+stay valid as long as the disk is mounted at the same place. Checked with Wine 11.17 on a USB hard disk with NTFS
+(`ntfs3`), in a folder with 237 files: the listing, and reads of ten 1080p clips (the first and the last MiB with
+unbuffered overlapped reads, and a mapped view), all through Unicode names such as `!maç.mp4`; two internal NTFS SSDs
+were reached through Z:. `doctor.sh` lists the drive letters.
+
 The menu entry also opens `.prproj` files (MIME type `application/x-premiere-project`), and `launch_premiere.sh FILE...`
 passes files to Premiere. Wine's `winemenubuilder` is off, in the prefix and in the setup prefix. In the setup prefix it
 had added a second "Adobe Premiere Pro 2026" menu entry and a `.prproj` type. Both started Premiere in the setup prefix
@@ -188,21 +203,22 @@ RTX 4060 Ti: the Program monitor plays, pen masks show their points and follow a
 and the export holds the masks, with the software encoder and with NVENC. If the Program monitor is blank anyway,
 close Premiere and choose **Use software rendering** from the same menu.
 
-Start Premiere with its menu entry or `~/.local/share/premierenux/scripts/launch_premiere.sh`. With several Premiere
-versions on the Windows side the installer offers the newest one (with `--yes` it takes it); for another one run
-`./install.sh --premiere-dir "/run/media/you/Windows/Program Files/Adobe/Adobe Premiere Pro 2026"` (the folder keeps
-its name in the prefix, because Premiere's own data holds that path). A later install of another version moves the
-menu entry and `launch_premiere.sh` to it; `PP_DIR=<folder in the prefix> launch_premiere.sh` starts the other one.
+Start Premiere with its menu entry, its desktop shortcut or `~/.local/share/premierenux/scripts/launch_premiere.sh`.
+With several Premiere versions on the Windows side the installer offers the newest one (with `--yes` it takes it); for
+another one run `./install.sh --premiere-dir "/run/media/you/Windows/Program Files/Adobe/Adobe Premiere Pro 2026"` (the
+folder keeps its name in the prefix, because Premiere's own data holds that path). A later install of another version
+moves the menu entry and `launch_premiere.sh` to it; `PP_DIR=<folder in the prefix> launch_premiere.sh` starts the other
+one.
 
 Requirements: x86_64 Linux with a Vulkan 1.3 capable GPU driver, an X11 or XWayland session, a sound server (PipeWire
 with `pipewire-pulse`, or PulseAudio), `sudo`, `curl`, `git`. The installer adds `python3`, python-xlib and a C
 compiler (`gcc`) for the launcher when they are missing.
 
 If something goes wrong, `~/.local/share/premierenux/scripts/doctor.sh` prints what a bug report needs (installation,
-Wine, graphics route, waiting and scheduling, sound server, fonts, last run); it changes nothing. `scripts/uninstall.sh`
-removes the install folder, the menu entry, the settings and the installer's files in `/etc`; files that Premiere's
-user saved inside the prefix (Documents, Desktop, ...) are moved to `~/PremiereNux-user-files-<time>/` first. Windows
-files and system packages are never touched.
+Wine, its drives and locale, graphics route, waiting and scheduling, sound server, fonts, last run); it changes nothing.
+`scripts/uninstall.sh` removes the install folder, the menu entry and the desktop shortcut, the settings and the
+installer's files in `/etc`; files that Premiere's user saved inside the prefix (Documents, Desktop, ...) are moved to
+`~/PremiereNux-user-files-<time>/` first. Windows files and system packages are never touched.
 
 ### The Windows files
 
@@ -226,7 +242,8 @@ the folders into one directory with this layout and run `./install.sh --windows 
 may stay blank).
 
 Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-packages`, `--cuda`, `--no-webview`,
-`--no-dzn`, `--build-shim`, `--build-gdiplus`, `--stock-wine`, `--force`, `--dry-run`; `./install.sh --help`.
+`--no-desktop-icon`, `--no-dzn`, `--build-shim`, `--build-gdiplus`, `--stock-wine`, `--force`, `--dry-run`;
+`./install.sh --help`.
 
 ## What the installer does
 
@@ -250,7 +267,7 @@ Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-pac
 | Audio check | looks for a sound server that answers and tells you when there is none (see Notes) |
 | `python3`, python-xlib | the launcher's settings for Premiere 2026 and 2027, its window helper and its thread hints (see *Premiere Pro 2026 and 2027 launch options*) |
 | `x11-drop/premierenux_drop.so`, built with the system's C compiler (`gcc`) | without it a dialog that Premiere opens for dropped files takes no input, and Premiere stops responding (see *Premiere Pro 2026 and 2027 launch options*) |
-| Menu entry with the `.prproj` type (`~/.local/share/mime/packages/premierenux.xml`); Wine menu entries that name the setup prefix are removed | a double-clicked project opens through the launcher, not in the setup prefix |
+| Menu entry with the `.prproj` type (`~/.local/share/mime/packages/premierenux.xml`), and a copy of it on the desktop (`--no-desktop-icon` leaves it out); Wine menu entries that name the setup prefix are removed | a double-clicked project opens through the launcher, not in the setup prefix. The desktop copy is executable, as KDE and most file managers want before they start a desktop file from there; for GNOME's desktop icons and Xfce it is also marked as trusted (with `gio`) |
 
 ## Speed
 
@@ -389,9 +406,9 @@ set up and `doctor.sh` reports:
   self-test (`wine test_json.exe`).
 - `x11-drop/build.sh` rebuilds the drop library; `tests/x11_drop.sh` checks it without Wine, against stand-ins for
   Wine's `win32u.so` and `libX11.so.6`.
-- `tests/premiere_settings.sh`, `tests/setup_media.sh`, `tests/menu_entry.sh` and `tests/thread_hints.sh` check the
-  launcher's settings for Premiere, the run of Adobe setup, the installer's menu step and the thread hints, without
-  Wine.
+- `tests/premiere_settings.sh`, `tests/setup_media.sh`, `tests/menu_entry.sh`, `tests/thread_hints.sh` and
+  `tests/locale_fix.sh` check the launcher's settings for Premiere, the run of Adobe setup, the installer's menu step
+  (with the desktop shortcut), the thread hints and the locale that Premiere gets, without Wine.
 - `wine-speed/build.sh` rebuilds `gdiplus.dll` (downloads Wine's source; needs flex, bison and the MinGW-w64 cross
   compiler or clang with lld). `tests/wine_speed.sh wine-11.17.tar.xz` compares the patched functions with the original
   ones, and `scripts/font_cache.py --show` tells how many unused fonts a `win32u.so` keeps.

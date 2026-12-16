@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PremiereNux contributors
-# Prints what is needed to understand a problem: the installation, Wine, the graphics route, sound, fonts and the last run.
+# Prints what is needed to understand a problem: the installation, Wine, its drives and locale, the graphics route,
+# sound, fonts and the last run.
 # Changes nothing. Paste the output into a bug report.
 #
 #   doctor.sh
@@ -67,6 +68,29 @@ if command -v python3 > /dev/null 2>&1; then
     else warn "python-xlib missing: empty popup windows can stay on top ($(prnux_pkg_hint python3-xlib))"; fi
 else
     warn "python3 missing: Premiere's settings for Wine are not written ($(prnux_pkg_hint python3 python3-xlib))"
+fi
+
+sec "Drives and locale"
+# Premiere reaches the Linux tree through Z: (Z:\mnt\data\clip.mp4); Wine gives a disk that udisks2 calls removable
+# (a USB disk) a letter of its own while it is mounted, and a file dropped from such a disk arrives with that letter
+if [ -d "$WINEPREFIX/dosdevices" ]; then
+    DRIVES=""
+    for d in "$WINEPREFIX"/dosdevices/?:; do
+        [ -L "$d" ] || continue
+        t=$(readlink "$d")
+        [ "$t" = ../drive_c ] && t="(the prefix)"
+        DRIVES="$DRIVES  $(basename "$d" | tr '[:lower:]' '[:upper:]') $t"
+    done
+    printf '  drives:   %s\n' "${DRIVES#  }"
+    [ -L "$WINEPREFIX/dosdevices/z:" ] || warn "the prefix has no drive Z: (/), so Premiere reaches no file outside it (winecfg's Drives tab adds it)"
+fi
+LOC="${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}"
+LOCALE_FIX=$(prnux_locale_fix)
+if [ -n "$LOCALE_FIX" ]; then
+    printf '  locale:   %s; Premiere runs with %s (PRNUX_LOCALE_FIX=0 keeps %s), so Windows code page 1252:\n' "$LOC" "$LOCALE_FIX" "$LOC"
+    printf '            a program that opens files by ANSI name cannot reach a path with İ ı Ş ş Ğ ğ (Unicode names can)\n'
+else
+    printf '  locale:   %s\n' "$LOC"
 fi
 
 sec "Graphics"
