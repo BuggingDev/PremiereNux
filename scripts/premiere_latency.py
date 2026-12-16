@@ -27,7 +27,8 @@ import time
 from pathlib import Path
 
 # Linux keeps the first 15 bytes of a thread's name. Name: (nice, minimum utilization of 1024)
-THREADS = {'Display Thread': (-7, 768), 'ML::PlayModuleT': (-6, 768), 'AR::AudioPrefet': (-6, 512)}
+PLAYBACK = 'ML::PlayModuleT'
+THREADS = {'Display Thread': (-7, 768), PLAYBACK: (-6, 768), 'AR::AudioPrefet': (-6, 512)}
 MAIN = (-5, 640)
 SLICE_NS = 500000
 
@@ -96,6 +97,7 @@ def watch(pid):
     proc = Path('/proc') / str(pid)
     seen = {}  # tid: (its name when last read, when it was first seen)
     hinted = {}  # tid: its nice value
+    playback_tid = None
     start = time.monotonic()
     while True:
         try:
@@ -107,6 +109,13 @@ def watch(pid):
         now = time.monotonic()
         alive = set(tids)
         hinted = {tid: nice for tid, nice in hinted.items() if tid in alive}  # only Premiere's own threads are touched
+        # Effect workers inherit the playback thread's Linux name. In Premiere 27,
+        # opening different effects repeatedly creates sets of 12 of these. Keep
+        # only the first playback thread boosted. Recheck surviving candidates
+        # when it exits, even if they are past the usual name discovery window.
+        if playback_tid is not None and playback_tid not in hinted:
+            playback_tid = None
+            seen = {tid: v for tid, v in seen.items() if tid in alive and v[0] != PLAYBACK}
         for tid in tids:
             if tid in hinted:
                 if not lower_nice(tid, hinted[tid]):
@@ -122,9 +131,13 @@ def watch(pid):
             if old and old[0] == name:
                 continue
             seen[tid] = (name, old[1] if old else now)
+            if name == PLAYBACK and playback_tid is not None and tid != pid:
+                continue
             wanted = MAIN if tid == pid else THREADS.get(name)
             if wanted and hint(tid, name, *wanted):
                 hinted[tid] = wanted[0]
+                if name == PLAYBACK and tid != pid:
+                    playback_tid = tid
         if len(seen) > len(tids) + 64:  # forget the threads that ended
             seen = {tid: v for tid, v in seen.items() if tid in alive}
         # Give the UI thread its first hint while Wine is loading the workspace.

@@ -17,7 +17,7 @@ def name(n):
     libc.prctl(15, n.encode()[:15], 0, 0, 0)  # PR_SET_NAME, for the calling thread
 def worker(n, delay):
     time.sleep(delay)
-    name(n)
+    name('ML::PlayModuleT' if n == 'EffectWorker' else n)
     first = os.getpriority(os.PRIO_PROCESS, 0)  # Linux: the calling thread's
     print(threading.get_native_id(), n, flush=True)
     if n == 'Display Thread':
@@ -26,7 +26,7 @@ def worker(n, delay):
     time.sleep(60)
 name('Adobe Premiere Pro.exe')
 for n, delay in (('Display Thread', 0.2), ('AR::AudioPrefetch', 2.2), ('ML::PlayModuleT', 0.4),
-                 ('ML::PlayWorker', 0.2), ('DispatchQueueWorker', 0.2)):
+                 ('EffectWorker', 1.6), ('ML::PlayWorker', 0.2), ('DispatchQueueWorker', 0.2)):
     threading.Thread(target=worker, args=(n, delay), daemon=True).start()
 time.sleep(60)
 PY
@@ -59,4 +59,41 @@ while read -r tid n; do
 done < "$tmp/tids"
 [ "$(wc -l < "$tmp/log")" = 4 ] || { echo "thread hints: FAILED: wanted 4 lines:"; cat "$tmp/log"; fail=1; }
 [ "$fail" = 0 ] && echo "thread hints: passed"
-exit "$fail"
+[ "$fail" = 0 ] || exit "$fail"
+# Simulate a playback thread exiting after its workers have passed the
+# name discovery window. No real process priorities are changed here.
+python3 -IB - "$tmp" <<'PY'
+import sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, str(Path("scripts").resolve()))
+import premiere_latency as mod
+
+root = Path(sys.argv[1]) / "proc"
+proc = root / "1"
+task = proc / "task"
+task.mkdir(parents=True)
+(proc / "comm").write_text("Adobe Premiere")
+for tid in range(1, 15):
+    entry = task / str(tid)
+    entry.mkdir()
+    (entry / "comm").write_text("Adobe Premiere" if tid == 1 else mod.PLAYBACK)
+calls = []
+def hint(tid, *args):
+    calls.append(tid)
+    return True
+def tick(delay):
+    assert len(calls) in (2, 3), calls
+    if len(calls) == 2:
+        old = task / str(next(t for t in calls if t != 1))
+        (old / "comm").unlink()
+        old.rmdir()
+    else:
+        (proc / "comm").unlink()
+with patch.object(mod, "Path", return_value=root), patch.object(mod, "hint", hint), \
+        patch.object(mod, "lower_nice", return_value=True), patch.object(mod.time, "sleep", tick), \
+        patch.object(mod.time, "monotonic", side_effect=[0, 0, 12]):
+    mod.watch(1)
+assert len(set(calls)) == 3 and 1 in calls, calls
+print("thread hints: playback thread replacement passed")
+PY

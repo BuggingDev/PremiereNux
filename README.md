@@ -166,6 +166,11 @@ when Wine raises it. No realtime policy is used. `latency.log` in the run's log 
 `doctor.sh` says which hints the kernel has, and `PRNUX_THREAD_HINTS=0` leaves them out. `tests/thread_hints.sh` checks
 it on a stand-in process whose threads have Premiere's names.
 
+While effects are applied, Premiere starts groups of worker threads that carry the playback thread's Linux name. The
+helper gives its hints to the first `ML::PlayModuleT` only, and looks for a replacement when that thread ends. A thread
+that the playback thread starts gets its nice value, time slice and minimum utilization from Linux anyway, so this only
+saves starting `chrt` and `uclampset` for every worker.
+
 Premiere 2026 analyzes every imported clip for its media search (*Media analysis* in the Import view, with a visual and
 a face analyzer), and it decodes the video to do so. Importing 8 clips (4.2 GB, 7.8 minutes of 1080p at 60 and 120 fps)
 kept the video decoder busy for 3.6 minutes (in 70 of 107 samples taken every 2 s), and playback from the same hard disk
