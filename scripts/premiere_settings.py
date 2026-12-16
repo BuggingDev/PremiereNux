@@ -6,12 +6,12 @@
     premiere_settings.py USER_DIR VERSION
 
 USER_DIR is the Windows user folder in the prefix (drive_c/users/<name>), VERSION the name of Premiere's settings
-folders (26.0 for Premiere Pro 2026; empty when unknown). A setting is written only when it differs, so a second run
-changes nothing. A file that does not exist yet is created with these settings alone; Premiere adds its own entries
-when it saves it. A new preferences file also starts with media analysis off, which Premiere's Import view can turn
-back on. The settings were checked with Premiere Pro 26.5.2. Version 25 gets the interface setting, in a
-preferences file that Premiere has written, and two of the monitor display entries; older versions get only the
-start-up report setting, in a file that Premiere has written. Prints one line per change.
+folders (26.0 for Premiere Pro 2026, 27.0 for 2027; empty when unknown). A setting is written only when it differs, so a
+second run changes nothing. A file that does not exist yet is created with these settings alone; Premiere adds its own
+entries when it saves it. A new preferences file also starts with media analysis off, which Premiere's Import view can
+turn back on. The settings were checked with Premiere Pro 26.5.2; 27 and newer get them as 26 does. Version 25 gets the
+interface setting, in a preferences file that Premiere has written, and two of the monitor display entries; older
+versions get only the start-up report setting, in a file that Premiere has written. Prints one line per change.
 
     PRNUX_PREMIERE_SETTINGS=0   leaves the Debug Database and the preferences alone
     PRNUX_SCR_DIALOG=1          keeps the System Compatibility Report at start

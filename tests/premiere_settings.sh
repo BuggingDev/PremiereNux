@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # premiere_settings.py on a made-up prefix: new files, files as Premiere writes them, a second run that changes nothing,
-# a latency the user chose, the switches that turn it off, broken files, Premiere 25 and an older Premiere.
+# a latency the user chose, the switches that turn it off, broken files, Premiere 27, Premiere 25 and an older Premiere.
 set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -106,6 +106,16 @@ run 25.0 > /dev/null
 grep -q '<MZ.Prefs.UseGpuAcceleration>false</MZ.Prefs.UseGpuAcceleration>' "$p25"
 if grep -q -e AudioHardwareSetup -e AnalyzeImportedMediaForMISO "$p25"; then exit 1; fi
 [[ -z $(run 25.0) ]]
+
+# Premiere 27 (2027) gets every setting of 26, in its own folders
+v27="$u/AppData/Roaming/Adobe/Premiere Pro/27.0"
+p27="$u/Documents/Adobe/Premiere Pro/27.0/Profile-me/Adobe Premiere Pro Prefs"
+[[ -n $(run 27.0) ]]
+grep -q $'^DS.DisableDirectXDisplay\ttrue\tfalse\r$' "$v27/Debug Database.txt"
+[[ $(cat "$v27/SCRPriorState.json") == '{"last_match_job":"","warn_matches":[],"show_issues_at_startup":false}' ]]
+prefs="$p27" check_prefs false 30
+grep -q '<BE.Prefs.MediaIntelligence.AnalyzeImportedMediaForMISO>false</BE' "$p27"
+[[ -z $(run 27.0) ]]
 
 # An older Premiere (24.0): only a start-up report state that Premiere wrote changes; with an unknown version that file
 # changes in every folder

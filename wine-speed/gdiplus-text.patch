@@ -1,0 +1,618 @@
+Faster text in Wine's gdiplus, after gdiplus-fast.patch (PremiereNux, wine-speed/). Applies to Wine 11.17 with
+staging/ and gdiplus-fast.patch. Every result stays the same: check/gdipdiff.sh compares them under Wine with the
+original DLL (its text part measures and draws labels of 31 to 129 characters in two sizes in turn, then in 18 other
+sizes and in the first two again), and tests/wine_speed.sh runs the changed blend function next to the original one.
+
+graphics.c
+  - acquire_font_dc, release_font_dc: the pool of memory DCs for text keeps 16 DCs in place of 8, lets the least
+    recently used one go first, and makes a font only for a new DC. Before, every string made and deleted a font, also
+    when a DC had it selected, and a string in another size selected its font into the DC used last: labels in two
+    sizes in turn selected a font for each string.
+  - SOFTWARE_GdipDrawDriverString: a kept DC of a font up to 32 pixels high keeps the bitmaps of 128 glyphs (by
+    character code or by glyph index, as GetGlyphOutlineW gave them); the positions and records of up to 32 glyphs
+    are on the stack.
+  - GdipMeasureDriverString: measures in a kept DC, in place of a new DC and font for each string.
+  - gdip_format_string: a line that holds the whole rest of the string is not measured a second time; strings of up
+    to 127 characters are copied on the stack.
+  - generate_font_link_info: the font link object and the font it needs are taken only for characters that have no
+    glyph in the font.
+  - font_link_get_text_extent_point: a section in the base font uses the font selected in the DC, without making its
+    LOGFONTW again.
+  - draw_string_callback: the last font run of a line is drawn without being measured (only the next run needs its
+    width).
+  - alpha_blend_bmp_pixels: an opaque source pixel is stored as it is; alpha_blend_pixels_hrgn: a clip that is one
+    rectangle is blended without GetRegionData.
+
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -589,7 +589,9 @@
+                 ARGB src_color = src_row[x];
+                 DWORD *pixel = &dst_row[x + dst_x];
+ 
+-                if (comp_mode == CompositingModeSourceCopy)
++                if ((src_color >> 24) == 255)
++                    *pixel = format == PixelFormat32bppRGB ? src_color & 0xffffff : src_color;
++                else if (comp_mode == CompositingModeSourceCopy)
+                     *pixel = make_32bpp_pixel(format, (src_color & 0xff000000) ? src_color : 0);
+                 else if (src_color & 0xff000000)
+                 {
+@@ -744,6 +746,19 @@
+             }
+         }
+ 
++        /* The clip is normally one rectangle. Its bounding box is then exact. */
++        {
++            RECT box;
++            int type = GetRgnBox(hrgn, &box);
++            if (type == SIMPLEREGION || type == NULLREGION)
++            {
++                DeleteObject(hrgn);
++                if (type == NULLREGION) return Ok;
++                return alpha_blend_bmp_pixels(graphics, box.left, box.top,
++                    src + (box.left - dst_x) * 4 + (box.top - dst_y) * src_stride,
++                    box.right - box.left, box.bottom - box.top, src_stride, fmt);
++            }
++        }
+         size = GetRegionData(hrgn, 0, NULL);
+ 
+         rgndata = malloc(size);
+@@ -2699,93 +2714,99 @@
+         *lfw_return = lfw;
+ }
+ 
+-/* Memory DCs as CreateCompatibleDC(0) makes them, for measuring text and getting glyphs. Each keeps the last font
+- * selected into it, and selects another only for another LOGFONTW: making a DC, selecting a font into it and
+- * deleting the DC selected fonts three times, in each display driver, for each string Adobe Premiere Pro measured.
+- * Nothing else of their state changes. */
++/* Memory DCs as CreateCompatibleDC(0) makes them, for measuring text and getting glyphs, each with the font of its
++ * LOGFONTW selected: making a DC, selecting a font into it and deleting the DC selected fonts three times, in each
++ * display driver, for each string Adobe Premiere Pro measured. Nothing else of their state changes. The pool keeps the
++ * 16 DCs released last, the least recently used one first; a DC that is taken out belongs to its caller alone until it
++ * comes back, and so does its cache of small glyphs (the bitmaps of GetGlyphOutlineW for this font, by character code
++ * or glyph index). */
++struct cached_glyph
++{
++    GLYPHMETRICS metrics;
++    DWORD flags, size;
++    WCHAR code;
++    BYTE bits[512];
++};
++
++#define GLYPH_SLOTS 128
+ struct font_dc
+ {
+     HDC hdc;
+-    HFONT hfont; /* NULL: not to be kept */
++    HFONT hfont;
+     LOGFONTW lf;
++    struct cached_glyph *glyphs;
+ };
+ 
+-static struct font_dc font_dcs[8];
++static struct font_dc font_dcs[16];
+ static unsigned int font_dc_count;
+ static SRWLOCK font_dc_lock = SRWLOCK_INIT;
+ 
+-/* A DC with the font hfont, made of lf, selected, or one like it: hfont then is deleted */
+-static BOOL acquire_font_dc(HFONT hfont, const LOGFONTW *lf, struct font_dc *dc)
++static void destroy_font_dc(struct font_dc *dc)
++{
++    DeleteDC(dc->hdc);
++    if (dc->hfont) DeleteObject(dc->hfont);
++    free(dc->glyphs);
++}
++
++/* A DC of the pool with a font of lf selected, else a new one. The font is made only for a new DC, and a miss does
++ * not take a DC of the pool for another font: the interface measures labels in two or three sizes in turn, and each
++ * would take the place of the other. */
++static BOOL acquire_font_dc(const LOGFONTW *lf, struct font_dc *dc)
+ {
+     unsigned int i;
+ 
+-    dc->hdc = NULL;
+-    if (hfont)
++    AcquireSRWLockExclusive(&font_dc_lock);
++    for (i = font_dc_count; i; i--)
+     {
+-        AcquireSRWLockExclusive(&font_dc_lock);
+-        for (i = 0; i < font_dc_count; i++)
+-            if (!memcmp(&font_dcs[i].lf, lf, sizeof(*lf)))
+-                break;
+-        if (i == font_dc_count && font_dc_count)
+-            i = font_dc_count - 1;
+-        if (i < font_dc_count)
+-        {
+-            *dc = font_dcs[i];
+-            font_dcs[i] = font_dcs[--font_dc_count];
+-        }
++        if (memcmp(&font_dcs[i - 1].lf, lf, sizeof(*lf))) continue;
++        *dc = font_dcs[i - 1];
++        /* the others keep their order, so that the least recently used one stays first */
++        memmove(font_dcs + i - 1, font_dcs + i, (font_dc_count - i) * sizeof(*dc));
++        font_dc_count--;
+         ReleaseSRWLockExclusive(&font_dc_lock);
++        return TRUE;
+     }
++    ReleaseSRWLockExclusive(&font_dc_lock);
+ 
+-    if (!dc->hdc)
+-    {
+-        if (!(dc->hdc = CreateCompatibleDC(0)))
+-        {
+-            DeleteObject(hfont);
+-            return FALSE;
+-        }
+-        dc->hfont = NULL;
+-    }
+-
+-    if (dc->hfont && !memcmp(&dc->lf, lf, sizeof(*lf)))
+-        DeleteObject(hfont);
+-    else
++    dc->glyphs = NULL;
++    if (!(dc->hdc = CreateCompatibleDC(0))) return FALSE;
++    dc->hfont = CreateFontIndirectW(lf);
++    if (dc->hfont && !SelectObject(dc->hdc, dc->hfont))
+     {
+-        SelectObject(dc->hdc, hfont);
+         DeleteObject(dc->hfont);
+-        dc->hfont = hfont;
+-        dc->lf = *lf;
++        dc->hfont = NULL;
+     }
++    dc->lf = *lf;
+     return TRUE;
+ }
+ 
++/* Back into the pool, as the most recently used one; a full pool lets its least recently used DC go */
+ static void release_font_dc(struct font_dc *dc)
+ {
+-    if (dc->hfont)
++    struct font_dc evicted = { 0 };
++
++    if (!dc->hfont)
+     {
+-        AcquireSRWLockExclusive(&font_dc_lock);
+-        if (font_dc_count < ARRAY_SIZE(font_dcs))
+-        {
+-            font_dcs[font_dc_count++] = *dc;
+-            dc->hdc = NULL;
+-        }
+-        ReleaseSRWLockExclusive(&font_dc_lock);
++        destroy_font_dc(dc);
++        dc->hdc = NULL;
++        return;
+     }
+-
+-    if (dc->hdc)
++    AcquireSRWLockExclusive(&font_dc_lock);
++    if (font_dc_count == ARRAY_SIZE(font_dcs))
+     {
+-        DeleteDC(dc->hdc);
+-        DeleteObject(dc->hfont);
++        evicted = font_dcs[0];
++        --font_dc_count;
++        memmove(font_dcs, font_dcs + 1, font_dc_count * sizeof(*dc));
+     }
++    font_dcs[font_dc_count++] = *dc;
++    ReleaseSRWLockExclusive(&font_dc_lock);
++    dc->hdc = NULL;
++    if (evicted.hdc) destroy_font_dc(&evicted);
+ }
+ 
+ void free_font_dcs(void)
+ {
+-    while (font_dc_count)
+-    {
+-        font_dc_count--;
+-        DeleteDC(font_dcs[font_dc_count].hdc);
+-        DeleteObject(font_dcs[font_dc_count].hfont);
+-    }
++    while (font_dc_count) destroy_font_dc(&font_dcs[--font_dc_count]);
+ }
+ 
+ GpStatus WINGDIPAPI GdipCreateFromHDC(HDC hdc, GpGraphics **graphics)
+@@ -6106,20 +6127,21 @@
+ /* Populates gdip_font_link_info struct based on the base_font and input string */
+ static void generate_font_link_info(struct gdip_format_string_info *info, DWORD length, GDIPCONST GpFont *base_font)
+ {
+-    IMLangFontLink *iMLFL;
++    IMLangFontLink *iMLFL = NULL;
+     GpFont *gpfont;
+-    HFONT map_hfont, hfont, old_font;
++    HFONT map_hfont, hfont = NULL, old_font;
+     LONG processed, progress = 0;
+     struct gdip_font_link_section *section;
+     DWORD string_codepages;
+-    WORD *glyph_indices;
++    WORD local_indices[128] = { 0 }, *glyph_indices;
+     HRESULT hr;
+     GpStatus stat;
+ 
+     list_init(&info->font_link_info.sections);
+     info->font_link_info.base_font = base_font;
+ 
+-    glyph_indices = calloc(length, sizeof(*glyph_indices));
++    glyph_indices = length <= ARRAY_SIZE(local_indices) ? local_indices : calloc(length, sizeof(*glyph_indices));
++    if (!glyph_indices) return;
+     GetGlyphIndicesW(info->hdc, info->string, length, glyph_indices, GGI_MARK_NONEXISTING_GLYPHS);
+ 
+     /* Newlines won't have a glyph but don't need a fallback */
+@@ -6127,10 +6149,6 @@
+         if (info->string[progress] == '\r' || info->string[progress] == '\n')
+             glyph_indices[progress] = 0;
+ 
+-    GetGlobalFontLinkObject(&iMLFL);
+-
+-    get_font_hfont(info->graphics, base_font, NULL, &hfont, NULL, NULL);
+-
+     progress = 0;
+     while (progress < length)
+     {
+@@ -6147,6 +6165,11 @@
+         }
+         else
+         {
++            if (!iMLFL)
++            {
++                GetGlobalFontLinkObject(&iMLFL);
++                get_font_hfont(info->graphics, base_font, NULL, &hfont, NULL, NULL);
++            }
+             IMLangFontLink_GetStrCodePages(iMLFL, &info->string[progress], length - progress,
+                                             0, &string_codepages, &processed);
+             hr = IMLangFontLink_MapFont(iMLFL, info->hdc, string_codepages, hfont, &map_hfont);
+@@ -6170,9 +6193,12 @@
+         progress += processed;
+     }
+ 
+-    DeleteObject(hfont);
+-    IMLangFontLink_Release(iMLFL);
+-    free(glyph_indices);
++    if (iMLFL)
++    {
++        DeleteObject(hfont);
++        IMLangFontLink_Release(iMLFL);
++    }
++    if (glyph_indices != local_indices) free(glyph_indices);
+ }
+ 
+ static void font_link_get_text_extent_point(struct gdip_format_string_info *info,
+@@ -6197,14 +6223,14 @@
+ 
+         to_measure_length = min(length - (i - index), section->end - i);
+ 
+-        get_font_logfont(info->graphics, section->font, NULL, &lf);
+-        if (info->selected_lf && !memcmp(&lf, info->selected_lf, sizeof(lf)))
++        if (info->selected_lf && section->font == info->font_link_info.base_font)
+         {
+             /* a font like it is selected */
+             GetTextExtentExPointW(info->hdc, &info->string[i], to_measure_length, max_ext, &fitaux, NULL, &sizeaux);
+         }
+         else
+         {
++            get_font_logfont(info->graphics, section->font, NULL, &lf);
+             hfont = CreateFontIndirectW(&lf);
+             oldhfont = SelectObject(info->hdc, hfont);
+             GetTextExtentExPointW(info->hdc, &info->string[i], to_measure_length, max_ext, &fitaux, NULL, &sizeaux);
+@@ -6252,7 +6278,7 @@
+     GDIPCONST RectF *rect, GDIPCONST GpStringFormat *format, int ignore_empty_clip,
+     gdip_format_string_callback callback, void *user_data)
+ {
+-    WCHAR* stringdup;
++    WCHAR local_string[128] = { 0 }, *stringdup;
+     int sum = 0, height = 0, fit, fitcpy, i, j, lret, nwidth,
+         nheight, lineend, lineno = 0;
+     RectF bounds;
+@@ -6275,7 +6301,7 @@
+ 
+     if(length == -1) length = lstrlenW(string);
+ 
+-    stringdup = calloc(length + 1, sizeof(WCHAR));
++    stringdup = (UINT)length < ARRAY_SIZE(local_string) ? local_string : calloc(length + 1, sizeof(WCHAR));
+     if(!stringdup) return OutOfMemory;
+ 
+     info.string = stringdup;
+@@ -6309,7 +6335,7 @@
+         hotkeyprefix_offsets = calloc(hotkeyprefix_count, sizeof(INT));
+         if (!hotkeyprefix_offsets)
+         {
+-            free(stringdup);
++            if (stringdup != local_string) free(stringdup);
+             return OutOfMemory;
+         }
+     }
+@@ -6415,7 +6441,9 @@
+         else
+             lineend = fit;
+ 
+-        font_link_get_text_extent_point(&info, sum, lineend, nwidth, &j, &size);
++        /* A complete line was measured with exactly these arguments above. */
++        if (lineend != length - sum)
++            font_link_get_text_extent_point(&info, sum, lineend, nwidth, NULL, &size);
+ 
+         bounds.Width = size.cx;
+ 
+@@ -6484,7 +6512,7 @@
+     }
+ 
+     release_font_link_info(&info.font_link_info);
+-    free(stringdup);
++    if (stringdup != local_string) free(stringdup);
+     free(hotkeyprefix_offsets);
+ 
+     return stat;
+@@ -6622,15 +6650,18 @@
+     if (scaled_rect.Width >= 1 << 23) scaled_rect.Width = 1 << 23;
+     if (scaled_rect.Height >= 1 << 23) scaled_rect.Height = 1 << 23;
+ 
+-    get_font_hfont(graphics, font, stringFormat, &gdifont, &lfw, NULL);
++    get_font_logfont(graphics, font, NULL, &lfw);
+     if (own_dc)
+     {
+-        if (!acquire_font_dc(gdifont, &lfw, &font_dc))
++        if (!acquire_font_dc(&lfw, &font_dc))
+             return OutOfMemory;
+         hdc = font_dc.hdc;
+     }
+     else
++    {
++        gdifont = CreateFontIndirectW(&lfw);
+         oldfont = SelectObject(hdc, gdifont);
++    }
+ 
+     for (i=0; i<stringFormat->range_count; i++)
+     {
+@@ -6761,15 +6792,18 @@
+     if (scaled_rect.Width >= 1 << 23) scaled_rect.Width = 1 << 23;
+     if (scaled_rect.Height >= 1 << 23) scaled_rect.Height = 1 << 23;
+ 
+-    get_font_hfont(graphics, font, format, &gdifont, &lfw, NULL);
++    get_font_logfont(graphics, font, NULL, &lfw);
+     if (own_dc)
+     {
+-        if (!acquire_font_dc(gdifont, &lfw, &font_dc))
++        if (!acquire_font_dc(&lfw, &font_dc))
+             return OutOfMemory;
+         hdc = font_dc.hdc;
+     }
+     else
++    {
++        gdifont = CreateFontIndirectW(&lfw);
+         oldfont = SelectObject(hdc, gdifont);
++    }
+ 
+     set_rect(bounds, rect->X, rect->Y, 0.0f, 0.0f);
+ 
+@@ -6856,13 +6890,15 @@
+ 
+         to_draw_length = min(info->length - (i - info->index), section->end - i);
+         TRACE("index %d, todraw %ld, used %s\n", i, to_draw_length, section->font == info->font_link_info.base_font ? "base font" : "map");
+-        font_link_get_text_extent_point(info, i, to_draw_length, 0, NULL, &size);
++        /* Only another font run on this line needs the horizontal advance. */
++        if (i - info->index + to_draw_length < info->length)
++            font_link_get_text_extent_point(info, i, to_draw_length, 0, NULL, &size);
+         stat = draw_driver_string(info->graphics, &info->string[i], to_draw_length,
+             section->font, info->format, args->brush, &position,
+             DriverStringOptionsCmapLookup|DriverStringOptionsRealizedAdvance, NULL);
+-        position.X += size.cx / args->rel_width;
+         i += to_draw_length;
+         if (stat != Ok || (i - info->index) >= info->length) break;
++        position.X += size.cx / args->rel_width;
+     }
+ 
+     if (stat == Ok && info->underlined_index_count)
+@@ -6996,16 +7032,19 @@
+         SelectClipRgn(hdc, rgn);
+     }
+ 
+-    get_font_hfont(graphics, font, format, &gdifont, &lfw, NULL);
++    get_font_logfont(graphics, font, NULL, &lfw);
+     if (own_dc)
+     {
+-        if (!acquire_font_dc(gdifont, &lfw, &font_dc))
++        if (!acquire_font_dc(&lfw, &font_dc))
+             goto end;
+         hdc = font_dc.hdc;
+         gdifont = NULL;
+     }
+     else
++    {
++        gdifont = CreateFontIndirectW(&lfw);
+         SelectObject(hdc, gdifont);
++    }
+ 
+     args.brush = brush;
+ 
+@@ -8374,7 +8413,8 @@
+                                             INT flags, GDIPCONST GpMatrix *matrix, RectF *boundingBox)
+ {
+     static const INT unsupported_flags = ~(DriverStringOptionsCmapLookup|DriverStringOptionsRealizedAdvance);
+-    HFONT hfont;
++    LOGFONTW lf;
++    struct font_dc dc;
+     HDC hdc;
+     REAL min_x, min_y, max_x, max_y, x, y;
+     int i;
+@@ -8401,10 +8441,9 @@
+     if (flags & unsupported_flags)
+         FIXME("Ignoring flags %x\n", flags & unsupported_flags);
+ 
+-    get_font_hfont(graphics, font, NULL, &hfont, NULL, matrix);
+-
+-    hdc = CreateCompatibleDC(0);
+-    SelectObject(hdc, hfont);
++    get_font_logfont(graphics, font, matrix, &lf);
++    if (!acquire_font_dc(&lf, &dc)) return OutOfMemory;
++    hdc = dc.hdc;
+ 
+     GetTextMetricsW(hdc, &textmetric);
+ 
+@@ -8428,8 +8467,7 @@
+         glyph_indices = dynamic_glyph_indices = malloc(sizeof(WORD) * length);
+         if (!glyph_indices)
+         {
+-            DeleteDC(hdc);
+-            DeleteObject(hfont);
++            release_font_dc(&dc);
+             return OutOfMemory;
+         }
+ 
+@@ -8468,8 +8506,7 @@
+     }
+ 
+     free(dynamic_glyph_indices);
+-    DeleteDC(hdc);
+-    DeleteObject(hfont);
++    release_font_dc(&dc);
+ 
+     boundingBox->X = min_x;
+     boundingBox->Y = min_y;
+@@ -8598,8 +8635,7 @@
+     static const INT unsupported_flags = ~(DriverStringOptionsCmapLookup|DriverStringOptionsRealizedAdvance);
+     GpStatus stat;
+     PointF *real_positions, real_position;
+-    POINT *pti;
+-    HFONT hfont;
++    POINT local_points[32], *pti;
+     HDC hdc;
+     struct font_dc font_dc;
+     LOGFONTW lfw;
+@@ -8612,7 +8648,7 @@
+         GLYPHMETRICS metrics;
+         DWORD size, offset;
+         BOOL have_bits;
+-    } *glyphs;
++    } local_glyphs[32], *glyphs;
+     BYTE *glyph_data = NULL;
+     DWORD glyph_data_size = 0, glyph_data_used = 0;
+     BYTE *text_mask;
+@@ -8631,7 +8667,7 @@
+     if (flags & unsupported_flags)
+         FIXME("Ignoring flags %x\n", flags & unsupported_flags);
+ 
+-    pti = malloc(sizeof(POINT) * length);
++    pti = length <= ARRAY_SIZE(local_points) ? local_points : malloc(sizeof(POINT) * length);
+     if (!pti)
+         return OutOfMemory;
+ 
+@@ -8647,7 +8683,7 @@
+         real_positions = malloc(sizeof(PointF) * length);
+         if (!real_positions)
+         {
+-            free(pti);
++            if (pti != local_points) free(pti);
+             return OutOfMemory;
+         }
+ 
+@@ -8659,28 +8695,31 @@
+         free(real_positions);
+     }
+ 
+-    get_font_hfont(graphics, font, format, &hfont, &lfw, matrix);
++    get_font_logfont(graphics, font, matrix, &lfw);
+ 
+-    glyphs = malloc(sizeof(*glyphs) * length);
++    glyphs = length <= ARRAY_SIZE(local_glyphs) ? local_glyphs : malloc(sizeof(*glyphs) * length);
+     if (!glyphs)
+     {
+-        free(pti);
+-        DeleteObject(hfont);
++        if (pti != local_points) free(pti);
+         return OutOfMemory;
+     }
+ 
+-    if (!acquire_font_dc(hfont, &lfw, &font_dc))
++    if (!acquire_font_dc(&lfw, &font_dc))
+     {
+         ERR("CreateCompatibleDC failed\n");
+-        free(glyphs);
+-        free(pti);
++        if (glyphs != local_glyphs) free(glyphs);
++        if (pti != local_points) free(pti);
+         return GenericError;
+     }
+     hdc = font_dc.hdc;
+ 
++    if (!font_dc.glyphs && lfw.lfHeight >= -32 && lfw.lfHeight <= 32)
++        font_dc.glyphs = calloc(GLYPH_SLOTS, sizeof(*font_dc.glyphs));
++
+     /* Get the boundaries of the text to be drawn, and the glyphs: with room for them, one call gets both */
+     for (i=0; i<length; i++)
+     {
++        struct cached_glyph *slot = font_dc.glyphs ? &font_dc.glyphs[text[i] % GLYPH_SLOTS] : NULL;
+         DWORD glyphsize, room;
+         int left, top, right, bottom;
+         BOOL have_bits = FALSE;
+@@ -8698,8 +8737,27 @@
+         }
+ 
+         room = glyph_data_size - glyph_data_used;
+-        glyphsize = GetGlyphOutlineW(hdc, text[i], ggo_flags,
+-            &glyphmetrics, room, room ? glyph_data + glyph_data_used : NULL, &identity);
++        /* Only identity transforms with the same glyph interpretation match.
++         * Copy the bytes, as another character in this string can reuse the slot. */
++        if (slot && slot->flags == ggo_flags && slot->code == text[i] && slot->size <= room)
++        {
++            glyphsize = slot->size;
++            glyphmetrics = slot->metrics;
++            if (glyphsize) memcpy(glyph_data + glyph_data_used, slot->bits, glyphsize);
++        }
++        else
++        {
++            glyphsize = GetGlyphOutlineW(hdc, text[i], ggo_flags,
++                &glyphmetrics, room, room ? glyph_data + glyph_data_used : NULL, &identity);
++            if (slot && glyphsize <= room && glyphsize <= sizeof(slot->bits))
++            {
++                slot->code = text[i];
++                slot->flags = ggo_flags;
++                slot->size = glyphsize;
++                slot->metrics = glyphmetrics;
++                if (glyphsize) memcpy(slot->bits, glyph_data + glyph_data_used, glyphsize);
++            }
++        }
+         if (glyphsize != GDI_ERROR && glyphsize <= room)
+             have_bits = TRUE;
+         else
+@@ -8728,8 +8786,8 @@
+         {
+             ERR("GetGlyphOutlineW failed\n");
+             free(glyph_data);
+-            free(glyphs);
+-            free(pti);
++            if (glyphs != local_glyphs) free(glyphs);
++            if (pti != local_points) free(pti);
+             release_font_dc(&font_dc);
+             return GenericError;
+         }
+@@ -8770,8 +8828,8 @@
+     {
+         /* Nothing to draw. */
+         free(glyph_data);
+-        free(glyphs);
+-        free(pti);
++        if (glyphs != local_glyphs) free(glyphs);
++        if (pti != local_points) free(pti);
+         return Ok;
+     }
+ 
+@@ -8781,8 +8839,8 @@
+     if (!text_mask)
+     {
+         free(glyph_data);
+-        free(glyphs);
+-        free(pti);
++        if (glyphs != local_glyphs) free(glyphs);
++        if (pti != local_points) free(pti);
+         return OutOfMemory;
+     }
+ 
+@@ -8815,8 +8873,8 @@
+         }
+     }
+ 
+-    free(pti);
+-    free(glyphs);
++    if (pti != local_points) free(pti);
++    if (glyphs != local_glyphs) free(glyphs);
+     free(glyph_data);
+ 
+     /* get the brush data */

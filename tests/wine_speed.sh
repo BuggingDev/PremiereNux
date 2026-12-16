@@ -120,6 +120,7 @@ else
     for p in wine-speed/staging/*.patch; do patch -d "$t/a" -p1 --quiet < "$p"; done
     cp -r "$t/a" "$t/b"
     patch -d "$t/b" -p1 --quiet < wine-speed/gdiplus-fast.patch
+    patch -d "$t/b" -p1 --quiet < wine-speed/gdiplus-text.patch
     A=$t/a/$G
     B=$t/b/$G
     python3 -I wine-speed/check/extract.py "$t/extracted.h" "$A/region.c:cmp_edges" "$A/region.c:grow_capacity_geometric" \

@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PremiereNux contributors
 # Removes what install.sh put on this machine: the install folder (Wine runner, prefix with Premiere, drivers, logs), the
-# menu entry, the settings file and the vm.max_map_count file. Files that Premiere's users saved in the prefix (Documents,
-# Desktop, Videos, Music, Pictures, Downloads of the Wine user) are moved to ~/PremiereNux-user-files-<time>/ first.
-# Windows files and system packages are left alone.
+# menu entry, the settings file and its files in /etc (vm.max_map_count, the ntsync module at boot, the nice limit).
+# Files that Premiere's users saved in the prefix (Documents, Desktop, Videos, Music, Pictures, Downloads of the Wine
+# user) are moved to ~/PremiereNux-user-files-<time>/ first. Windows files and system packages are left alone.
 #
 #   uninstall.sh [-y|--yes]
 set -u
@@ -30,6 +30,10 @@ case "$PRNUX_HOME" in ""|/|"$HOME"|"$HOME/") die "refusing to remove '$PRNUX_HOM
 
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 SYSCTL=/etc/sysctl.d/99-premierenux.conf
+ETC_FILES=""
+for f in "$SYSCTL" /etc/modules-load.d/premierenux-ntsync.conf /etc/security/limits.d/99-premierenux.conf; do
+    [ -f "$f" ] && ETC_FILES="$ETC_FILES $f"
+done
 # the menu entry belongs to this installation when it starts a script from this install folder
 MENU=""
 grep -qF "Exec=$PRNUX_HOME/" "$APPS/premierenux.desktop" 2> /dev/null && MENU="$APPS/premierenux.desktop"
@@ -37,7 +41,7 @@ say "${B}PremiereNux $PRNUX_VERSION uninstall${N}"
 say "  install folder   $PRNUX_HOME ($(du -sh "$PRNUX_HOME" 2> /dev/null | cut -f1))"
 [ -n "$MENU" ] && say "  menu entry       $MENU"
 [ -f "$PRNUX_CONFIG" ] && say "  settings         $PRNUX_CONFIG"
-[ -f "$SYSCTL" ] && say "  kernel setting   $SYSCTL (needs sudo)"
+[ -n "$ETC_FILES" ] && say "  /etc files       ${ETC_FILES# } (needs sudo)"
 
 # what the Wine user saved inside the prefix
 KEEP=""
@@ -70,7 +74,7 @@ if [ -n "$MENU" ]; then
     rm -f "$MENU"
     command -v update-desktop-database > /dev/null 2>&1 && update-desktop-database "$APPS" > /dev/null 2>&1
 fi
-if [ -f "$SYSCTL" ]; then
-    sudo rm -f "$SYSCTL" && say "  ${G}ok${N}    removed $SYSCTL (the running value stays until the next boot)"
-fi
+for f in $ETC_FILES; do
+    sudo rm -f "$f" && say "  ${G}ok${N}    removed $f (what it set stays until the next boot or login)"
+done
 say "  ${G}ok${N}    PremiereNux is removed"

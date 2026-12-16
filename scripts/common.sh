@@ -9,7 +9,7 @@
 # (~/.config/premierenux/premierenux.conf, KEY=value lines), else from the defaults below.
 
 PRNUX_CONFIG="${PRNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/premierenux/premierenux.conf}"
-PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_DISABLE_CUDA PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN"
+PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_DISABLE_CUDA PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_THREAD_HINTS"
 if [ -f "$PRNUX_CONFIG" ]; then
     while IFS= read -r _line || [ -n "$_line" ]; do
         _line=${_line%$'\r'}
@@ -27,7 +27,14 @@ PRNUX_SCRIPTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PRNUX_HOME="${PRNUX_HOME:-$HOME/.local/share/premierenux}"
 WINE_BIN_DIR="${WINE_BIN_DIR:-$PRNUX_HOME/runner/bin}"
 WINEPREFIX="${WINEPREFIX:-$PRNUX_HOME/wineprefix}"
-PP_DIR="${PP_DIR:-$WINEPREFIX/drive_c/Program Files/Adobe/Adobe Premiere Pro 2024}"
+# Premiere's folder in the prefix: as the config file has it (install.sh writes it), else the newest one there
+if [ -z "${PP_DIR:-}" ]; then
+    for _d in "$WINEPREFIX/drive_c/Program Files/Adobe"/Adobe\ Premiere\ Pro\ 20*; do
+        [ -f "$_d/Adobe Premiere Pro.exe" ] && PP_DIR=$_d
+    done
+    PP_DIR="${PP_DIR:-$WINEPREFIX/drive_c/Program Files/Adobe/Adobe Premiere Pro 2027}"
+    unset _d
+fi
 DZN_PREFIX="${DZN_PREFIX:-$PRNUX_HOME/dzn}"
 PRNUX_GL_PREFIX="${PRNUX_GL_PREFIX:-$PRNUX_HOME/mesa-gl}"
 PRNUX_LOG_DIR="${PRNUX_LOG_DIR:-$PRNUX_HOME/logs}"

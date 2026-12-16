@@ -1,13 +1,14 @@
 #!/bin/bash
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Builds wine-speed/gdiplus.dll: the gdiplus of Wine 11.17 with wine-staging 11.17's gdiplus-Performance-Improvements
-# (staging/, the two patches that the TkG staging runner has) and gdiplus-fast.patch. It downloads the Wine source
-# (checked by SHA-256), and needs make, a C compiler, flex, bison and a compiler for Windows code: the MinGW-w64 cross
-# compiler (Arch Linux: mingw-w64-gcc; Debian and Ubuntu: gcc-mingw-w64-x86-64) or clang with lld.
+# (staging/, the two patches that the TkG staging runner has), gdiplus-fast.patch and gdiplus-text.patch. It downloads
+# the Wine source (checked by SHA-256), and needs make, a C compiler, flex, bison and a compiler for Windows code: the
+# MinGW-w64 cross compiler (Arch Linux: mingw-w64-gcc; Debian and Ubuntu: gcc-mingw-w64-x86-64) or clang with lld.
 #   build.sh [OUTPUT.dll]     (default: ./gdiplus.dll)
 # WORK=DIR keeps the download there for the next run (a path without spaces; the source and the build are made there
 # too and removed at the end, unless they fail). Default: a temporary folder. JOBS=N sets the parallel jobs of make.
-# CHECK_EXE=FILE also builds check/gdipdiff.c into FILE, a Windows program for check/gdipdiff.sh.
+# CHECK_EXE=FILE also builds check/gdipdiff.c into FILE, a Windows program for check/gdipdiff.sh; BENCH_EXE=FILE builds
+# check/gdipbench.c, for check/gdipbench.sh.
 # The SHA-256 that it prints belongs into GDIPLUS_SHA of ../install.sh when the shipped DLL is replaced; it depends on
 # the compiler.
 set -eu
@@ -16,6 +17,8 @@ OUT=${1:-$HERE/gdiplus.dll}
 case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
 CHECK_EXE=${CHECK_EXE:-}
 case "$CHECK_EXE" in /* | "") ;; *) CHECK_EXE="$PWD/$CHECK_EXE" ;; esac
+BENCH_EXE=${BENCH_EXE:-}
+case "$BENCH_EXE" in /* | "") ;; *) BENCH_EXE="$PWD/$BENCH_EXE" ;; esac
 WINE_SRC_URL=https://dl.winehq.org/wine/source/11.x/wine-11.17.tar.xz
 WINE_SRC_SHA=8e752e29bba2901ad9f915139345c6ee67184b099d425704d915971ca5c055fc
 die() { echo "error: $*" >&2; exit 1; }
@@ -52,7 +55,7 @@ src="$run/src"
 bld="$run/build"
 mkdir -p "$src" "$bld"
 tar -xJf "$tarball" -C "$src" --strip-components=1
-for p in "$HERE"/staging/*.patch "$HERE/gdiplus-fast.patch"; do
+for p in "$HERE"/staging/*.patch "$HERE/gdiplus-fast.patch" "$HERE/gdiplus-text.patch"; do
     patch -d "$src" -p1 --quiet --forward < "$p" || die "$(basename "$p") does not apply"
 done
 
@@ -80,9 +83,8 @@ fi
 cp -f "$dll" "$OUT.new"
 mv -f "$OUT.new" "$OUT"
 
-if [ -n "$CHECK_EXE" ]; then
+if [ -n "$CHECK_EXE$BENCH_EXE" ]; then
     # with the compiler and the flags of Wine's own Windows code, linked against the import libraries of this build
-    echo "building gdipdiff.exe (log: $bld/make.log)"
     arch=x86_64-windows
     libs="dlls/gdiplus/$arch/libgdiplus.a dlls/gdi32/$arch/libgdi32.a dlls/user32/$arch/libuser32.a"
     libs="$libs dlls/kernel32/$arch/libkernel32.a dlls/ntdll/$arch/libntdll.a dlls/ucrtbase/$arch/libucrtbase.a"
@@ -94,15 +96,20 @@ if [ -n "$CHECK_EXE" ]; then
     make -j"${JOBS:-$(nproc)}" $libs >> make.log 2>&1 || { tail -n 30 make.log >&2; die "make failed"; }
     cc=$(sed -n 's/^x86_64_CC = //p' Makefile)
     cflags="$(sed -n 's/^x86_64_EXTRACFLAGS = //p' Makefile) $(sed -n 's/^x86_64_CFLAGS = //p' Makefile)"
-    # shellcheck disable=SC2086
-    $cc -c -o gdipdiff.o "$HERE/check/gdipdiff.c" -Iinclude -I../src/include -I../src/include/msvcrt -D_UCRT $cflags -w \
-        >> make.log 2>&1 || { tail -n 20 make.log >&2; die "gdipdiff.c did not compile"; }
-    # shellcheck disable=SC2086
-    tools/winegcc/winegcc -o gdipdiff.exe --wine-objdir . --cc-cmd="$cc" -b "$arch" -mconsole gdipdiff.o $libs \
-        >> make.log 2>&1 || { tail -n 20 make.log >&2; die "gdipdiff.exe did not link"; }
-    cp -f gdipdiff.exe "$CHECK_EXE.new"
-    mv -f "$CHECK_EXE.new" "$CHECK_EXE"
-    echo "built $CHECK_EXE"
+    for prog in gdipdiff:"$CHECK_EXE" gdipbench:"$BENCH_EXE"; do
+        name=${prog%%:*} exe=${prog#*:}
+        [ -n "$exe" ] || continue
+        echo "building $name.exe (log: $bld/make.log)"
+        # shellcheck disable=SC2086
+        $cc -c -o $name.o "$HERE/check/$name.c" -Iinclude -I../src/include -I../src/include/msvcrt -D_UCRT $cflags -w \
+            >> make.log 2>&1 || { tail -n 20 make.log >&2; die "$name.c did not compile"; }
+        # shellcheck disable=SC2086
+        tools/winegcc/winegcc -o $name.exe --wine-objdir . --cc-cmd="$cc" -b "$arch" -mconsole $name.o $libs \
+            >> make.log 2>&1 || { tail -n 20 make.log >&2; die "$name.exe did not link"; }
+        cp -f $name.exe "$exe.new"
+        mv -f "$exe.new" "$exe"
+        echo "built $exe"
+    done
 fi
 cd "$w"
 [ -z "${WORK:-}" ] || rm -rf "$run"

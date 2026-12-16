@@ -10,9 +10,9 @@ Wine (https://www.winehq.org), LGPL-2.1-or-later:
   Copyright (C) 2024 Mohamad Al-Jaf, Copyright (C) 2026 Olivia Ryan (and the Wine project).
   The source is in winrt-json/, build.sh rebuilds the DLL (LICENSE-LGPL-2.1.txt).
   wine-speed/gdiplus.dll is Wine 11.17's dlls/gdiplus (Copyright (C) the Wine project) with wine-staging's patches in
-  wine-speed/staging/ (by Dmitry Timoshkov) and wine-speed/gdiplus-fast.patch; wine-speed/check/gdipcheck.c copies
-  parts of it. The source is the Wine 11.17 tarball that wine-speed/build.sh downloads (checked by SHA-256) and the
-  patches in wine-speed/; build.sh rebuilds the DLL (LICENSE-LGPL-2.1.txt).
+  wine-speed/staging/ (by Dmitry Timoshkov), wine-speed/gdiplus-fast.patch and wine-speed/gdiplus-text.patch;
+  wine-speed/check/gdipcheck.c copies parts of it. The source is the Wine 11.17 tarball that wine-speed/build.sh
+  downloads (checked by SHA-256) and the patches in wine-speed/; build.sh rebuilds the DLL (LICENSE-LGPL-2.1.txt).
 
 Downloaded at install time (checked by SHA-256, not part of this repository):
   Wine TkG staging builds by Kron4ek (https://github.com/Kron4ek/Wine-Builds), Wine: LGPL-2.1-or-later
@@ -22,5 +22,5 @@ Downloaded at install time (checked by SHA-256, not part of this repository):
   winetricks (https://github.com/Winetricks/winetricks), LGPL-2.1-or-later
 
 Copied from your Windows installation (not part of this repository):
-  Adobe Premiere Pro 2024, Adobe Desktop Common, Adobe fonts (Adobe Inc.)
+  Adobe Premiere Pro (2024, 2026 or 2027), Adobe Desktop Common, Adobe fonts (Adobe Inc.)
   Microsoft Edge WebView2 runtime, msxml3 (Microsoft)

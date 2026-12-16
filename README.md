@@ -1,12 +1,12 @@
 # PremiereNux
 
-Install Adobe Premiere Pro 2024 or 2026 on Linux with one command.
+Install Adobe Premiere Pro 2024, 2026 or 2027 on Linux with one command.
 
 PremiereNux sets up Wine (TkG staging) with DXVK and vkd3d-proton, and copies **your own** Premiere Pro
 and the few Adobe and Microsoft components it needs from a Windows installation. It follows the
-[MattKC forum guide](https://forum.mattkc.com/viewtopic.php?t=337) and adds what Premiere Pro 24.4 and 26.0 need beyond it.
-With its patched gdiplus and a larger font cache, Premiere's interface thread does about half the work under Wine (see
-[Speed](#speed)).
+[MattKC forum guide](https://forum.mattkc.com/viewtopic.php?t=337) and adds what Premiere Pro 24.4, 2026 and 2027 need
+beyond it. With its patched gdiplus and a larger font cache, Premiere's interface thread does about half the work under
+Wine, and the threads that a click or playback waits for run first (see [Speed](#speed)).
 The GPU stack is the one of [NuxFX](https://github.com/BuggingDev/NuxFX).
 
 PremiereNux contains no Adobe software.
@@ -63,8 +63,10 @@ cd PremiereNux
 ```
 
 The installer asks where the Windows files are, shows the plan, asks once, then installs without further input
-(about 15 minutes, most of it downloads and copying; about 15 GB of disk). `sudo` is used for packages and for
-`vm.max_map_count`. Run it again at any time: finished parts are skipped.
+(about 15 minutes, most of it downloads and copying; about 15 GB of disk). `sudo` is used for packages,
+`vm.max_map_count`, the `ntsync` module and the nice limit (see [Waiting and scheduling](#waiting-and-scheduling)).
+Run it again at any time: finished parts are skipped; an installation of an older PremiereNux gets the new scripts and
+DLLs this way.
 
 ### Install from Set-up.exe
 
@@ -89,15 +91,15 @@ PremiereNux defaults only. Adobe sign-in and system password prompts may still a
 To resume after Adobe setup, use `./install.sh --windows "/printed/prefix/drive_c" --yes`.
 Keep the setup prefix until you have verified the import. Existing Premiere files in the runtime prefix are skipped unless you pass `--force`.
 
-### Premiere Pro 2026 launch options
+### Premiere Pro 2026 and 2027 launch options
 
 On a Turkish desktop, Premiere 26.5.2 reached the welcome screen after a restart with
 `en_US.UTF-8` following a `MissingFonts` startup failure. The launcher applies this
 workaround for `tr_TR` when the English locale is installed. It affects only the Wine session.
 
 Before each start the launcher runs `scripts/premiere_settings.py`, which writes what Premiere Pro 2026 needs under
-Wine. Each setting was checked with 26.5.2 on an RTX 4060 Ti, with the CUDA renderer, on a new profile (before the
-first start) and on a used one:
+Wine (2027 gets the same, in its `27.0` folders). Each setting was checked with 26.5.2 on an RTX 4060 Ti, with the CUDA
+renderer, on a new profile (before the first start) and on a used one:
 
 | Setting | File | Without it |
 |---|---|---|
@@ -147,6 +149,17 @@ Premiere in RAM. In the test, 5.3 GB of an idle Premiere had gone to swap, more 
 it back costs time, and systemd-oomd stops the application with the most swap when RAM and swap are both over 90 % full.
 `PRNUX_PRIORITY=0` leaves the scope out; where `systemd-run --user` does not work, Premiere starts as before.
 
+Inside the scope, `scripts/premiere_latency.py` gives three threads that a click or playback waits for (the interface
+thread; *Display Thread*, which puts frames into the monitors; *AR::AudioPrefetch*, which reads the sound ahead) a time
+slice of 0.5 ms in place of the kernel's default (`chrt --other --sched-runtime`, Linux 6.12 and newer), a lower nice
+value where the user may set one, and a minimum utilization (`uclampset -m`). The scheduler (EEVDF) gives a thread with
+a shorter slice an earlier deadline, so it runs sooner after it wakes up while other threads keep the cores busy, and
+the frequency governor keeps the core of a thread with a minimum utilization fast while it runs. It looks for these
+threads while Premiere runs (a project opened later starts its playback threads then) and lowers a nice value again
+when Wine raises it. No realtime policy is used. `latency.log` in the run's log folder lists what each thread got,
+`doctor.sh` says which hints the kernel has, and `PRNUX_THREAD_HINTS=0` leaves them out. `tests/thread_hints.sh` checks
+it on a stand-in process whose threads have Premiere's names.
+
 Premiere 2026 analyzes every imported clip for its media search (*Media analysis* in the Import view, with a visual and
 a face analyzer), and it decodes the video to do so. Importing 8 clips (4.2 GB, 7.8 minutes of 1080p at 60 and 120 fps)
 kept the video decoder busy for 3.6 minutes (in 70 of 107 samples taken every 2 s), and playback from the same hard disk
@@ -162,7 +175,8 @@ entries, and `doctor.sh` counts them.
 
 Right-click the application menu entry to try a 10, 20 or 40 ms PulseAudio buffer request. Try 20 ms if audio breaks
 up, and 40 ms if it still breaks up while the CPU is busy (a build in the background, for example). Actual playback
-latency depends on the audio server and hardware. The normal launch keeps the server's default. Checked on the
+latency depends on the audio server and hardware. The normal launch keeps the server's default; a line
+`PRNUX_AUDIO_LATENCY=20` (or 10, 40) in `~/.config/premierenux/premierenux.conf` makes it ask for that. Checked on the
 RTX 4060 Ti host by recording the output sink's monitor during 15 s of a test tone: with an idle CPU 20 and 40 ms
 played without a gap; with Premiere held on four cores that also ran four busy loops, 20 ms left 10–36 ms of gaps per
 run and 40 ms none (three runs each). On a busy desktop (a chat client starting, a screen recorder, a coding agent,
@@ -175,7 +189,7 @@ and the export holds the masks, with the software encoder and with NVENC. If the
 close Premiere and choose **Use software rendering** from the same menu.
 
 Start Premiere with its menu entry or `~/.local/share/premierenux/scripts/launch_premiere.sh`. With several Premiere
-versions on the Windows side the installer takes the 2024 one; for 2026 run
+versions on the Windows side the installer offers the newest one (with `--yes` it takes it); for another one run
 `./install.sh --premiere-dir "/run/media/you/Windows/Program Files/Adobe/Adobe Premiere Pro 2026"` (the folder keeps
 its name in the prefix, because Premiere's own data holds that path). A later install of another version moves the
 menu entry and `launch_premiere.sh` to it; `PP_DIR=<folder in the prefix> launch_premiere.sh` starts the other one.
@@ -185,19 +199,20 @@ with `pipewire-pulse`, or PulseAudio), `sudo`, `curl`, `git`. The installer adds
 compiler (`gcc`) for the launcher when they are missing.
 
 If something goes wrong, `~/.local/share/premierenux/scripts/doctor.sh` prints what a bug report needs (installation,
-Wine, graphics route, sound server, fonts, last run); it changes nothing. `scripts/uninstall.sh` removes the install
-folder, the menu entry and the settings; files that Premiere's user saved inside the prefix (Documents, Desktop, ...)
-are moved to `~/PremiereNux-user-files-<time>/` first. Windows files and system packages are never touched.
+Wine, graphics route, waiting and scheduling, sound server, fonts, last run); it changes nothing. `scripts/uninstall.sh`
+removes the install folder, the menu entry, the settings and the installer's files in `/etc`; files that Premiere's
+user saved inside the prefix (Documents, Desktop, ...) are moved to `~/PremiereNux-user-files-<time>/` first. Windows
+files and system packages are never touched.
 
 ### The Windows files
 
 If your Adobe installer cannot run under Wine, install Premiere Pro
-2024 or 2026 with Creative Cloud on a Windows PC or in a VM, then make these folders available to Linux. Keep the
+2024, 2026 or 2027 with Creative Cloud on a Windows PC or in a VM, then make these folders available to Linux. Keep the
 Windows folder names.
 
 ```
-Program Files/Adobe/Adobe Premiere Pro 2026   (or 2024)
-Program Files/Common Files/Adobe/Premiere Pro/26.0/<id>/ObjectMask   (2026 only: the models of Object Mask)
+Program Files/Adobe/Adobe Premiere Pro 2027   (or 2026, 2024)
+Program Files/Common Files/Adobe/Premiere Pro/27.0/<id>/ObjectMask   (25 and newer: Object Mask; 26.0 for 2026)
 Program Files/Common Files/Adobe/Adobe Desktop Common
 Program Files (x86)/Common Files/Adobe/Adobe Desktop Common
 Program Files (x86)/Microsoft/EdgeWebView/Application/<version>
@@ -218,7 +233,9 @@ Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-pac
 | Step | Why |
 |---|---|
 | Wine TkG staging 11.17, DXVK 3.0.1, vkd3d-proton 3.0.1 (nvidia-libs 1.0.2 only with `--cuda`) | the NuxFX stack (it was tested with Wine 11.12; 11.17 is needed for Premiere Pro 2026: Wine 11.12's gdiplus replaces the family name of a private font by its full name, so 2026 stops with "FontFamilyNotFound Font: Adobe Clean"); every download is pinned by SHA-256 |
-| `wine-speed/`: Wine's `gdiplus.dll` with a speed patch, and Wine keeping 64 unused fonts in place of 10 (`win32u.so`) | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, and the window answers sooner (see *Speed*). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
+| `wine-speed/`: Wine's `gdiplus.dll` with two speed patches, and Wine keeping 64 unused fonts in place of 10 (`win32u.so`) | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, and text is measured and drawn 4 to 10 times faster (see *Speed*). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
+| The `ntsync` module, loaded now and at each boot (`/etc/modules-load.d/premierenux-ntsync.conf`), when the kernel has it and does not load it | Wine waits on events, mutexes and semaphores in the kernel through `/dev/ntsync`; without it each wait is a round trip to the wineserver (see *Speed*) |
+| A nice limit of -11 for the user (`/etc/security/limits.d/99-premierenux.conf`, from the next login), when the user may set no nice value below 0 | Wine gives a thread the nice value of its Windows priority only when it may lower nice values: then Premiere's playback and audio threads come before its background work (see *Speed*) |
 | On hosts that reach the GPU through Direct3D 12 (`/dev/dxg`): Mesa 25.2.8 dzn and OpenGL driver | prebuilt by NuxFX (Vulkan on Direct3D 12), with its patch 28 that Object Mask needs (the DirectML kernel of the tool crashed the Direct3D 12 driver of an NVIDIA GPU); a package of another build is replaced. Other hosts use their own Vulkan and OpenGL and skip this (`--no-dzn`) |
 | Noto, DejaVu and Liberation fonts | Adobe's text engine throws `invalid map<K, T> key` and Premiere stops with "Initialization Failure" when Wine sees no system fonts |
 | `libpulse`, `libasound`, `pactl` | Wine's sound drivers (PulseAudio protocol, ALSA) and the check of the sound server |
@@ -228,11 +245,11 @@ Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-pac
 | `winrt-json/premierenux_json.dll` | Wine's `Windows.Data.Json.JsonObject` has no `IMap<HSTRING, IJsonValue>`; Premiere asks for it at start, gets `E_NOINTERFACE` and ends with an access violation and empty windows. The shim adds the interface (LGPL, derived from Wine's `windows.web`) |
 | `Adobe Desktop Common` (x64 and x86) | Adobe's NGL component needs its parts from this folder (else it falls back to Internet Explorer), and Adobe's inter-app messaging (Vulcan) needs `AdobeIPCBroker.exe`; without it the UXP panels, including the Home screen, never start |
 | Microsoft Edge WebView2 runtime | the UXP panels run on it (placed where Adobe looks for it: `Program Files/Common Files/Adobe/Microsoft/EdgeWebView`) |
-| `Common Files/Adobe/Premiere Pro/<version>/<id>/ObjectMask` (Premiere Pro 25 and newer) | the models of the Object Mask tool, 380 MB, copied into the prefix; without them the tool does nothing |
-| Premiere Pro 2024 or 2026 | copied into the prefix |
+| `Common Files/Adobe/Premiere Pro/<version>/<id>/ObjectMask` (Premiere Pro 25 and newer) | the models of the Object Mask tool, 380 MB with 2026 and 870 MB with 2027, copied into the prefix; without them the tool does nothing |
+| Premiere Pro 2024, 2026 or 2027 | copied into the prefix |
 | Audio check | looks for a sound server that answers and tells you when there is none (see Notes) |
-| `python3`, python-xlib | the launcher's settings for Premiere 2026 and its window helper (see *Premiere Pro 2026 launch options*) |
-| `x11-drop/premierenux_drop.so`, built with the system's C compiler (`gcc`) | without it a dialog that Premiere opens for dropped files takes no input, and Premiere stops responding (see *Premiere Pro 2026 launch options*) |
+| `python3`, python-xlib | the launcher's settings for Premiere 2026 and 2027, its window helper and its thread hints (see *Premiere Pro 2026 and 2027 launch options*) |
+| `x11-drop/premierenux_drop.so`, built with the system's C compiler (`gcc`) | without it a dialog that Premiere opens for dropped files takes no input, and Premiere stops responding (see *Premiere Pro 2026 and 2027 launch options*) |
 | Menu entry with the `.prproj` type (`~/.local/share/mime/packages/premierenux.xml`); Wine menu entries that name the setup prefix are removed | a double-clicked project opens through the launcher, not in the setup prefix |
 
 ## Speed
@@ -264,8 +281,34 @@ scroll waited for it. `wine-speed/` changes two things in the runner:
   under Wine, once with the runner's own `gdiplus.dll` and once with the patched one, without changing the runner: it
   calls the changed GDI+ functions with random input (fills, clips, regions, text, bitmaps, DCs, metafiles, four
   threads at once) and prints every result; both print the same. Screenshots of Premiere after the same steps are
-  equal to the pixel. `wine-speed/build.sh` builds the DLL from Wine's source (and the test program, with
-  `CHECK_EXE=FILE`); with the same compiler (here clang 23 with lld) every build gives the same bytes.
+  equal to the pixel. `wine-speed/build.sh` builds the DLL from Wine's source (and the test programs, with
+  `CHECK_EXE=FILE` and `BENCH_EXE=FILE`); with the same compiler (here clang 23 with lld) every build gives the same
+  bytes.
+
+  `wine-speed/gdiplus-text.patch` goes on with text, which Premiere's panels, rulers and timecodes are full of:
+  - text is measured and drawn in one of 16 kept memory DCs in place of 8, and the one used least recently goes first;
+    a DC that has the font keeps it, where before every string made and deleted a font, and labels in two sizes in turn
+    selected a font for each string;
+  - with a font up to 32 pixels high, a kept DC keeps the bitmaps of its last 128 glyphs, so a label drawn again does
+    not render its glyphs again;
+  - a line that holds the whole rest of the string is measured once, not twice, and the last run of a line is drawn
+    without being measured; font linking (the fonts for characters that the font lacks) is set up only for text that
+    has such characters;
+  - an opaque pixel is stored without blending, and a clip that is one rectangle is used without GDI's region data.
+
+  `wine-speed/check/gdipbench.sh` times text as an interface draws it: 16 short labels (panel names, timecodes, clip
+  names) in four sizes of Tahoma, measured and drawn on a 32-bit bitmap and on a memory DC, under Wine with each DLL in
+  turn. On the Core i5-12400F, median of 5 runs of 12800 calls each, every DLL drawing the same pixels:
+
+  | Microseconds per call | runner's own gdiplus | with gdiplus-fast.patch | and gdiplus-text.patch |
+  |---|---|---|---|
+  | `GdipMeasureString` | 12.2 | 2.8 | 1.27 |
+  | `GdipDrawString` on a bitmap | 66.0 | 36.9 | 6.76 |
+  | `GdipDrawString` on a DC (GDI draws the glyphs) | 66.3 | 39.6 | 14.7 |
+
+  `wine-speed/check/gdipdiff.sh` checks the text patch too: its text part measures and draws labels of 31 to 129
+  characters in two sizes in turn, then in 18 other sizes and in the first two again, and compares every result and
+  pixel with the runner's own DLL; `tests/wine_speed.sh` runs the changed blend function next to the original one.
 - **win32u.so** keeps 64 unused fonts in place of 10 (`scripts/font_cache.py`). Premiere's interface uses 16 sizes and
   widths of Tahoma at a time, so with 10 Wine freed fonts and loaded them again more than 2000 times a second during
   playback. Each load opened the font file in FreeType and ran its hinting program.
@@ -291,6 +334,26 @@ During playback the interface thread was busy 97–98% of the time with the stoc
 version); the 95th percentile changes little. The screenshots of both runs, at the start and after the last step, are
 the same.
 
+### Waiting and scheduling
+
+How soon a thread of Premiere runs once it has work depends on three more things, which the installer and the launcher
+set up and `doctor.sh` reports:
+
+- **NTSync.** Wine 11.17 waits on Windows events, mutexes and semaphores in the kernel when it can open `/dev/ntsync`
+  (Linux 6.14 and newer, module `ntsync`); without it each wait and each wake-up is a round trip to the wineserver
+  process (the runner has no esync or fsync). Many distributions build the module but do not load it: the installer
+  loads it and lists it in `/etc/modules-load.d/premierenux-ntsync.conf` for the next boots. `sync.log` in the run's
+  log folder says which way Wine waits.
+- **Windows thread priorities.** Wine turns them into nice values only when it may lower nice values (`RLIMIT_NICE`
+  above 20, or `CAP_SYS_NICE` for the wineserver); then it maps *idle* to *time critical* onto the range that the limit
+  allows. Most distributions allow no value below 0, and then Premiere's playback and audio threads count no more than
+  its background work. In that case the installer writes a limit of -11 for the user
+  (`/etc/security/limits.d/99-premierenux.conf`, the limit of Arch Linux's `realtime` group; it takes effect at the
+  next login). In a process of normal priority Wine then gives a *time critical* thread -11, a *highest* one -3 and an
+  *above normal* one -1, a *below normal* one 2 and an *idle* one 11.
+- **Thread hints.** The launcher's `premiere_latency.py` gives the interface, display and audio threads a short time
+  slice, a lower nice value and a minimum utilization (see *Premiere Pro 2026 and 2027 launch options*).
+
 ## Notes
 
 - The forum reports that newer 24.x builds need a Wine with a working `Windows.Data.Json.JsonObject`; the shim provides
@@ -310,9 +373,9 @@ the same.
   `PULSE_SERVER` names a socket that never answers.
 - Without `--cuda` Premiere renders in software: the launcher hides the CUDA bridge (`PRNUX_DISABLE_CUDA=1` in
   `~/.config/premierenux/premierenux.conf`, written by the installer unless `--cuda` is given). With the bridge,
-  Premiere 2026 runs its CUDA renderer (see *Premiere Pro 2026 launch options*). Before the launcher wrote the display
-  settings, its kernels ran (89 launches in a 5 s project, no CUDA error) but the Program monitor stayed white;
-  Premiere 2024 with the bridge was not checked again.
+  Premiere 2026 runs its CUDA renderer (see *Premiere Pro 2026 and 2027 launch options*). Before the launcher wrote
+  the display settings, its kernels ran (89 launches in a 5 s project, no CUDA error) but the Program monitor stayed
+  white; Premiere 2024 with the bridge was not checked again.
 - Premiere 2026 starts in its *Learning* workspace; its Learn panel needs the internet and shows "Connection Issues"
   offline. *Window > Workspaces > Editing* gives the usual layout.
 - With Premiere 2024, or with `PRNUX_PREMIERE_SETTINGS=0`, parts of the interface can stay undrawn after a resize or a
@@ -326,8 +389,9 @@ the same.
   self-test (`wine test_json.exe`).
 - `x11-drop/build.sh` rebuilds the drop library; `tests/x11_drop.sh` checks it without Wine, against stand-ins for
   Wine's `win32u.so` and `libX11.so.6`.
-- `tests/premiere_settings.sh`, `tests/setup_media.sh` and `tests/menu_entry.sh` check the launcher's settings for
-  Premiere, the run of Adobe setup and the installer's menu step, without Wine.
+- `tests/premiere_settings.sh`, `tests/setup_media.sh`, `tests/menu_entry.sh` and `tests/thread_hints.sh` check the
+  launcher's settings for Premiere, the run of Adobe setup, the installer's menu step and the thread hints, without
+  Wine.
 - `wine-speed/build.sh` rebuilds `gdiplus.dll` (downloads Wine's source; needs flex, bison and the MinGW-w64 cross
   compiler or clang with lld). `tests/wine_speed.sh wine-11.17.tar.xz` compares the patched functions with the original
   ones, and `scripts/font_cache.py --show` tells how many unused fonts a `win32u.so` keeps.

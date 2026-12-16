@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
- * Checks gdiplus-fast.patch under Wine: calls the GDI+ functions that it changes with random input (bitmaps of each
- * 32-bit format, memory DCs with random state, a hidden window, metafiles, four threads at once) and prints every
- * result: return values, bounds, regions and pixels as hashes, the state of the DCs. Run with the original and the
- * patched gdiplus.dll, both print the same. wine-speed/build.sh builds it (CHECK_EXE=...), gdipdiff.sh runs it.
+ * Checks gdiplus-fast.patch and gdiplus-text.patch under Wine: calls the GDI+ functions that they change with random
+ * input (bitmaps of each 32-bit format, memory DCs with random state, a hidden window, metafiles, four threads at once)
+ * and prints every result: return values, bounds, regions and pixels as hashes, the state of the DCs. Run with the
+ * original and the patched gdiplus.dll, both print the same. wine-speed/build.sh builds it (CHECK_EXE=...),
+ * gdipdiff.sh runs it.
  *   gdipdiff [ITERATIONS [SEED]]      (GDIPDIFF_VERBOSE=1 also prints each clip step) */
 #include <stdarg.h>
 #include <stdio.h>
@@ -945,6 +946,53 @@ static void run_target(struct target *t, int iteration)
     target_pixels(t, 0);
 }
 
+/* Repeated labels, cache collisions, the two glyph interpretations and
+ * the stack/heap boundaries of the text path. Compare the pixels too. */
+static void run_text_cache(void)
+{
+    static const int lengths[] = {31, 32, 33, 127, 128, 129};
+    static const WCHAR label[] = L"A\x00c1" L"A00:12:34.56 ";
+    struct target target;
+    GpGraphics *graphics;
+    GpFont *font;
+    GpSolidFill *brush;
+    WCHAR text[129];
+    GpPointF points[129];
+    GpRectF layout = {0, 0, W, H}, bounds;
+    int i, j, k;
+
+    for (i = 0; i < ARRAY_SIZE(text); i++)
+    {
+        text[i] = label[i % (ARRAY_SIZE(label) - 1)];
+        points[i].X = 2 + (i % 12) * 7;
+        points[i].Y = 12 + (i / 12) * 6;
+    }
+    target_create(&target, 1, PixelFormat32bppARGB);
+    GdipCreateSolidFill(0xdf3599fc, &brush);
+    for (i = 0; i < 24; i++)
+    {
+        /* Alternate two sizes, then overflow the pool and request them again. */
+        int size = i < 4 || i >= 22 ? 11 + i % 2 : 6 + i;
+        GdipCreateFont(families[0], size, FontStyleRegular, UnitPixel, &font);
+        GdipGetImageGraphicsContext((GpImage *)target.bitmap, &graphics);
+        GdipGraphicsClear(graphics, 0xff272727);
+        for (j = 0; j < ARRAY_SIZE(lengths); j++)
+        {
+            memset(&bounds, 0, sizeof(bounds));
+            p(" label %d", GdipMeasureString(graphics, text, lengths[j], font, &layout, NULL, &bounds, NULL, NULL));
+            p(" %a %a", bounds.Width, bounds.Height);
+            for (k = 0; k < 3; k++)
+                p(" draw %d", GdipDrawDriverString(graphics, text, lengths[j], font, (GpBrush *)brush, points,
+                                                  k == 1 ? 0 : DriverStringOptionsCmapLookup, NULL));
+        }
+        GdipDeleteGraphics(graphics);
+        GdipDeleteFont(font);
+        target_pixels(&target, 0);
+    }
+    GdipDeleteBrush((GpBrush *)brush);
+    target_destroy(&target);
+}
+
 static void run_targets(int iterations)
 {
     static const PixelFormat formats[] = {PixelFormat32bppARGB, PixelFormat32bppPARGB, PixelFormat32bppRGB,
@@ -1165,6 +1213,7 @@ int main(int argc, char **argv)
     run_window(iterations / 10 + 1);
     run_metafiles(iterations / 5 + 1);
     run_targets(iterations / 4 + 1);
+    run_text_cache();
     fwrite(main_ctx.buf, 1, main_ctx.len, stdout);
     main_ctx.len = 0;
     run_threads(seed, iterations / 10 + 1);
