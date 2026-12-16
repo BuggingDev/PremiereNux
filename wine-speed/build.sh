@@ -7,12 +7,15 @@
 #   build.sh [OUTPUT.dll]     (default: ./gdiplus.dll)
 # WORK=DIR keeps the download there for the next run (a path without spaces; the source and the build are made there
 # too and removed at the end, unless they fail). Default: a temporary folder. JOBS=N sets the parallel jobs of make.
+# CHECK_EXE=FILE also builds check/gdipdiff.c into FILE, a Windows program for check/gdipdiff.sh.
 # The SHA-256 that it prints belongs into GDIPLUS_SHA of ../install.sh when the shipped DLL is replaced; it depends on
 # the compiler.
 set -eu
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 OUT=${1:-$HERE/gdiplus.dll}
 case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
+CHECK_EXE=${CHECK_EXE:-}
+case "$CHECK_EXE" in /* | "") ;; *) CHECK_EXE="$PWD/$CHECK_EXE" ;; esac
 WINE_SRC_URL=https://dl.winehq.org/wine/source/11.x/wine-11.17.tar.xz
 WINE_SRC_SHA=8e752e29bba2901ad9f915139345c6ee67184b099d425704d915971ca5c055fc
 die() { echo "error: $*" >&2; exit 1; }
@@ -76,6 +79,31 @@ elif command -v llvm-strip > /dev/null 2>&1; then
 fi
 cp -f "$dll" "$OUT.new"
 mv -f "$OUT.new" "$OUT"
+
+if [ -n "$CHECK_EXE" ]; then
+    # with the compiler and the flags of Wine's own Windows code, linked against the import libraries of this build
+    echo "building gdipdiff.exe (log: $bld/make.log)"
+    arch=x86_64-windows
+    libs="dlls/gdiplus/$arch/libgdiplus.a dlls/gdi32/$arch/libgdi32.a dlls/user32/$arch/libuser32.a"
+    libs="$libs dlls/kernel32/$arch/libkernel32.a dlls/ntdll/$arch/libntdll.a dlls/ucrtbase/$arch/libucrtbase.a"
+    libs="$libs libs/winecrt0/$arch/libwinecrt0.a"
+    if grep -q "^libs/compiler-rt/$arch/libcompiler-rt.a:" Makefile; then
+        libs="$libs libs/compiler-rt/$arch/libcompiler-rt.a"
+    fi
+    # shellcheck disable=SC2086
+    make -j"${JOBS:-$(nproc)}" $libs >> make.log 2>&1 || { tail -n 30 make.log >&2; die "make failed"; }
+    cc=$(sed -n 's/^x86_64_CC = //p' Makefile)
+    cflags="$(sed -n 's/^x86_64_EXTRACFLAGS = //p' Makefile) $(sed -n 's/^x86_64_CFLAGS = //p' Makefile)"
+    # shellcheck disable=SC2086
+    $cc -c -o gdipdiff.o "$HERE/check/gdipdiff.c" -Iinclude -I../src/include -I../src/include/msvcrt -D_UCRT $cflags -w \
+        >> make.log 2>&1 || { tail -n 20 make.log >&2; die "gdipdiff.c did not compile"; }
+    # shellcheck disable=SC2086
+    tools/winegcc/winegcc -o gdipdiff.exe --wine-objdir . --cc-cmd="$cc" -b "$arch" -mconsole gdipdiff.o $libs \
+        >> make.log 2>&1 || { tail -n 20 make.log >&2; die "gdipdiff.exe did not link"; }
+    cp -f gdipdiff.exe "$CHECK_EXE.new"
+    mv -f "$CHECK_EXE.new" "$CHECK_EXE"
+    echo "built $CHECK_EXE"
+fi
 cd "$w"
 [ -z "${WORK:-}" ] || rm -rf "$run"
 echo "built $OUT ($(stat -c %s "$OUT") bytes, sha256 $(sha256sum "$OUT" | cut -c1-64))"

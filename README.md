@@ -215,7 +215,7 @@ Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-pac
 | Step | Why |
 |---|---|
 | Wine TkG staging 11.17, DXVK 3.0.1, vkd3d-proton 3.0.1 (nvidia-libs 1.0.2 only with `--cuda`) | the NuxFX stack (it was tested with Wine 11.12; 11.17 is needed for Premiere Pro 2026: Wine 11.12's gdiplus replaces the family name of a private font by its full name, so 2026 stops with "FontFamilyNotFound Font: Adobe Clean"); every download is pinned by SHA-256 |
-| `wine-speed/`: Wine's `gdiplus.dll` with a speed patch, and Wine keeping 64 unused fonts in place of 10 (`win32u.so`) | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works 43% less during playback and 59% less while scrubbing or zooming, and the window answers sooner (see *Speed*). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
+| `wine-speed/`: Wine's `gdiplus.dll` with a speed patch, and Wine keeping 64 unused fonts in place of 10 (`win32u.so`) | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, and the window answers sooner (see *Speed*). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
 | On hosts that reach the GPU through Direct3D 12 (`/dev/dxg`): Mesa 25.2.8 dzn and OpenGL driver | prebuilt by NuxFX (Vulkan on Direct3D 12), with its patch 28 that Object Mask needs (the DirectML kernel of the tool crashed the Direct3D 12 driver of an NVIDIA GPU); a package of another build is replaced. Other hosts use their own Vulkan and OpenGL and skip this (`--no-dzn`) |
 | Noto, DejaVu and Liberation fonts | Adobe's text engine throws `invalid map<K, T> key` and Premiere stops with "Initialization Failure" when Wine sees no system fonts |
 | `libpulse`, `libasound`, `pactl` | Wine's sound drivers (PulseAudio protocol, ALSA) and the check of the sound server |
@@ -244,12 +244,25 @@ scroll waited for it. `wine-speed/` changes two things in the runner:
   - other shapes sort their edges in about linear time in place of `qsort`;
   - equal scanlines join before they become a GDI region, which takes rectangles one at a time;
   - blending into 32-bit bitmaps works on the pixels directly, in place of two function calls for each pixel;
-  - a solid fill uses one row of its colour, in place of a buffer the size of the area.
+  - a solid fill uses one row of its colour, in place of a buffer the size of the area; into a 32-bit bitmap it fills
+    each span in one pass, and blends a colour that is not opaque again only where the pixel under it changes;
+  - whether a rectangle is visible, and the bounds of the visible clip, come from the clip's rectangles without a GDI
+    region; the GDI regions of other shapes are kept for the next time (the last 8);
+  - text is measured in one of 8 kept memory DCs that keep their font, and the average character width of the last
+    64 fonts is kept, in place of a new DC and a new font for each string; a glyph's bitmap comes in one call, not two;
+  - drawing that saves the DC itself does not save it a second time (each restore selects the font, brush and pen
+    again), a container's clip moves back in place of a copy, and image attributes are used again.
 
-  Every result stays the same. `tests/wine_speed.sh` runs the changed functions next to the original ones on millions
-  of random shapes, rectangles and pixels. Screenshots of Premiere after the same steps are equal to the pixel.
-  `wine-speed/build.sh` builds the DLL from Wine's source; with the same compiler (here clang 23 with lld) every build
-  gives the same bytes.
+  One fix: Wine's GDI text path (`GDI32_GdipDrawDriverString`) gave `ExtTextOutW` its glyph positions one short, and
+  `ExtTextOutW` read past the end for the advance of the last glyph. An underline or a strikeout got its length from
+  whatever was there, and a long one stalled the thread for seconds while it was filled. The patch gives that advance.
+  Every other result stays the same. `tests/wine_speed.sh` runs the changed region and pixel functions next to the
+  original ones on millions of random shapes, rectangles and pixels. `wine-speed/check/gdipdiff.sh` runs a test program
+  under Wine, once with the runner's own `gdiplus.dll` and once with the patched one, without changing the runner: it
+  calls the changed GDI+ functions with random input (fills, clips, regions, text, bitmaps, DCs, metafiles, four
+  threads at once) and prints every result; both print the same. Screenshots of Premiere after the same steps are
+  equal to the pixel. `wine-speed/build.sh` builds the DLL from Wine's source (and the test program, with
+  `CHECK_EXE=FILE`); with the same compiler (here clang 23 with lld) every build gives the same bytes.
 - **win32u.so** keeps 64 unused fonts in place of 10 (`scripts/font_cache.py`). Premiere's interface uses 16 sizes and
   widths of Tahoma at a time, so with 10 Wine freed fonts and loaded them again more than 2000 times a second during
   playback. Each load opened the font file in FreeType and ran its hinting program.
@@ -262,16 +275,18 @@ is how long a click would wait.
 
 | Step | Interface thread, ms of work per s: stock → wine-speed | Window's answer, 95th percentile / longest: stock | with wine-speed |
 |---|---|---|---|
-| Playback at ½ resolution | 864 → 492 | 10 / 85 ms | 4 / 29 ms |
-| Scrubbing | 369 → 151 | 15 / 17 ms | 3 / 35 ms |
-| Zooming the timeline | 216 → 89 | 54 / 93 ms | 6 / 68 ms |
-| Selecting clips | 116 → 85 | 23 / 39 ms | 2 / 15 ms |
-| Opening menus | 15 → 16 | 2 / 2 ms | 2 / 4 ms |
-| Playback again | 889 → 511 | 12 / 100 ms | 4 / 4 ms |
+| Playback at ½ resolution | 855 → 268 | 12 / 89 ms | 2 / 3 ms |
+| Scrubbing | 372 → 91 | 12 / 130 ms | 2 / 2 ms |
+| Zooming the timeline | 205 → 52 | 85 / 131 ms | 2 / 4 ms |
+| Selecting clips | 110 → 65 | 25 / 31 ms | 2 / 29 ms |
+| Opening menus | 14 → 14 | 2 / 2 ms | 2 / 2 ms |
+| Playback again | 860 → 291 | 12 / 12 ms | 2 / 15 ms |
 
-During playback the interface thread was busy 97% of the time with the stock runner, and 54% with `wine-speed/`.
-The longest single answer changes from run to run (zooming: 23, 39 and 68 ms in three runs with `wine-speed/`); the
-95th percentile stays put. The screenshots of both runs, at the start and after the last step, are the same.
+During playback the interface thread was busy 97–98% of the time with the stock runner, and 32–36% with
+`wine-speed/` (the first version of the patch, with only the region and pixel changes, gave 492 and 511 ms per s, and
+54%). The longest single answer changes from run to run (zooming took 23, 39 and 68 ms in three runs with that first
+version); the 95th percentile changes little. The screenshots of both runs, at the start and after the last step, are
+the same.
 
 ## Notes
 

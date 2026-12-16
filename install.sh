@@ -80,7 +80,7 @@ SHIM_SHA=9beafdb145d4ff27de9624cef9dccf98fddc8a164f451a9c88ae7114723c84af
 # wine-speed/: gdiplus.dll and win32u.so as the runner above has them, wine-speed/gdiplus.dll as wine-speed/build.sh
 # builds it (it prints the hash), and win32u.so after scripts/font_cache.py (64 unused fonts)
 GDIPLUS_STOCK_SHA=24e93266ecd45c576931f6f363446f651f00b562019d17ab98323478068ab7bd
-GDIPLUS_SHA=b6a8c52cb0d42ac580c0b2eb15920f9fbe598fbf3859389404002d940a648e2e
+GDIPLUS_SHA=370d5273e3a7c2859f32ef07c7f9ef773fda3f0af2caeaffeb264b8e21193b2c
 WIN32U_STOCK_SHA=3938b040e1db56a760bddcb185083ea1912c2ad11a5f60a779081fb4b7f748f1
 WIN32U_FAST_SHA=c522bc34d50d77292340b832ad9a72adb77433d886165dcc174374b7a6092628
 
@@ -377,8 +377,8 @@ fi
 
 step "Faster drawing (wine-speed/)"
 # Premiere draws its interface through gdiplus, on one thread that also handles the input: Wine's gdiplus with the speed
-# patch of wine-speed/, and win32u.so keeping 64 unused fonts in place of 10, take away 43% of that thread's work
-# during playback (README, "Speed"). Only the installer's own runner changes, only files known by their SHA-256, and
+# patch of wine-speed/, and win32u.so keeping 64 unused fonts in place of 10, take away two thirds of that thread's
+# work during playback (README, "Speed"). Only the installer's own runner changes, only files known by their SHA-256, and
 # the runner's own files stay in backups/runner-stock (--stock-wine puts them back).
 RT_LIB="$PRNUX_HOME/runner/lib/wine"
 GDIP="$RT_LIB/x86_64-windows/gdiplus.dll"
