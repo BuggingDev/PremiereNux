@@ -230,6 +230,23 @@ source. Copies stay in the output folder for reuse and projects link to them. Do
 use these files. The tool leaves 4 GiB free as a working margin. Use `--force` before the output directory for
 an input that passes the initial checks yet fails to import.
 
+**A click on the timeline shows its frame sooner.** To show the frame a click jumps to, a decoder starts at the key
+frame before it and decodes every frame up to it. FFmpeg puts a key frame every 250 frames by default, and screen and
+game recorders often do the same, so a click could wait for hundreds of frames. The H.264 copies of `prepare_media.py`
+have a key frame every 15 frames, and `--seek` (in place of `--force`) also makes such a copy of an H.264 video that
+Premiere would import as it is when its key frames are more than 30 frames apart; its AAC audio is kept, and other files
+are handled as without it:
+
+```bash
+python3 scripts/prepare_media.py --seek "$HOME/Videos/Editing copies" /mnt/data/recording.mp4
+```
+
+Measured with FFmpeg's H.264 decoder in place of Premiere's, on 12 s of 1080p60 video (a moving image with noise) with a
+key frame every 250 frames and on its `--seek` copy (NVENC, 6% larger), 40 random frames: decoding up to a frame took
+315 ms in the median and 588 ms at the 90th percentile with four threads, and 38 and 61 ms with the copy (with one
+thread 1032 and 1791 ms, and 80 and 154 ms). With libx264 a key frame every 15 frames made the file 14% larger than one
+every 250. Copies made before this change keep their key frames; `--seek` makes a new one.
+
 Custom Bubblewrap launchers can also enable [automatic conversion on drop and filtered access to mounted
 disks](media-view/README.md). The regular installer leaves these features off.
 
@@ -575,9 +592,9 @@ set up and `doctor.sh` reports:
 - `x11-drop/build.sh` rebuilds the drop library; `tests/x11_drop.sh` checks it without Wine, against stand-ins for
   Wine's `win32u.so` and `libX11.so.6`.
 - `tests/premiere_settings.sh`, `tests/premiere_ext.sh`, `tests/setup_media.sh`, `tests/menu_entry.sh`,
-  `tests/thread_hints.sh` and `tests/locale_fix.sh` check the launcher's settings and plug-in links for Premiere, the run
-  of Adobe setup, the installer's menu step (with the desktop shortcut), the thread hints and the locale that Premiere
-  gets, without Wine.
+  `tests/thread_hints.sh` and `tests/locale_fix.sh` check the launcher's settings and plug-in links for Premiere, the
+  run of Adobe setup, the installer's menu step (with the desktop shortcut), the thread hints and the locale that
+  Premiere gets, without Wine. `tests/prepare_media.sh` checks the editing copies and their key frames.
 - `wine-speed/build.sh` rebuilds `gdiplus.dll`, `winmm.dll` and `winepulse.so` (downloads Wine's source; needs flex,
   bison, libpulse's development files and the MinGW-w64 cross compiler or clang with lld). `tests/wine_speed.sh
   wine-11.17.tar.xz` compares the patched functions of gdiplus with the original ones and checks that the sound clock

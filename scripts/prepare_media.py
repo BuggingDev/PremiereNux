@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Prepare local editing copies. Supported media keeps its original path.
-Usage: prepare_media.py [--force] OUTPUT_DIR FILE...
+Usage: prepare_media.py [--force | --seek] OUTPUT_DIR FILE...
+
+The H.264 copies have a key frame every 15 frames: to show a frame that the timeline jumps to, a decoder starts at the
+key frame before it, so a click shows its frame sooner (FFmpeg's default is a key frame every 250 frames). --seek also
+makes such a copy of an H.264 video that Premiere could import as it is when its key frames are more than 30 frames
+apart, as in most screen and game recordings; its audio is kept when it is AAC.
 """
 import fcntl
 import hashlib
@@ -21,6 +26,8 @@ KINDS = VIDEO | PICTURE | NATIVE_PICTURE
 INPUT = ['-protocol_whitelist', 'file', '-format_whitelist',
          'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpeg,mpegts,flv,asf,ogg,heif,'
          'image2,jpeg_pipe,png_pipe,webp_pipe,jpegxl_pipe,tiff_pipe,bmp_pipe,gif,ico,apng']
+SEEK_GOP = 15  # frames from one key frame to the next in the H.264 copies
+LONG_GOP = 30  # --seek: an H.264 video with key frames further apart gets a copy
 
 
 def identity(path):
@@ -40,6 +47,17 @@ def probe(path):
     return video, [s['codec_name'] for s in streams if s['codec_type'] == 'audio']
 
 
+def keyframe_gap(path, packets=600):
+    """The most frames between two key frames among the first video packets (that many when there is only one)."""
+    command = ['ffprobe', '-v', 'error', *INPUT, '-select_streams', 'V:0', '-read_intervals', '%%+#%d' % packets,
+               '-show_entries', 'packet=flags', '-of', 'csv=p=0', str(path)]
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=60, check=True)
+    keys = [i for i, flags in enumerate(result.stdout.decode('ascii', 'replace').split()) if flags.startswith('K')]
+    if len(keys) < 2:
+        return packets
+    return max(b - a for a, b in zip(keys, keys[1:]))
+
+
 def is_h264(video):
     return video['codec_name'] == 'h264' and video.get('pix_fmt') in ('yuv420p', 'yuvj420p')
 
@@ -49,7 +67,7 @@ def native(ext, video, audio):
             or (ext == 'mov' and video['codec_name'] == 'prores' and all(a.startswith('pcm_') for a in audio)))
 
 
-def encode(src, tmp, video, audio, force, nvenc):
+def encode(src, tmp, video, audio, force, nvenc, seek=False):
     cuda = (nvenc and video.get('pix_fmt') == 'yuv420p' and video['codec_name'] in ('av1', 'vp9', 'hevc', 'h264')
             and video['width'] % 2 == 0 and video['height'] % 2 == 0)
     command = ['ffmpeg', '-nostdin', '-loglevel', 'error', '-xerror', '-y', '-threads', '4']
@@ -65,7 +83,7 @@ def encode(src, tmp, video, audio, force, nvenc):
             command += ['-c:v', 'prores_ks', '-threads:v', '4', '-profile:v', '4' if alpha else '1',
                         '-pix_fmt', 'yuva444p10le' if alpha else 'yuv422p10le', '-c:a', 'pcm_s16le', '-ar', '48000']
         else:
-            if is_h264(video) and not force:
+            if is_h264(video) and not force and not seek:
                 command += ['-c:v', 'copy']
             else:
                 if not cuda:
@@ -75,6 +93,7 @@ def encode(src, tmp, video, audio, force, nvenc):
                     command += ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', '16', '-b:v', '0']
                 else:
                     command += ['-c:v', 'libx264', '-preset', 'veryfast', '-threads:v', '5', '-crf', '16']
+                command += ['-g', str(SEEK_GOP)]
             if all(a == 'aac' for a in audio) and not force:
                 command += ['-c:a', 'copy']
             else:
@@ -89,7 +108,7 @@ def encode(src, tmp, video, audio, force, nvenc):
         raise OSError('Editing copy exceeded the available space')
 
 
-def prepare(src, out, force=False):
+def prepare(src, out, force=False, seek=False):
     src = Path(src).absolute()
     ext = src.suffix[1:].lower()
     if not src.is_file() or ext not in KINDS:
@@ -106,12 +125,17 @@ def prepare(src, out, force=False):
     with (out / '.prepare.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         for suffix in ('.mp4', '.mov', '.png'):
-            ready = out / (stem + suffix)
-            if ready.is_file() and not ready.is_symlink() and ready.stat().st_size:
-                return ready
+            for ready in (out / (stem + '-seek' + suffix), out / (stem + suffix)) if seek else (out / (stem + suffix),):
+                # a copy made before the copies had short key frame intervals is no copy for --seek
+                if (ready.is_file() and not ready.is_symlink() and ready.stat().st_size
+                        and not (seek and suffix == '.mp4' and keyframe_gap(ready) > LONG_GOP)):
+                    return ready
         video, audio = probe(src)
-        if not force and not long_path and native(ext, video, audio):
+        seek = seek and not force and is_h264(video) and keyframe_gap(src) > LONG_GOP
+        if not force and not seek and not long_path and native(ext, video, audio):
             return src
+        if seek:
+            stem += '-seek'
         fmt = video.get('pix_fmt', '')
         if ext in PICTURE | NATIVE_PICTURE and not (ext == 'gif' and int(video.get('nb_frames', 1)) > 1):
             suffix = '.png'
@@ -124,14 +148,14 @@ def prepare(src, out, force=False):
         os.close(fd)
         tmp = Path(filename)
         try:
-            gpu = (suffix == '.mp4' and (force or not is_h264(video)) and Path('/dev/nvidia0').exists()
+            gpu = (suffix == '.mp4' and (force or seek or not is_h264(video)) and Path('/dev/nvidia0').exists()
                    and min(video['width'], video['height']) >= 128)
             try:
-                encode(src, tmp, video, audio, force, gpu)
+                encode(src, tmp, video, audio, force, gpu, seek)
             except subprocess.CalledProcessError:
                 if not gpu:
                     raise
-                encode(src, tmp, video, audio, force, False)
+                encode(src, tmp, video, audio, force, False, seek)
             new, tracks = probe(tmp)
             if len(tracks) != len(audio) or new['codec_name'] not in ('png', 'h264', 'prores'):
                 raise ValueError('Output track check failed')
@@ -149,14 +173,15 @@ def prepare(src, out, force=False):
 if __name__ == '__main__':
     args = sys.argv[1:]
     force = args[:1] == ['--force']
-    if force:
+    seek = args[:1] == ['--seek']
+    if force or seek:
         args.pop(0)
     if len(args) < 2:
         sys.exit(__doc__)
     failed = False
     for filename in args[1:]:
         try:
-            print(prepare(filename, args[0], force), flush=True)
+            print(prepare(filename, args[0], force, seek), flush=True)
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
             print('%s: %s' % (filename, exc), file=sys.stderr)
             failed = True

@@ -11,7 +11,10 @@ trap 'rm -rf -- "$tmp"' EXIT
 mkdir "$tmp/!YENİ KLİPLER" "$tmp/other"
 src="$tmp/!YENİ KLİPLER/test maç.mp4"
 out="$tmp/cache"
-prepare() { python3 -I scripts/prepare_media.py "$out" "$@"; }
+prepare() {  # prepare [--seek] FILE
+    if [ "$1" = --seek ]; then python3 -I scripts/prepare_media.py --seek "$out" "${@:2}"
+    else python3 -I scripts/prepare_media.py "$out" "$@"; fi
+}
 codec() { ffprobe -v error -show_entries stream=codec_name -of csv=p=0 "$1"; }
 ffmpeg -v error -f lavfi -i testsrc2=size=96x64:rate=120 -f lavfi -i sine -t 0.5 \
     -c:v libx264 -c:a aac "$src"
@@ -34,6 +37,20 @@ if ffmpeg -encoders 2>/dev/null | grep -q libwebp; then
     ffmpeg -v error -i "$src" -frames:v 1 -c:v libwebp "$tmp/photo.webp"
     [ "$(codec "$(prepare "$tmp/photo.webp")")" = png ]
 fi
+# key frames: the copies have one every 15 frames; --seek copies H.264 whose key frames are further apart than 30
+gap() { ffprobe -v error -select_streams v:0 -show_entries packet=flags -of csv=p=0 "$1" |
+    awk '/^K/ { if (n && NR - n > m) m = NR - n; n = NR } END { print m + 0 }'; }
+[ "$(gap "$copy")" -le 15 ]
+long="$tmp/long gop.mp4" short="$tmp/short.mp4"
+ffmpeg -v error -f lavfi -i testsrc2=size=96x64:rate=120 -f lavfi -i sine -t 3 -c:v libx264 -g 250 -c:a aac "$long"
+ffmpeg -v error -f lavfi -i testsrc2=size=96x64:rate=120 -t 1 -c:v libx264 -g 10 "$short"
+[ "$(gap "$long")" -gt 30 ]
+[ "$(prepare "$long")" = "$long" ]
+sought=$(prepare --seek "$long")
+[ "$sought" != "$long" ] && [ "$(gap "$sought")" -le 15 ] && [ "$(codec "$sought")" = $'h264\naac' ]
+[ "$(prepare --seek "$long")" = "$sought" ]
+[ "$(prepare --seek "$short")" = "$short" ]
+[ "$(prepare --seek "$tmp/unsupported.mp4")" = "$(prepare "$tmp/unsupported.mp4")" ]
 echo broken > "$tmp/broken.mp4"
 if prepare "$tmp/broken.mp4" 2>/dev/null; then exit 1; fi
 [ -z "$(find "$out" -name '.converting-*' -print -quit)" ]
