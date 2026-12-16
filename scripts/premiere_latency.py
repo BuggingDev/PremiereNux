@@ -7,7 +7,10 @@ Premiere (PRNUX_THREAD_HINTS=0 leaves it out).
     premiere_latency.py PID
 
 Premiere's main thread, the playback module (ML::PlayModuleT in /proc), Display Thread and AR::AudioPrefetch
-each get these hints.
+each get these hints, and so do Wine's sound threads, by the names that wine-speed/'s winepulse.so and winmm.dll give
+them: audio_client_timer (one per stream: it moves the sound on by a period and wakes the program), audio_client_main
+(it talks to the sound server, and the timer waits for its answer) and winmm_devices (it hands the buffers of waveOut,
+which Premiere plays through, to the stream).
   - a time slice of 0.5 ms in place of the kernel's default (1.6 ms on the test machine; chrt --other --sched-runtime,
     Linux 6.12 and newer): the scheduler (EEVDF) gives a thread with a shorter slice an earlier deadline, so it runs
     sooner after it wakes up, also when other threads keep the cores busy;
@@ -28,7 +31,9 @@ from pathlib import Path
 
 # Linux keeps the first 15 bytes of a thread's name. Name: (nice, minimum utilization of 1024)
 PLAYBACK = 'ML::PlayModuleT'
-THREADS = {'Display Thread': (-7, 768), PLAYBACK: (-6, 768), 'AR::AudioPrefet': (-6, 512)}
+THREADS = {'Display Thread': (-7, 768), PLAYBACK: (-6, 768), 'AR::AudioPrefet': (-6, 512),
+           # Wine's sound threads have the nice value of a time critical thread (-11 with the installer's limit) already
+           'audio_client_ti': (-11, 512), 'audio_client_ma': (-11, 512), 'winmm_devices': (-11, 512)}
 MAIN = (-5, 640)
 SLICE_NS = 500000
 

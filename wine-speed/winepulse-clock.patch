@@ -1,0 +1,225 @@
+An even clock for sound that plays through Wine's PulseAudio driver (PremiereNux, wine-speed/). Applies to Wine 11.17
+with staging/. Wine's tests of mmdevapi and dsound, and those of winmm with the playback that WINETEST_INTERACTIVE turns
+on, give the same results with it as without it; check/avclock.sh shows the clock that a video player sees.
+
+pulse.c
+  - pulse_timer_loop: a render stream paces its periods by the monotonic clock plus the average distance to the sound
+    server's time (over 32 periods), in place of the server's time itself. PipeWire's time moves in steps of its own
+    period (512 frames at 48 kHz: 10.67 ms), and the periods of 10 ms came 5 to 16 ms apart. Each period still moves
+    the stream on by one period, and the server's time still sets the average rate; the distance is taken again after
+    a jump of more than 200 ms and after an underrun.
+  - pulse_get_position: between two periods the position of a render stream moves on at the stream's rate, up to where
+    the next period takes it, in place of standing still for a period and then jumping by one.
+  - pulse_main_loop, pulse_timer_loop: each thread sets its Linux name (audio_client_main, audio_client_timer) and the
+    nice value of a time critical thread itself. create_unix_thread asks the wineserver for both, but the server never
+    learns the Linux id of a thread that has no TEB (init_thread refuses it), so the two kept the name and the nice
+    value of the thread that started them (0 or -1 in place of -11, with a nice limit of -11).
+  - pulse_timer_loop, pulse_get_position: QueryPerformanceCounter values become 100 ns units without overflowing. The
+    product counter * 10000000 overflowed after 25.6 hours of uptime (Wine's counter counts at 10 MHz), and from then
+    on the time stamps of IAudioClock_GetPosition and of captured packets were wrong.
+
+--- a/dlls/winepulse.drv/pulse.c
++++ b/dlls/winepulse.drv/pulse.c
+@@ -27,6 +27,12 @@
+ #include <pthread.h>
+ #include <math.h>
+ #include <poll.h>
++#include <stdlib.h>
++#include <time.h>
++#include <errno.h>
++#include <string.h>
++#include <sys/prctl.h>
++#include <sys/resource.h>
+ 
+ #include <pulse/pulseaudio.h>
+ 
+@@ -83,10 +89,49 @@
+ 
+     INT64 clock_lastpos, clock_written;
+ 
++    /* render: the server's time minus the monotonic clock, averaged over many periods (usec), and when the clock last
++     * advanced by a period (monotonic usec); GetPosition moves on from there at the stream's rate */
++    INT64 pa_offset_usec;
++    BOOL pa_offset_valid, tick_valid;
++    UINT64 tick_usec;
++
+     struct list packet_free_head;
+     struct list packet_filled_head;
+ };
+ 
++static UINT64 monotonic_usec(void)
++{
++    struct timespec ts;
++
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return ts.tv_sec * (UINT64)1000000 + ts.tv_nsec / 1000;
++}
++
++/* the counter in 100 ns units; counter * 10000000 overflows once the counter passes 2^63 / 10^7 (after 25.6 hours of
++ * uptime with Wine's 10 MHz counter) */
++static INT64 qpc_to_100ns(LARGE_INTEGER stamp, LARGE_INTEGER freq)
++{
++    return stamp.QuadPart / freq.QuadPart * 10000000 + stamp.QuadPart % freq.QuadPart * 10000000 / freq.QuadPart;
++}
++
++/* create_unix_thread names a thread and gives it the priority of a time critical thread through the wineserver, but the
++ * server never learns the Linux id of a thread that has no TEB (init_thread refuses it), so neither reaches Linux: the
++ * main loop and the timer kept the name and the nice value of whichever thread started them. Each sets them itself,
++ * as the server would: the lowest nice value that RLIMIT_NICE allows. */
++static void set_thread_name_and_nice(const char *name)
++{
++    struct rlimit limit;
++    int nice;
++
++    prctl(PR_SET_NAME, name, 0, 0, 0);
++    if (getrlimit(RLIMIT_NICE, &limit)) return;
++    if (limit.rlim_cur == RLIM_INFINITY) nice = -20;
++    else if (limit.rlim_cur > 20 && limit.rlim_cur <= 40) nice = 20 - (int)limit.rlim_cur;
++    else return;
++    if (setpriority(PRIO_PROCESS, 0, nice)) WARN("%s: nice %d: %s\n", name, nice, strerror(errno));
++    else TRACE("%s: nice %d\n", name, nice);
++}
++
+ typedef struct _ACPacket
+ {
+     struct list entry;
+@@ -278,6 +323,7 @@
+ {
+     HANDLE event = args;
+     int ret;
++    set_thread_name_and_nice("audio_client_main");
+     pulse_lock();
+     pulse_ml = pa_mainloop_new();
+     pa_mainloop_set_poll_func(pulse_ml, pulse_poll_func, NULL);
+@@ -1510,7 +1556,7 @@
+                 stream->held_bytes += stream->period_bytes;
+             }
+             NtQueryPerformanceCounter(&stamp, &freq);
+-            p->qpcpos = (stamp.QuadPart * (INT64)10000000) / freq.QuadPart;
++            p->qpcpos = qpc_to_100ns(stamp, freq);
+             p->discont = 0;
+             list_remove(&p->entry);
+             list_add_tail(&stream->packet_filled_head, &p->entry);
+@@ -1585,6 +1631,7 @@
+     UINT32 adv_bytes;
+     int success;
+ 
++    set_thread_name_and_nice("audio_client_timer");
+     pulse_lock();
+     delay.QuadPart = -stream->mmdev_period_usec * 10;
+     pa_stream_get_time(stream->stream, &last_time);
+@@ -1605,6 +1652,26 @@
+         err = pa_stream_get_time(stream->stream, &now);
+         if (err == 0)
+         {
++            /* The server's time advances in steps of its own period (PipeWire's quantum), which differs from ours:
++             * pacing the periods by it made them 5 to 16 ms long in place of 10 ms. A render stream paces them by the
++             * monotonic clock plus the average distance to the server's time, so they keep its rate and stay even. */
++            UINT64 mono = monotonic_usec();
++            INT64 raw = (INT64)now - (INT64)mono;
++            pa_usec_t steady = now;
++
++            if (stream->dataflow == eRender)
++            {
++                if (!stream->pa_offset_valid || llabs(raw - stream->pa_offset_usec) > 200000)
++                {
++                    TRACE("%p: steady clock offset %s usec\n", stream, wine_dbgstr_longlong(raw));
++                    stream->pa_offset_usec = raw;
++                    stream->pa_offset_valid = TRUE;
++                }
++                else
++                    stream->pa_offset_usec += (raw - stream->pa_offset_usec) / 32;
++                steady = mono + stream->pa_offset_usec;
++            }
++
+             TRACE("got now: %s, last time: %s\n", wine_dbgstr_longlong(now), wine_dbgstr_longlong(last_time));
+             if (stream->started && (stream->dataflow == eCapture || stream->held_bytes))
+             {
+@@ -1612,6 +1679,7 @@
+                 {
+                     last_time = now;
+                     stream->just_started = TRUE;
++                    stream->pa_offset_valid = FALSE;
+                 }
+ 
+                 if (stream->just_started)
+@@ -1623,11 +1691,13 @@
+                     {
+                         stream->just_started = FALSE;
+                         last_time = now;
++                        stream->pa_offset_usec = raw;
++                        stream->pa_offset_valid = TRUE;
+                     }
+                 }
+                 else
+                 {
+-                    INT32 adjust = last_time + stream->mmdev_period_usec - now;
++                    INT32 adjust = last_time + stream->mmdev_period_usec - steady;
+ 
+                     adv_usec = now - last_time;
+ 
+@@ -1650,6 +1720,8 @@
+                     stream->lcl_offs_bytes += adv_bytes;
+                     stream->lcl_offs_bytes %= stream->real_bufsize_bytes;
+                     stream->held_bytes -= adv_bytes;
++                    stream->tick_usec = monotonic_usec();
++                    stream->tick_valid = TRUE;
+                 }
+                 else if(stream->dataflow == eCapture)
+                 {
+@@ -1660,6 +1732,8 @@
+             {
+                 last_time = now;
+                 delay.QuadPart = -stream->mmdev_period_usec * 10;
++                stream->tick_valid = FALSE;
++                stream->pa_offset_valid = FALSE;
+             }
+         }
+ 
+@@ -1755,7 +1829,10 @@
+             params->result = E_FAIL;
+     }
+     if (SUCCEEDED(params->result))
++    {
+         stream->started = FALSE;
++        stream->tick_valid = FALSE;
++    }
+     pulse_unlock();
+     return STATUS_SUCCESS;
+ }
+@@ -1799,6 +1876,7 @@
+             stream->clock_lastpos = stream->clock_written = 0;
+             stream->pa_offs_bytes = stream->lcl_offs_bytes = 0;
+             stream->held_bytes = stream->pa_held_bytes = 0;
++            stream->tick_valid = FALSE;
+         }
+     }
+     else
+@@ -2320,6 +2398,18 @@
+ 
+     *params->pos = stream->clock_written - stream->held_bytes;
+ 
++    /* Between two periods the position moves on at the stream's rate, as the position of a device does, up to where
++     * the next period takes it. Without this it stood still for a period and then jumped by one: a player that times
++     * its video frames by the sound got them 10 or 20 ms apart. */
++    if (stream->dataflow == eRender && stream->started && stream->tick_valid && stream->held_bytes)
++    {
++        UINT32 frame_size = pa_frame_size(&stream->ss);
++        UINT64 frames = (monotonic_usec() - stream->tick_usec) * stream->ss.rate / 1000000;
++        UINT64 limit = min(stream->period_bytes, stream->held_bytes) / frame_size;
++
++        *params->pos += min(frames, limit) * frame_size;
++    }
++
+     if (stream->share == AUDCLNT_SHAREMODE_EXCLUSIVE || params->device)
+         *params->pos /= pa_frame_size(&stream->ss);
+ 
+@@ -2336,7 +2426,7 @@
+     {
+         LARGE_INTEGER stamp, freq;
+         NtQueryPerformanceCounter(&stamp, &freq);
+-        *params->qpctime = (stamp.QuadPart * (INT64)10000000) / freq.QuadPart;
++        *params->qpctime = qpc_to_100ns(stamp, freq);
+     }
+ 
+     params->result = S_OK;

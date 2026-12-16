@@ -26,6 +26,10 @@ if [ -f "$WINEPREFIX/system.reg" ]; then ok "prefix: $WINEPREFIX"; else warn "no
 RT_LIB="$(dirname "$WINE_BIN_DIR")/lib/wine"
 if grep -qa flat_path_to_rect "$RT_LIB/x86_64-windows/gdiplus.dll" 2> /dev/null; then ok "gdiplus.dll with the speed patch (wine-speed/)"
 elif [ -f "$RT_LIB/x86_64-windows/gdiplus.dll" ]; then warn "the runner's own gdiplus.dll: Premiere's interface draws slower (install.sh without --stock-wine puts the faster one in)"; fi
+# and its sound through winmm (MME) and winepulse: wine-speed/'s move the sound clock evenly
+if LC_ALL=C grep -qa 'steady clock offset' "$RT_LIB/x86_64-unix/winepulse.so" 2> /dev/null &&
+   LC_ALL=C grep -qa 'by the audio clock' "$RT_LIB/x86_64-windows/winmm.dll" 2> /dev/null; then ok "an even sound clock: winmm.dll and winepulse.so of wine-speed/"
+elif [ -f "$RT_LIB/x86_64-unix/winepulse.so" ]; then warn "the runner's own winmm.dll or winepulse.so: the sound clock moves in steps of 10 ms that come 5 to 16 ms apart, and Wine's sound threads run without their priority (install.sh without --stock-wine puts the even one in)"; fi
 if command -v python3 > /dev/null 2>&1 && FONTS=$(python3 -I "$HERE/font_cache.py" --show "$RT_LIB/x86_64-unix/win32u.so" 2> /dev/null); then
     if [ "$FONTS" -gt 10 ]; then ok "Wine keeps $FONTS unused fonts"
     else warn "Wine keeps $FONTS unused fonts: Premiere's interface loads fonts again on each redraw (install.sh raises it to 64)"; fi

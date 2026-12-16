@@ -156,15 +156,16 @@ it back costs time, and systemd-oomd stops the application with the most swap wh
 `PRNUX_PRIORITY=0` leaves the scope out; where `systemd-run --user` does not work, Premiere starts as before.
 
 Inside the scope, `scripts/premiere_latency.py` gives the interface thread, the playback module (shown as
-`ML::PlayModuleT` in Linux), *Display Thread* and *AR::AudioPrefetch* a time
-slice of 0.5 ms in place of the kernel's default (`chrt --other --sched-runtime`, Linux 6.12 and newer), a lower nice
-value where the user may set one, and a minimum utilization (`uclampset -m`). The scheduler (EEVDF) gives a thread with
-a shorter slice an earlier deadline, so it runs sooner after it wakes up while other threads keep the cores busy, and
-the frequency governor keeps the core of a thread with a minimum utilization fast while it runs. It looks for these
-threads while Premiere runs (a project opened later starts its playback threads then) and lowers a nice value again
-when Wine raises it. No realtime policy is used. `latency.log` in the run's log folder lists what each thread got,
-`doctor.sh` says which hints the kernel has, and `PRNUX_THREAD_HINTS=0` leaves them out. `tests/thread_hints.sh` checks
-it on a stand-in process whose threads have Premiere's names.
+`ML::PlayModuleT` in Linux), *Display Thread*, *AR::AudioPrefetch* and Wine's sound threads (`audio_client_timer`,
+`audio_client_main` and `winmm_devices`, by the names that `wine-speed/` gives them) a time slice of 0.5 ms in place of
+the kernel's default (`chrt --other --sched-runtime`, Linux 6.12 and newer), a lower nice value where the user may set
+one, and a minimum utilization (`uclampset -m`). The scheduler (EEVDF) gives a thread with a shorter slice an earlier
+deadline, so it runs sooner after it wakes up while other threads keep the cores busy, and the frequency governor
+`schedutil` keeps the core of a thread with a minimum utilization fast while it runs (`intel_pstate` in its active mode
+does not look at it). It looks for these threads while Premiere runs (a project opened later starts its playback
+threads then) and lowers a nice value again when Wine raises it. No realtime policy is used. `latency.log` in the run's
+log folder lists what each thread got, `doctor.sh` says which hints the kernel has, and `PRNUX_THREAD_HINTS=0` leaves
+them out. `tests/thread_hints.sh` checks it on a stand-in process whose threads have Premiere's names.
 
 While effects are applied, Premiere starts groups of worker threads that carry the playback thread's Linux name. The
 helper gives its hints to the first `ML::PlayModuleT` only, and looks for a replacement when that thread ends. A thread
@@ -296,7 +297,7 @@ the folders into one directory with this layout and run `./install.sh --windows 
 may stay blank).
 
 Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-packages`, `--cuda`, `--no-webview`,
-`--no-desktop-icon`, `--no-dzn`, `--build-shim`, `--build-gdiplus`, `--stock-wine`, `--force`, `--dry-run`;
+`--no-desktop-icon`, `--no-dzn`, `--build-shim`, `--build-wine-speed`, `--stock-wine`, `--force`, `--dry-run`;
 `./install.sh --help`.
 
 ## What the installer does
@@ -304,7 +305,7 @@ Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-pac
 | Step | Why |
 |---|---|
 | Wine TkG staging 11.17, DXVK 3.0.1, vkd3d-proton 3.0.1 (nvidia-libs 1.0.2 only with `--cuda`) | the NuxFX stack (it was tested with Wine 11.12; 11.17 is needed for Premiere Pro 2026: Wine 11.12's gdiplus replaces the family name of a private font by its full name, so 2026 stops with "FontFamilyNotFound Font: Adobe Clean"); every download is pinned by SHA-256 |
-| `wine-speed/`: Wine's `gdiplus.dll` with two speed patches, and Wine keeping 64 unused fonts in place of 10 (`win32u.so`) | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, and text is measured and drawn 4 to 10 times faster (see *Speed*). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
+| `wine-speed/`: Wine's `gdiplus.dll` with two speed patches, Wine keeping 64 unused fonts in place of 10 (`win32u.so`), and Wine's `winmm.dll` and `winepulse.so` with an even sound clock | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, and text is measured and drawn 4 to 10 times faster. The clock of the sound that Premiere plays (MME) moves on in steps of 1 ms in place of 10 ms steps that came 5 to 16 ms apart, and Wine's sound threads get the priority they ask for (see *Speed*). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
 | The `ntsync` module, loaded now and at each boot (`/etc/modules-load.d/premierenux-ntsync.conf`), when the kernel has it and does not load it | Wine waits on events, mutexes and semaphores in the kernel through `/dev/ntsync`; without it each wait is a round trip to the wineserver (see *Speed*) |
 | A nice limit of -11 for the user (`/etc/security/limits.d/99-premierenux.conf`, from the next login), when the user may set no nice value below 0 | Wine gives a thread the nice value of its Windows priority only when it may lower nice values: then Premiere's playback and audio threads come before its background work (see *Speed*) |
 | On hosts that reach the GPU through Direct3D 12 (`/dev/dxg`): Mesa 25.2.8 dzn and OpenGL driver | prebuilt by NuxFX (Vulkan on Direct3D 12), with its patch 28 that Object Mask needs (the DirectML kernel of the tool crashed the Direct3D 12 driver of an NVIDIA GPU); a package of another build is replaced. Other hosts use their own Vulkan and OpenGL and skip this (`--no-dzn`) |
@@ -327,7 +328,8 @@ Options: `--yes`, `--windows DIR`, `--premiere-dir DIR`, `--home DIR`, `--no-pac
 
 Premiere draws its panels, the timeline and the time ruler through Windows' GDI+ (Wine's `gdiplus`), on the one thread
 that also takes the mouse and the keyboard. Under Wine that thread was busy for nearly all of playback, and a click or a
-scroll waited for it. `wine-speed/` changes two things in the runner:
+scroll waited for it. For that, `wine-speed/` changes two things in the runner (and two more for the sound, see
+*The sound clock*):
 
 - **gdiplus.dll** is Wine 11.17's, with wine-staging's `gdiplus-Performance-Improvements` as the TkG runner has it,
   plus `wine-speed/gdiplus-fast.patch`:
@@ -405,6 +407,58 @@ During playback the interface thread was busy 97–98% of the time with the stoc
 version); the 95th percentile changes little. The screenshots of both runs, at the start and after the last step, are
 the same.
 
+### The sound clock
+
+Premiere plays its sound through MME (Windows' `waveOut`, with the 30 ms latency that the launcher sets), and a player
+keeps its video in step with the sound by the clock that the sound gives: how far it has played (`waveOutGetPosition`)
+or which buffers came back done (`WOM_DONE`). Under Wine 11.17 that clock moved unevenly:
+
+- Wine's PulseAudio driver moves a stream on by a period of 10 ms each time its timer thread wakes, and it timed that
+  thread by the sound server's clock, which PipeWire moves in steps of its own period (512 frames at 48 kHz: 10.7 ms).
+  The periods came 5 to 16 ms apart, and the position stood still in between.
+- `waveOutGetPosition` gave what had been sent to the sound server, not what had played: 20 ms ahead with three
+  buffers of 10 ms, in steps of a buffer.
+- Wine asks for *time critical* priority for its sound threads on the Linux side, but makes them as system threads,
+  which have no Windows thread block: the wineserver never learns their Linux thread, and they kept the name and the
+  nice value of the thread that opened the sound (0 or -1 in place of -11).
+
+`wine-speed/` changes two more files of the runner for these (the patches say what each change does and why):
+
+- `winepulse.so` (`winepulse-clock.patch`): the timer follows the system's steady clock, held to the sound server's
+  by their average distance over 32 periods, so the periods come 10 ms apart while the server still sets the rate;
+  between two periods the position moves on with the clock, as far as the next period takes it; the two threads set
+  their own name (`audio_client_main`, `audio_client_timer`) and nice value; and the time stamps of the sound clock no
+  longer overflow after 25.6 hours of uptime.
+- `winmm.dll` (`winmm-clock.patch`): `waveOutGetPosition` gives what the audio clock has played, as Windows does, and
+  the thread that hands the buffers of `waveOut` on (`winmm_devices`) runs at *time critical* priority.
+
+`wine-speed/check/avclock.sh` measures it on a test program that plays a tone through `waveOut` in three buffers of
+10 ms, reads the position about every millisecond, and shows a 60 fps video by it (frame N once the clock passes
+N/60 s, so the frames should come 16.7 ms apart), with the runner's own files and with these, into a null sink of its
+own; with `LOAD=12`, 12 busy loops run meanwhile (the i5-12400F of the test has 12 threads; PipeWire 1.6 with a quantum
+of 512 frames). Two runs each, the lower and the higher value where they differ:
+
+| `waveOutGetPosition` | Runner's own files | `wine-speed/` |
+|---|---|---|
+| Moves on in steps of | 10 ms | as often as it is read (here every 1.05 ms) |
+| Steps apart: 95th percentile / longest | 14.8–15.8 / 16.0 ms | 1.1 / 1.2 ms |
+| Distance from an even clock: 95th percentile / most | 7.4–9.2 / 11.1–14.7 ms | 0.6–1.2 / 0.9–2.1 ms |
+| 60 fps video by it, time between frames: median / 95th percentile / longest | 17.9 / 24.3–25.3 / 29.7–30.5 ms | 16.9 / 17.0 / 17.9 ms |
+| The same with 12 busy loops | 17.7–18.0 / 23.8–24.2 / 28.5–29.7 ms | 16.7 / 17.9–18.1 / 19.3–21.4 ms |
+| Ahead of the buffers done (`WOM_DONE`), on average | 20 ms (the two buffers queued) | 5 ms (the part of the next buffer that has played) |
+
+The buffers come back done 10 ms apart as before, but more evenly: 95th percentile 10.6 ms in place of 14.8–15.8 ms
+(11.6–11.7 in place of 15.7–16.2 ms with 12 busy loops). A program that plays through WASAPI gets the same clock from
+`IAudioClock` (one run each: frames 17.1 in place of 24.3 ms apart at the 95th percentile, and 18.0 in place of 24.6 ms
+with 12 busy loops, where the longest took 19.2 in place of 49.5 ms). The tone had no gap in these runs, except with
+the runner's own files in the WASAPI run with 12 busy loops (3 gaps, 30 ms in all). The test machine had been up for
+more than 28 hours, past the 25.6 after which the time stamps of `IAudioClock_GetPosition` overflow: with the runner's
+own `winepulse.so`, a position moved on by the time since its time stamp came out negative.
+
+Wine's own tests of mmdevapi and dsound, and those of winmm's `waveOut` with the playback that `WINETEST_INTERACTIVE`
+turns on (into the default output), give the same results with these files as with the runner's own: no failures.
+Measured with the test program, not with Premiere.
+
 ### Waiting and scheduling
 
 How soon a thread of Premiere runs once it has work depends on three more things, which the installer and the launcher
@@ -421,9 +475,11 @@ set up and `doctor.sh` reports:
   its background work. In that case the installer writes a limit of -11 for the user
   (`/etc/security/limits.d/99-premierenux.conf`, the limit of Arch Linux's `realtime` group; it takes effect at the
   next login). In a process of normal priority Wine then gives a *time critical* thread -11, a *highest* one -3 and an
-  *above normal* one -1, a *below normal* one 2 and an *idle* one 11.
-- **Thread hints.** The launcher's `premiere_latency.py` gives the interface, playback, display and audio threads a short time
-  slice, a lower nice value and a minimum utilization (see *Premiere Pro 2026 and 2027 launch options*).
+  *above normal* one -1, a *below normal* one 2 and an *idle* one 11. Wine's own sound threads on the Linux side never
+  got theirs; with `wine-speed/` they run at -11 too (see *The sound clock*).
+- **Thread hints.** The launcher's `premiere_latency.py` gives the interface, playback, display and audio threads, and
+  Wine's sound threads, a short time slice, a lower nice value and a minimum utilization (see *Premiere Pro 2026 and
+  2027 launch options*).
 
 ## Notes
 
@@ -470,9 +526,11 @@ set up and `doctor.sh` reports:
 - `tests/premiere_settings.sh`, `tests/setup_media.sh`, `tests/menu_entry.sh`, `tests/thread_hints.sh` and
   `tests/locale_fix.sh` check the launcher's settings for Premiere, the run of Adobe setup, the installer's menu step
   (with the desktop shortcut), the thread hints and the locale that Premiere gets, without Wine.
-- `wine-speed/build.sh` rebuilds `gdiplus.dll` (downloads Wine's source; needs flex, bison and the MinGW-w64 cross
-  compiler or clang with lld). `tests/wine_speed.sh wine-11.17.tar.xz` compares the patched functions with the original
-  ones, and `scripts/font_cache.py --show` tells how many unused fonts a `win32u.so` keeps.
+- `wine-speed/build.sh` rebuilds `gdiplus.dll`, `winmm.dll` and `winepulse.so` (downloads Wine's source; needs flex,
+  bison, libpulse's development files and the MinGW-w64 cross compiler or clang with lld). `tests/wine_speed.sh
+  wine-11.17.tar.xz` compares the patched functions of gdiplus with the original ones and checks that the sound clock
+  patches apply, `wine-speed/check/avclock.sh` shows the sound clock with the runner's own files and with others, and
+  `scripts/font_cache.py --show` tells how many unused fonts a `win32u.so` keeps.
 
 ## Credits and license
 
@@ -482,7 +540,8 @@ from its `install.sh` and `common.sh`. Wine, Wine-TkG (Kron4ek's builds), Mesa, 
 winetricks are by their authors, see [NOTICE](NOTICE).
 
 PremiereNux is free software under the GNU General Public License, version 3 or later ([LICENSE](LICENSE)); the
-JSON shim in `winrt-json/` is under the LGPL 2.1 or later because it derives from Wine, and so is the drop library in
-`x11-drop/`, which Wine loads and which follows Wine's internal layout ([LGPL text](winrt-json/LICENSE-LGPL-2.1.txt)).
+JSON shim in `winrt-json/` is under the LGPL 2.1 or later because it derives from Wine, and so are the drop library in
+`x11-drop/`, which Wine loads and which follows Wine's internal layout, and the Wine files and patches of `wine-speed/`
+([LGPL text](winrt-json/LICENSE-LGPL-2.1.txt)).
 Adobe and Premiere Pro are trademarks of Adobe. PremiereNux is not affiliated with Adobe. Running Premiere Pro
 requires your own licence from Adobe.

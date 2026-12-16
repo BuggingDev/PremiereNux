@@ -5,8 +5,9 @@
 #    input, and every result must match (wine-speed/check/). Needs the Wine 11.17 source tarball and a C compiler.
 #  - font_cache.py: on a copy of the runner's win32u.so, when the installed runner (or PRNUX_HOME's) has the one that
 #    install.sh knows.
-#  - gdiplus.dll: the SHA-256 that install.sh pins.
-#  - the installer's "Faster drawing" step, on copies of the runner's own files when they are here.
+#  - winepulse-clock.patch and winmm-clock.patch (with staging/): they apply to Wine 11.17's files. Needs the tarball.
+#  - gdiplus.dll, winmm.dll, winepulse.so: the SHA-256 values that install.sh pins.
+#  - the installer's wine-speed/ step, on copies of the runner's own files when they are here.
 #   tests/wine_speed.sh [wine-11.17.tar.xz]      (default: $WORK/wine-11.17.tar.xz, as wine-speed/build.sh keeps it)
 set -eu
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -15,16 +16,19 @@ fail=0
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
-# gdiplus.dll in the repository is the one install.sh accepts, and git has it (.gitignore leaves other DLLs out)
-if [ "$(sha256sum wine-speed/gdiplus.dll 2> /dev/null | cut -c1-64)" = "$(pin GDIPLUS_SHA)" ]; then
-    echo "wine_speed: gdiplus.dll has the SHA-256 of install.sh"
-else
-    echo "wine_speed: FAILED: wine-speed/gdiplus.dll differs from GDIPLUS_SHA in install.sh"; fail=1
-fi
-if git rev-parse --is-inside-work-tree > /dev/null 2>&1 &&
-    ! git ls-files --error-unmatch wine-speed/gdiplus.dll > /dev/null 2>&1; then
-    echo "wine_speed: FAILED: git does not have wine-speed/gdiplus.dll (see .gitignore)"; fail=1
-fi
+# the files in the repository are the ones install.sh accepts, and git has them (.gitignore leaves other DLLs out)
+for f in gdiplus.dll:GDIPLUS_SHA winmm.dll:WINMM_SHA winepulse.so:WINEPULSE_SHA; do
+    name=${f%%:*} var=${f#*:}
+    if [ "$(sha256sum "wine-speed/$name" 2> /dev/null | cut -c1-64)" = "$(pin "$var")" ]; then
+        echo "wine_speed: $name has the SHA-256 of install.sh"
+    else
+        echo "wine_speed: FAILED: wine-speed/$name differs from $var in install.sh"; fail=1
+    fi
+    if git rev-parse --is-inside-work-tree > /dev/null 2>&1 &&
+        ! git ls-files --error-unmatch "wine-speed/$name" > /dev/null 2>&1; then
+        echo "wine_speed: FAILED: git does not have wine-speed/$name (see .gitignore)"; fail=1
+    fi
+done
 
 # font_cache.py on a copy of the runner's win32u.so
 W32U="${PRNUX_HOME:-$HOME/.local/share/premierenux}/runner/lib/wine/x86_64-unix/win32u.so"
@@ -57,10 +61,14 @@ stock_copy() { # NAME SUBDIR SHA: prints a copy of the runner's own file that ha
 }
 INST="${PRNUX_HOME:-$HOME/.local/share/premierenux}"
 if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
+   SM=$(stock_copy winmm.dll x86_64-windows "$(pin WINMM_STOCK_SHA)") &&
+   SP=$(stock_copy winepulse.so x86_64-unix "$(pin WINEPULSE_STOCK_SHA)") &&
    SW=$(stock_copy win32u.so x86_64-unix "$(pin WIN32U_STOCK_SHA)") && command -v python3 > /dev/null 2>&1; then
     h="$t/home"
     mkdir -p "$h/runner/bin" "$h/runner/lib/wine/x86_64-windows" "$h/runner/lib/wine/x86_64-unix"
     cp "$SG" "$h/runner/lib/wine/x86_64-windows/gdiplus.dll"
+    cp "$SM" "$h/runner/lib/wine/x86_64-windows/winmm.dll"
+    cp "$SP" "$h/runner/lib/wine/x86_64-unix/winepulse.so"
     cp "$SW" "$h/runner/lib/wine/x86_64-unix/win32u.so"
     awk '/^step "Faster drawing/ { p = 1 } /^# install_mesa/ { p = 0 } p' install.sh > "$t/speed.sh"
     run_step() { # STOCK_WINE
@@ -70,36 +78,44 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
             note() { echo "note $*"; }
             have() { command -v "$1" > /dev/null 2>&1; }
             run() { shift; "$@"; }
-            eval "$(grep -E '^(GDIPLUS|WIN32U)_[A-Z_]*SHA=' install.sh)"
-            HERE=$PWD PRNUX_HOME=$h WINE_BIN_DIR=$h/runner/bin DL=$t/dl STOCK_WINE=$1 BUILD_GDIPLUS=0
+            eval "$(grep -E '^(GDIPLUS|WINMM|WINEPULSE|WIN32U)_[A-Z_]*SHA=' install.sh)"
+            HERE=$PWD PRNUX_HOME=$h WINE_BIN_DIR=$h/runner/bin DL=$t/dl STOCK_WINE=$1 BUILD_SPEED=0
             # shellcheck disable=SC1091
             . "$t/speed.sh"
         ) > "$t/step.out" 2>&1
     }
-    sums() { sha256sum "$h/runner/lib/wine/x86_64-windows/gdiplus.dll" "$h/runner/lib/wine/x86_64-unix/win32u.so" | cut -c1-64 | tr '\n' ' '; }
+    L=$h/runner/lib/wine
+    sums() { sha256sum "$L/x86_64-windows/gdiplus.dll" "$L/x86_64-windows/winmm.dll" "$L/x86_64-unix/winepulse.so" \
+                 "$L/x86_64-unix/win32u.so" | cut -c1-64 | tr '\n' ' '; }
+    fast="$(pin GDIPLUS_SHA) $(pin WINMM_SHA) $(pin WINEPULSE_SHA) $(pin WIN32U_FAST_SHA) "
+    stock="$(pin GDIPLUS_STOCK_SHA) $(pin WINMM_STOCK_SHA) $(pin WINEPULSE_STOCK_SHA) $(pin WIN32U_STOCK_SHA) "
+    backups() { (cd "$h/backups/runner-stock" &&
+                 sha256sum gdiplus.dll winmm.dll winepulse.so win32u.so | cut -c1-64 | tr '\n' ' '); }
     run_step 0
     step_ok=1
-    [ "$(sums)" = "$(pin GDIPLUS_SHA) $(pin WIN32U_FAST_SHA) " ] || step_ok=0
-    [ "$(sha256sum "$h/backups/runner-stock/gdiplus.dll" | cut -c1-64)" = "$(pin GDIPLUS_STOCK_SHA)" ] || step_ok=0
-    [ "$(sha256sum "$h/backups/runner-stock/win32u.so" | cut -c1-64)" = "$(pin WIN32U_STOCK_SHA)" ] || step_ok=0
+    [ "$(sums)" = "$fast" ] || step_ok=0
+    [ "$(backups)" = "$stock" ] || step_ok=0
     run_step 0
-    grep -q 'speed patch is in the runner' "$t/step.out" && grep -q 'keeps 64 unused fonts' "$t/step.out" || step_ok=0
-    [ "$(sums)" = "$(pin GDIPLUS_SHA) $(pin WIN32U_FAST_SHA) " ] || step_ok=0
-    # a gdiplus.dll of an earlier wine-speed/ (here any other file) gives way to this one, and the backup stays
-    printf 'earlier' >> "$h/runner/lib/wine/x86_64-windows/gdiplus.dll"
+    [ "$(grep -c 'of wine-speed/ is in the runner' "$t/step.out")" = 3 ] || step_ok=0
+    grep -q 'keeps 64 unused fonts' "$t/step.out" || step_ok=0
+    [ "$(sums)" = "$fast" ] || step_ok=0
+    # a file of an earlier wine-speed/ (here any other file) gives way to this one, and the backup stays
+    printf 'earlier' >> "$L/x86_64-windows/gdiplus.dll"
+    printf 'earlier' >> "$L/x86_64-unix/winepulse.so"
     run_step 0
-    [ "$(sums)" = "$(pin GDIPLUS_SHA) $(pin WIN32U_FAST_SHA) " ] || step_ok=0
-    [ "$(sha256sum "$h/backups/runner-stock/gdiplus.dll" | cut -c1-64)" = "$(pin GDIPLUS_STOCK_SHA)" ] || step_ok=0
+    [ "$(sums)" = "$fast" ] || step_ok=0
+    [ "$(backups)" = "$stock" ] || step_ok=0
     run_step 1
-    [ "$(sums)" = "$(pin GDIPLUS_STOCK_SHA) $(pin WIN32U_STOCK_SHA) " ] || step_ok=0
+    [ "$(sums)" = "$stock" ] || step_ok=0
     if [ "$step_ok" = 1 ]; then
-        echo "wine_speed: the installer's step puts both files in, keeps the originals, replaces an earlier gdiplus.dll," \
-             "and --stock-wine puts them back"
+        echo "wine_speed: the installer's step puts the four files in, keeps the originals, replaces files of an" \
+             "earlier wine-speed/, and --stock-wine puts them back"
     else
         sed 's/^/wine_speed: /' "$t/step.out"; echo "wine_speed: FAILED: the installer's step"; fail=1
     fi
 else
-    echo "wine_speed: the installer's step skipped (no runner's own gdiplus.dll and win32u.so here, or no python3)"
+    echo "wine_speed: the installer's step skipped (no runner's own gdiplus.dll, winmm.dll, winepulse.so and" \
+         "win32u.so here, or no python3)"
 fi
 
 # the changed functions against the original ones
@@ -117,7 +133,7 @@ else
     tar -xJf "$TARBALL" -C "$t/a" --strip-components=1 "wine-11.17/$G/region.c" "wine-11.17/$G/graphics.c" \
         "wine-11.17/$G/gdiplus_private.h" "wine-11.17/$G/gdiplus.c" "wine-11.17/$G/image.c" \
         "wine-11.17/$G/imageattributes.c"
-    for p in wine-speed/staging/*.patch; do patch -d "$t/a" -p1 --quiet < "$p"; done
+    for p in wine-speed/staging/*gdiplus*.patch; do patch -d "$t/a" -p1 --quiet < "$p"; done
     cp -r "$t/a" "$t/b"
     patch -d "$t/b" -p1 --quiet < wine-speed/gdiplus-fast.patch
     patch -d "$t/b" -p1 --quiet < wine-speed/gdiplus-text.patch
@@ -142,6 +158,21 @@ else
     else
         sed 's/^/wine_speed: /' "$t/out.txt" | tail -n 30; echo "wine_speed: FAILED: the patched functions differ"; fail=1
     fi
+fi
+
+# the sound clock patches apply, after the staging patches of these files
+if [ -n "$TARBALL" ] && [ -f "$TARBALL" ] && command -v patch > /dev/null 2>&1; then
+    mkdir -p "$t/c"
+    tar -xJf "$TARBALL" -C "$t/c" --strip-components=1 wine-11.17/dlls/winepulse.drv/pulse.c \
+        wine-11.17/dlls/winmm/waveform.c wine-11.17/dlls/winmm/mci.c
+    applied=1
+    for p in wine-speed/staging/*winepulse*.patch wine-speed/staging/*winmm*.patch wine-speed/winepulse-clock.patch \
+        wine-speed/winmm-clock.patch; do
+        patch -d "$t/c" -p1 --quiet --forward < "$p" > /dev/null ||
+            { echo "wine_speed: FAILED: $p does not apply"; applied=0; fail=1; }
+    done
+    [ "$applied" = 0 ] ||
+        echo "wine_speed: winepulse-clock.patch and winmm-clock.patch apply to Wine 11.17 with staging/"
 fi
 
 [ "$fail" = 0 ] && echo "wine_speed: all passed"

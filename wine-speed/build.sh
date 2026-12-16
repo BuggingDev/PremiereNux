@@ -1,36 +1,47 @@
 #!/bin/bash
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# Builds wine-speed/gdiplus.dll: the gdiplus of Wine 11.17 with wine-staging 11.17's gdiplus-Performance-Improvements
-# (staging/, the two patches that the TkG staging runner has), gdiplus-fast.patch and gdiplus-text.patch. It downloads
-# the Wine source (checked by SHA-256), and needs make, a C compiler, flex, bison and a compiler for Windows code: the
-# MinGW-w64 cross compiler (Arch Linux: mingw-w64-gcc; Debian and Ubuntu: gcc-mingw-w64-x86-64) or clang with lld.
-#   build.sh [OUTPUT.dll]     (default: ./gdiplus.dll)
+# Builds the files of wine-speed/ from the source of Wine 11.17, with the patches of wine-staging 11.17 that the TkG
+# staging runner has for them (staging/: gdiplus-Performance-Improvements, winepulse-PulseAudio_Support,
+# winepulse-aux_channels and winmm-mciSendCommandA):
+#   gdiplus.dll    with gdiplus-fast.patch and gdiplus-text.patch
+#   winmm.dll      with winmm-clock.patch
+#   winepulse.so   with winepulse-clock.patch; Linux code, compiled with glibc-compat.h so that it needs no newer glibc
+#                  than the runner's own libraries
+# It downloads the Wine source (checked by SHA-256), and needs make, a C compiler, flex, bison, the development files of
+# libpulse (Debian and Ubuntu: libpulse-dev; Fedora: pulseaudio-libs-devel; Arch Linux: libpulse) and a compiler for
+# Windows code: the MinGW-w64 cross compiler (Arch Linux: mingw-w64-gcc; Debian and Ubuntu: gcc-mingw-w64-x86-64) or
+# clang with lld.
+#   build.sh [DIR]     (default: this folder; the three files are written there)
 # WORK=DIR keeps the download there for the next run (a path without spaces; the source and the build are made there
 # too and removed at the end, unless they fail). Default: a temporary folder. JOBS=N sets the parallel jobs of make.
 # CHECK_EXE=FILE also builds check/gdipdiff.c into FILE, a Windows program for check/gdipdiff.sh; BENCH_EXE=FILE builds
-# check/gdipbench.c, for check/gdipbench.sh.
-# The SHA-256 that it prints belongs into GDIPLUS_SHA of ../install.sh when the shipped DLL is replaced; it depends on
-# the compiler.
+# check/gdipbench.c, for check/gdipbench.sh; AVCLOCK_EXE=FILE builds check/avclock.c, for check/avclock.sh.
+# The SHA-256 values that it prints belong into GDIPLUS_SHA, WINMM_SHA and WINEPULSE_SHA of ../install.sh when the
+# shipped files are replaced; they depend on the compilers.
 set -eu
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-OUT=${1:-$HERE/gdiplus.dll}
+OUT=${1:-$HERE}
 case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
-CHECK_EXE=${CHECK_EXE:-}
-case "$CHECK_EXE" in /* | "") ;; *) CHECK_EXE="$PWD/$CHECK_EXE" ;; esac
-BENCH_EXE=${BENCH_EXE:-}
-case "$BENCH_EXE" in /* | "") ;; *) BENCH_EXE="$PWD/$BENCH_EXE" ;; esac
+mkdir -p "$OUT"
+abs_exe() { case "$1" in /* | "") printf '%s\n' "$1" ;; *) printf '%s\n' "$PWD/$1" ;; esac; }
+CHECK_EXE=$(abs_exe "${CHECK_EXE:-}")
+BENCH_EXE=$(abs_exe "${BENCH_EXE:-}")
+AVCLOCK_EXE=$(abs_exe "${AVCLOCK_EXE:-}")
 WINE_SRC_URL=https://dl.winehq.org/wine/source/11.x/wine-11.17.tar.xz
 WINE_SRC_SHA=8e752e29bba2901ad9f915139345c6ee67184b099d425704d915971ca5c055fc
 die() { echo "error: $*" >&2; exit 1; }
 
-for t in make flex bison patch curl tar xz sha256sum; do
+for t in make flex bison patch curl tar xz sha256sum pkg-config; do
     command -v "$t" > /dev/null 2>&1 || die "$t not found"
 done
-command -v gcc > /dev/null 2>&1 || command -v clang > /dev/null 2>&1 || die "no C compiler (gcc or clang)"
+CC=${CC:-$(command -v gcc > /dev/null 2>&1 && echo gcc || echo clang)}
+command -v "$CC" > /dev/null 2>&1 || die "no C compiler (gcc or clang)"
 if ! command -v x86_64-w64-mingw32-gcc > /dev/null 2>&1; then
     { command -v clang > /dev/null 2>&1 && command -v ld.lld > /dev/null 2>&1; } ||
         die "no compiler for Windows code: install the MinGW-w64 cross compiler, or clang with lld"
 fi
+pkg-config --exists libpulse ||
+    die "no development files of libpulse (Debian and Ubuntu: libpulse-dev; Fedora: pulseaudio-libs-devel; Arch Linux: libpulse)"
 
 if [ -n "${WORK:-}" ]; then
     mkdir -p "$WORK"
@@ -49,13 +60,14 @@ fi
 [ "$(sha256sum "$tarball" | cut -c1-64)" = "$WINE_SRC_SHA" ] || die "SHA-256 mismatch for $tarball"
 
 # a fresh tree, so that the patches meet the files they were made for; the build reaches it as ../src, the path that
-# assert messages keep, so the DLL does not depend on where it was built
+# assert messages keep, so the files do not depend on where they were built
 run="$w/run-$$"
 src="$run/src"
 bld="$run/build"
 mkdir -p "$src" "$bld"
 tar -xJf "$tarball" -C "$src" --strip-components=1
-for p in "$HERE"/staging/*.patch "$HERE/gdiplus-fast.patch" "$HERE/gdiplus-text.patch"; do
+for p in "$HERE"/staging/*.patch "$HERE/gdiplus-fast.patch" "$HERE/gdiplus-text.patch" "$HERE/winmm-clock.patch" \
+    "$HERE/winepulse-clock.patch"; do
     patch -d "$src" -p1 --quiet --forward < "$p" || die "$(basename "$p") does not apply"
 done
 
@@ -64,41 +76,66 @@ cd "$bld"
 # makes its build ID from the whole output, debug information with the build folder included (none is made here).
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1797379200}
 echo "configuring Wine (64-bit Windows code only; log: $bld/configure.log)"
-../src/configure CROSSCFLAGS=-O2 --enable-archs=x86_64 --disable-tests --without-x --without-freetype --without-wayland \
-    --without-vulkan --without-gstreamer --without-pulse --without-alsa --without-oss --without-cups --without-dbus \
-    --without-fontconfig --without-gnutls --without-gphoto --without-gssapi --without-krb5 --without-netapi \
-    --without-opencl --without-pcap --without-pcsclite --without-sane --without-sdl --without-udev --without-usb \
-    --without-v4l2 --without-xcomposite --without-capi --without-inotify --without-ffmpeg > configure.log 2>&1 ||
-    { tail -n 20 configure.log >&2; die "configure failed"; }
-echo "building gdiplus.dll and the Wine tools it needs (log: $bld/make.log)"
-make -j"${JOBS:-$(nproc)}" dlls/gdiplus/x86_64-windows/gdiplus.dll > make.log 2>&1 ||
+../src/configure CC="$CC" CROSSCFLAGS=-O2 --enable-archs=x86_64 --disable-tests --without-x --without-freetype \
+    --without-wayland --without-vulkan --without-gstreamer --with-pulse --without-alsa --without-oss --without-cups \
+    --without-dbus --without-fontconfig --without-gnutls --without-gphoto --without-gssapi --without-krb5 \
+    --without-netapi --without-opencl --without-pcap --without-pcsclite --without-sane --without-sdl --without-udev \
+    --without-usb --without-v4l2 --without-xcomposite --without-capi --without-inotify --without-ffmpeg \
+    > configure.log 2>&1 || { tail -n 20 configure.log >&2; die "configure failed"; }
+grep -q '^PULSE_LIBS = .*-lpulse' Makefile || die "configure did not find libpulse (see $bld/configure.log)"
+echo "building gdiplus.dll, winmm.dll and the Wine tools they need (log: $bld/make.log)"
+make -j"${JOBS:-$(nproc)}" dlls/gdiplus/x86_64-windows/gdiplus.dll dlls/winmm/x86_64-windows/winmm.dll \
+    dlls/ntdll/ntdll.so > make.log 2>&1 || { tail -n 30 make.log >&2; die "make failed"; }
+# winepulse.so alone with older glibc symbols (glibc-compat.h), without C23's redirections (C17), and with
+# libpthread.so.0 among its libraries, as the runner's own has it: a glibc before 2.34 keeps these functions there.
+# Without debug information (-g0 after Wine's -gdwarf-4), whose build folder would change the build ID.
+echo "building winepulse.so (log: $bld/make.log)"
+make -j"${JOBS:-$(nproc)}" CFLAGS="-O2 -g0 -std=gnu17 -include $HERE/glibc-compat.h" \
+    LDFLAGS="-Wl,--no-as-needed -l:libpthread.so.0" dlls/winepulse.drv/winepulse.so >> make.log 2>&1 ||
     { tail -n 30 make.log >&2; die "make failed"; }
 
-dll="$bld/dlls/gdiplus/x86_64-windows/gdiplus.dll"
-if command -v x86_64-w64-mingw32-strip > /dev/null 2>&1; then
-    x86_64-w64-mingw32-strip --strip-debug "$dll"
-elif command -v llvm-strip > /dev/null 2>&1; then
-    llvm-strip --strip-debug "$dll"
+strip_pe() {
+    if command -v x86_64-w64-mingw32-strip > /dev/null 2>&1; then
+        x86_64-w64-mingw32-strip --strip-debug "$1"
+    elif command -v llvm-strip > /dev/null 2>&1; then
+        llvm-strip --strip-debug "$1"
+    fi
+}
+strip_pe dlls/gdiplus/x86_64-windows/gdiplus.dll
+strip_pe dlls/winmm/x86_64-windows/winmm.dll
+if command -v strip > /dev/null 2>&1; then strip --strip-debug dlls/winepulse.drv/winepulse.so
+elif command -v llvm-strip > /dev/null 2>&1; then llvm-strip --strip-debug dlls/winepulse.drv/winepulse.so; fi
+if command -v objdump > /dev/null 2>&1; then
+    newest=$(objdump -T dlls/winepulse.drv/winepulse.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
+    case "$newest" in
+        GLIBC_2.[0-9] | GLIBC_2.[0-9].* | GLIBC_2.1[0-9] | GLIBC_2.1[0-9].* | GLIBC_2.2[0-5] | GLIBC_2.2[0-5].*) ;;
+        *) echo "warning: winepulse.so needs $newest, the runner's own libraries 2.25 at most: see glibc-compat.h" >&2 ;;
+    esac
 fi
-cp -f "$dll" "$OUT.new"
-mv -f "$OUT.new" "$OUT"
+for f in gdiplus/x86_64-windows/gdiplus.dll winmm/x86_64-windows/winmm.dll winepulse.drv/winepulse.so; do
+    cp -f "dlls/$f" "$OUT/${f##*/}.new"
+    mv -f "$OUT/${f##*/}.new" "$OUT/${f##*/}"
+done
 
-if [ -n "$CHECK_EXE$BENCH_EXE" ]; then
+if [ -n "$CHECK_EXE$BENCH_EXE$AVCLOCK_EXE" ]; then
     # with the compiler and the flags of Wine's own Windows code, linked against the import libraries of this build
     arch=x86_64-windows
-    libs="dlls/gdiplus/$arch/libgdiplus.a dlls/gdi32/$arch/libgdi32.a dlls/user32/$arch/libuser32.a"
-    libs="$libs dlls/kernel32/$arch/libkernel32.a dlls/ntdll/$arch/libntdll.a dlls/ucrtbase/$arch/libucrtbase.a"
-    libs="$libs libs/winecrt0/$arch/libwinecrt0.a"
+    lib() { for l in "$@"; do printf 'dlls/%s/%s/lib%s.a ' "$l" "$arch" "$l"; done; }
+    base="$(lib kernel32 ntdll ucrtbase) libs/winecrt0/$arch/libwinecrt0.a"
     if grep -q "^libs/compiler-rt/$arch/libcompiler-rt.a:" Makefile; then
-        libs="$libs libs/compiler-rt/$arch/libcompiler-rt.a"
+        base="$base libs/compiler-rt/$arch/libcompiler-rt.a"
     fi
-    # shellcheck disable=SC2086
-    make -j"${JOBS:-$(nproc)}" $libs >> make.log 2>&1 || { tail -n 30 make.log >&2; die "make failed"; }
     cc=$(sed -n 's/^x86_64_CC = //p' Makefile)
     cflags="$(sed -n 's/^x86_64_EXTRACFLAGS = //p' Makefile) $(sed -n 's/^x86_64_CFLAGS = //p' Makefile)"
-    for prog in gdipdiff:"$CHECK_EXE" gdipbench:"$BENCH_EXE"; do
+    for prog in gdipdiff:"$CHECK_EXE" gdipbench:"$BENCH_EXE" avclock:"$AVCLOCK_EXE"; do
         name=${prog%%:*} exe=${prog#*:}
         [ -n "$exe" ] || continue
+        case $name in
+            avclock) libs="$(lib winmm ole32) $base" ;;
+            *) libs="$(lib gdiplus gdi32 user32) $base" ;;
+        esac
+        # shellcheck disable=SC2086
+        make -j"${JOBS:-$(nproc)}" $libs >> make.log 2>&1 || { tail -n 30 make.log >&2; die "make failed"; }
         echo "building $name.exe (log: $bld/make.log)"
         # shellcheck disable=SC2086
         $cc -c -o $name.o "$HERE/check/$name.c" -Iinclude -I../src/include -I../src/include/msvcrt -D_UCRT $cflags -w \
@@ -113,4 +150,6 @@ if [ -n "$CHECK_EXE$BENCH_EXE" ]; then
 fi
 cd "$w"
 [ -z "${WORK:-}" ] || rm -rf "$run"
-echo "built $OUT ($(stat -c %s "$OUT") bytes, sha256 $(sha256sum "$OUT" | cut -c1-64))"
+for f in gdiplus.dll winmm.dll winepulse.so; do
+    echo "built $OUT/$f ($(stat -c %s "$OUT/$f") bytes, sha256 $(sha256sum "$OUT/$f" | cut -c1-64))"
+done

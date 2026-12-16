@@ -26,7 +26,8 @@ def worker(n, delay):
     time.sleep(60)
 name('Adobe Premiere Pro.exe')
 for n, delay in (('Display Thread', 0.2), ('AR::AudioPrefetch', 2.2), ('ML::PlayModuleT', 0.4),
-                 ('EffectWorker', 1.6), ('ML::PlayWorker', 0.2), ('DispatchQueueWorker', 0.2)):
+                 ('EffectWorker', 1.6), ('ML::PlayWorker', 0.2), ('DispatchQueueWorker', 0.2),
+                 ('audio_client_timer', 1.0), ('winmm_devices', 0.6), ('winmm_other', 0.2)):
     threading.Thread(target=worker, args=(n, delay), daemon=True).start()
 time.sleep(60)
 PY
@@ -54,10 +55,12 @@ while read -r tid n; do
         'ML::PlayModuleT') check "$tid" 'ML::PlayModuleT' -6 ;;
         'Display Thread') check "$tid" 'Display Thread' -7 ;;
         'AR::AudioPrefetch') check "$tid" 'AR::AudioPrefet' -6 ;;
+        'audio_client_timer') check "$tid" 'audio_client_ti' -11 ;;
+        'winmm_devices') check "$tid" 'winmm_devices' -11 ;;
         *) if grep -q "^$tid " "$tmp/log"; then echo "thread hints: FAILED: $n was changed"; fail=1; fi ;;
     esac
 done < "$tmp/tids"
-[ "$(wc -l < "$tmp/log")" = 4 ] || { echo "thread hints: FAILED: wanted 4 lines:"; cat "$tmp/log"; fail=1; }
+[ "$(wc -l < "$tmp/log")" = 6 ] || { echo "thread hints: FAILED: wanted 6 lines:"; cat "$tmp/log"; fail=1; }
 [ "$fail" = 0 ] && echo "thread hints: passed"
 [ "$fail" = 0 ] || exit "$fail"
 # Simulate a playback thread exiting after its workers have passed the

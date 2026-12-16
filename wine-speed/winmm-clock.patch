@@ -1,0 +1,89 @@
+waveOutGetPosition by the audio clock (PremiereNux, wine-speed/). Applies to Wine 11.17 (staging/ does not change this
+file). Wine's winmm tests, with the playback that WINETEST_INTERACTIVE turns on (they check the position before and
+after playing, with pauses and loops), give the same results with it as without it.
+
+waveform.c
+  - WINMM_GetPosition: an output device gives the frames that the clock of its audio client has played (IAudioClock),
+    and no more than it has sent to the audio client. Before, it gave what it had sent, which was ahead of what had
+    played by the buffers queued in the audio client (20 ms with three buffers of 10 ms) and moved in steps of a
+    buffer. Windows gives what has played.
+  - WOD_Open, WOD_PushData, WOD_Reset: keep how much had been sent when the clock of the audio client was last at 0 (a
+    new audio client, one stopped and reset once every buffer was done, a reset).
+  - WINMM_DevicesThreadProc: the thread that hands the buffers of every device to its audio client, and calls back
+    when one is done, runs at time critical priority, as mmdevapi's own sound threads are meant to, and is named
+    winmm_devices.
+
+--- a/dlls/winmm/waveform.c
++++ b/dlls/winmm/waveform.c
+@@ -105,6 +105,9 @@
+     /* stored in frames of sample rate, *not* AC::GetFrequency */
+     UINT64 last_clock_pos;
+ 
++    /* output: played_frames when the audio client's clock was last at 0; the played position is this plus the clock */
++    UINT32 clock_base;
++
+     HANDLE event;
+     CRITICAL_SECTION lock;
+ 
+@@ -1034,6 +1037,8 @@
+         device->loop_counter = 0;
+         device->first = device->last = device->playing = device->loop_start = NULL;
+     }
++    /* a new audio client: its clock starts at what has been sent so far */
++    device->clock_base = device->played_frames;
+ 
+     device->stopped = TRUE;
+     device->last_clock_pos = 0;
+@@ -1484,6 +1489,8 @@
+         device->last_clock_pos = 0;
+         IAudioClient_Stop(device->client);
+         IAudioClient_Reset(device->client);
++        /* every header is done, so all that was sent has played */
++        device->clock_base = device->played_frames;
+         goto exit;
+     }
+ 
+@@ -1845,6 +1852,7 @@
+     device->first = device->last = device->playing = NULL;
+     device->ofs_bytes = 0;
+     device->played_frames = 0;
++    device->clock_base = 0;
+     device->loop_counter = 0;
+     device->last_clock_pos = 0;
+     IAudioClient_Reset(device->client);
+@@ -1898,6 +1906,23 @@
+     sample_rate = device->orig_fmt->nSamplesPerSec;
+     bytes_per_sec = device->orig_fmt->nAvgBytesPerSec;
+ 
++    /* Output: what the device has played, as on Windows, in place of what has been sent to it (that was ahead by
++     * the queued buffers and moved in steps of a buffer). The audio client's clock gives it. */
++    if(device->render && device->clock){
++        UINT64 clock_freq, clock_pos, frames;
++
++        if(SUCCEEDED(IAudioClock_GetFrequency(device->clock, &clock_freq)) && clock_freq &&
++                SUCCEEDED(IAudioClock_GetPosition(device->clock, &clock_pos, NULL))){
++            frames = clock_pos * device->samples_per_sec / clock_freq;
++            if(sample_rate != device->samples_per_sec)
++                frames = frames * sample_rate / device->samples_per_sec;
++            frames += device->clock_base;
++            TRACE("played %s frames by the audio clock, sent %u\n", wine_dbgstr_longlong(frames), played_frames);
++            if(frames < played_frames)
++                played_frames = frames;
++        }
++    }
++
+     LeaveCriticalSection(&device->lock);
+ 
+     return WINMM_FramesToMMTime(time, played_frames, sample_rate, bytes_per_sec);
+@@ -2281,6 +2306,11 @@
+     HANDLE evt = arg;
+     HRESULT hr;
+ 
++    /* This thread moves the sound of every waveOut device into its audio client and calls back when a buffer is
++     * done: give it the priority of mmdevapi's own audio threads, and a name that shows in Linux (winmm_devices). */
++    SetThreadDescription(GetCurrentThread(), L"winmm_devices");
++    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
++
+     hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+     if(FAILED(hr)){
+         WARN("CoInitializeEx failed: %08lx\n", hr);

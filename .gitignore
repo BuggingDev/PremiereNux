@@ -1,8 +1,10 @@
-# build output (the shipped shim and wine-speed's gdiplus.dll are the exceptions)
+# build output (the shipped shim and wine-speed's gdiplus.dll, winmm.dll and winepulse.so are the exceptions)
 *.dll
 !winrt-json/premierenux_json.dll
 !wine-speed/gdiplus.dll
+!wine-speed/winmm.dll
 *.exe
 *.o
 *.so
+!wine-speed/winepulse.so
 /media-view/media-view
