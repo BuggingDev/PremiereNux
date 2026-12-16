@@ -3,20 +3,21 @@
 # Copyright (C) 2026 PremiereNux contributors
 # One-command installer: asks first (where the Windows files are), shows the plan, then installs without further input:
 # system packages, Wine runner (with the faster drawing of wine-speed/), GPU driver parts, Wine prefix, DXVK,
-# vkd3d-proton, the JSON shim, the drop library and Premiere Pro 2024 or 2026. Safe to run again: finished parts are
-# skipped. Parts of the procedure (Wine runner, dzn, DXVK, vkd3d-proton, nvidia-libs, the package tables) are those of
-# NuxFX's installer (Copyright (C) 2026 NuxFX contributors, GPL-3.0-or-later).
+# vkd3d-proton, the JSON shim, the drop library and Premiere Pro 2024, 2026 or 2027. Safe to run again: finished parts
+# are skipped. Parts of the procedure (Wine runner, dzn, DXVK, vkd3d-proton, nvidia-libs, the package tables) are those
+# of NuxFX's installer (Copyright (C) 2026 NuxFX contributors, GPL-3.0-or-later).
 #
 #   ./install.sh [options]
 #     -y, --yes              take every default (needs Windows files it can find, or --windows / --premiere-dir)
 #     --setup PATH           run Set-up.exe from a file or extracted media directory with system Wine
 #     --windows DIR          root of a Windows installation: a mounted Windows partition, or a folder that has its layout
 #                            (Program Files/Adobe/..., Program Files (x86)/..., Windows/System32/...)
-#     --premiere-dir DIR     the "Adobe Premiere Pro 2024" (or 2026) folder alone (has Adobe Premiere Pro.exe)
+#     --premiere-dir DIR     the "Adobe Premiere Pro 2027" (or 2026, 2024) folder alone (has Adobe Premiere Pro.exe)
 #     --home DIR             install folder (default ~/.local/share/premierenux)
 #     --no-packages          do not install system packages
 #     --cuda                 install the CUDA bridge (nvidia-libs) and let Premiere use it; off by default (see README)
 #     --no-webview           do not copy the Microsoft Edge WebView2 runtime (the Home screen panels need it)
+#     --no-desktop-icon      do not put a shortcut to Premiere on the desktop (the menu entry is made anyway)
 #     --no-dzn               do not install dzn and Mesa's OpenGL driver (default when /dev/dxg is missing)
 #     --build-shim           build the JSON shim from winrt-json/ instead of using the shipped one (needs mingw-w64)
 #     --build-gdiplus        build gdiplus.dll from wine-speed/ in place of the shipped one (downloads Wine's source)
@@ -28,6 +29,7 @@ set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 YES=0; DRY=0; FORCE=0; PACKAGES=1; CUDA=0; WEBVIEW=1; DZN=auto; BUILD_SHIM=0; BUILD_GDIPLUS=0; STOCK_WINE=0
+DESKTOP_ICON=1
 OPT_SETUP=""; OPT_HOME=""; OPT_WIN=""; OPT_PP=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -41,13 +43,14 @@ while [ $# -gt 0 ]; do
         --no-packages) PACKAGES=0 ;;
         --cuda) CUDA=1 ;;
         --no-webview) WEBVIEW=0 ;;
+        --no-desktop-icon) DESKTOP_ICON=0 ;;
         --no-dzn) DZN=0 ;;
         --build-shim) BUILD_SHIM=1 ;;
         --build-gdiplus) BUILD_GDIPLUS=1 ;;
         --stock-wine) STOCK_WINE=1 ;;
         --force) FORCE=1 ;;
         --dry-run) DRY=1 ;;
-        -h|--help) sed -n '10,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '10,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -80,7 +83,7 @@ SHIM_SHA=9beafdb145d4ff27de9624cef9dccf98fddc8a164f451a9c88ae7114723c84af
 # wine-speed/: gdiplus.dll and win32u.so as the runner above has them, wine-speed/gdiplus.dll as wine-speed/build.sh
 # builds it (it prints the hash), and win32u.so after scripts/font_cache.py (64 unused fonts)
 GDIPLUS_STOCK_SHA=24e93266ecd45c576931f6f363446f651f00b562019d17ab98323478068ab7bd
-GDIPLUS_SHA=b6a8c52cb0d42ac580c0b2eb15920f9fbe598fbf3859389404002d940a648e2e
+GDIPLUS_SHA=0aa007b818ce778fe3172525435e6a73887297508e256c54e018624a9864ce90
 WIN32U_STOCK_SHA=3938b040e1db56a760bddcb185083ea1912c2ad11a5f60a779081fb4b7f748f1
 WIN32U_FAST_SHA=c522bc34d50d77292340b832ad9a72adb77433d886165dcc174374b7a6092628
 
@@ -129,7 +132,7 @@ fi
 # ---------- questions ----------
 
 head1 "1. Windows files"
-say "  Premiere Pro (2024 or 2026) and a few Adobe and Microsoft components are taken from a Windows installation (not downloaded)."
+say "  Premiere Pro (2024, 2026 or 2027) and a few Adobe and Microsoft components are taken from a Windows installation (not downloaded)."
 WIN=${OPT_WIN%/}
 PP_SRC=""
 if [ -n "$OPT_PP" ]; then
@@ -148,10 +151,14 @@ else
     done
     if [ ${#CANDS[@]} -gt 0 ]; then
         say "  Found:"
-        i=1; DEF=1
+        # the newest version is the default: the launcher writes the settings that 26 (2026) and 27 (2027) need
+        i=1; DEF=1; DEF_V=""
         for d in "${CANDS[@]}"; do
-            say "    $i) $d  (version $(pp_version_of "$d"))"
-            case "$d" in *"Pro 2024") DEF=$i ;; esac
+            v=$(pp_version_of "$d")
+            say "    $i) $d  (version ${v:-unknown})"
+            if [ -n "$v" ] && { [ -z "$DEF_V" ] || [ "$(printf '%s\n%s\n' "$DEF_V" "$v" | sort -V | tail -n 1)" = "$v" ]; }; then
+                DEF=$i; DEF_V=$v
+            fi
             i=$((i + 1))
         done
         if [ "$YES" = 1 ] || [ ${#CANDS[@]} -eq 1 ]; then sel=$DEF; else read -r -p "  Choose [$DEF] " sel < /dev/tty || die "no terminal (use --windows or --premiere-dir)"; fi
@@ -171,10 +178,18 @@ fi
 [ -f "$PP_SRC/Adobe Premiere Pro.exe" ] || die "Adobe Premiere Pro.exe not found in: ${PP_SRC:-(none)}"
 PP_V=$(pp_version_of "$PP_SRC")
 good "Premiere Pro folder: $PP_SRC (version ${PP_V:-unknown})"
-case "$PP_V" in 24.4.*|26.0*) ;; *) note "only 24.4.1 and 26.0 were tested; other versions may not start" ;; esac
-# The folder keeps its name in the prefix: Premiere's AMT data holds the path (C:\Program Files\Adobe\Adobe Premiere Pro 2026\AMT\...).
+case "$PP_V" in 24.4.*|25.*|26.*|27.*) ;; *) note "PremiereNux knows Premiere Pro 24.4, 25, 26 and 27; version ${PP_V:-unknown} may not start" ;; esac
+PP_MAJOR=$(printf '%s' "$PP_V" | cut -d. -f1)
+case "$PP_MAJOR" in ''|*[!0-9]*) PP_MAJOR=0 ;; esac
+# The folder keeps its name in the prefix: Premiere's AMT data holds the path
+# (C:\Program Files\Adobe\Adobe Premiere Pro 2027\AMT\...). A folder with another name gets the one that Adobe's
+# installer gives this version (27 is 2027).
 PP_NAME=$(basename "$PP_SRC")
-case "$PP_NAME" in "Adobe Premiere Pro"*) PP_DIR="$(dirname "$PP_DIR")/$PP_NAME" ;; *) PP_NAME="Adobe Premiere Pro 2024" ;; esac
+case "$PP_NAME" in
+    "Adobe Premiere Pro"*) ;;
+    *) if [ "$PP_MAJOR" -ge 22 ]; then PP_NAME="Adobe Premiere Pro 20$PP_MAJOR"; else PP_NAME="Adobe Premiere Pro 2024"; fi ;;
+esac
+PP_DIR="$(dirname "$PP_DIR")/$PP_NAME"
 
 # where the other components come from (a Windows root), and where they go (inside the prefix)
 PFX="$WINEPREFIX/drive_c"
@@ -200,16 +215,32 @@ if [ "$WEBVIEW" = 1 ]; then comp_state "Microsoft Edge WebView2 runtime ${WV_SRC
 comp_state "msxml3.dll and msxml3r.dll (Premiere's start needs the native ones)" "$([ "$(f "$MSXML_SRC/System32/msxml3.dll")$(f "$MSXML_SRC/System32/msxml3r.dll")" = 11 ] && echo 1 || echo 0)" "$(f "$PFX/windows/system32/msxml3r.dll")"
 [ "$WEBVIEW" = 1 ] || WV_SRC=""
 # The Object Mask tool (AI) of Premiere Pro 25 and newer loads its models from a folder of the Windows installation,
-# "Common Files/Adobe/Premiere Pro/<major.minor>/<module id>/ObjectMask" (380 MB); without it the tool does nothing.
-PP_MAJOR=$(printf '%s' "$PP_V" | cut -d. -f1)
-case "$PP_MAJOR" in ''|*[!0-9]*) PP_MAJOR=0 ;; esac
-ML_REL="Program Files/Common Files/Adobe/Premiere Pro/$(printf '%s' "$PP_V" | cut -d. -f1,2)"
-ML_DST="$PFX/$ML_REL"
-ML_SRC=""; ML_ID=""
-if [ "$PP_MAJOR" -ge 25 ] && [ -n "$WIN" ]; then
-    ML_SRC=$(ls -d "$WIN/$ML_REL"/*/ObjectMask 2> /dev/null | head -n 1)
-    [ -n "$ML_SRC" ] && ML_ID=$(basename "$(dirname "$ML_SRC")")
+# "Common Files/Adobe/Premiere Pro/<major.minor>/<module id>/ObjectMask" (380 MB with 26, 870 MB with 27); without it
+# the tool does nothing. The folder is named after the version (27.0 for 27.0.1); an update within the year can keep the
+# folder of the first release, so <major.minor> is looked for first, then any <major>.*. The folder in the prefix gets
+# the same name.
+ML_BASE="Program Files/Common Files/Adobe/Premiere Pro"
+ml_find() { # ROOT: prints the first <id>/ObjectMask folder of this Premiere's major version under ROOT/ML_BASE
+    local d
+    for d in "$1/$ML_BASE/$(printf '%s' "$PP_V" | cut -d. -f1,2)"/*/ObjectMask "$1/$ML_BASE/$PP_MAJOR".*/*/ObjectMask; do
+        [ -d "$d" ] && { printf '%s\n' "$d"; return 0; }
+    done
+    return 1
+}
+ML_SRC=""; ML_ID=""; ML_HAVE=""
+if [ "$PP_MAJOR" -ge 25 ]; then
+    [ -n "$WIN" ] && ML_SRC=$(ml_find "$WIN")
+    ML_HAVE=$(ml_find "$PFX")
 fi
+if [ -n "$ML_SRC" ]; then
+    ML_ID=$(basename "$(dirname "$ML_SRC")")
+    ML_REL="$ML_BASE/$(basename "$(dirname "$(dirname "$ML_SRC")")")"
+elif [ -n "$ML_HAVE" ]; then
+    ML_REL=${ML_HAVE#"$PFX/"}; ML_REL=${ML_REL%/*/ObjectMask}
+else
+    ML_REL="$ML_BASE/$(printf '%s' "$PP_V" | cut -d. -f1,2)"
+fi
+ML_DST="$PFX/$ML_REL"
 if [ "$PP_MAJOR" -ge 25 ]; then
     if [ -n "$ML_SRC" ]; then good "Object Mask models (the AI tool)"
     elif compgen -G "$ML_DST/*/ObjectMask" > /dev/null; then good "Object Mask models (already in the prefix)"
@@ -230,20 +261,60 @@ MAPS=$(cat /proc/sys/vm/max_map_count 2> /dev/null || echo 0)
 RAISE_MAPS=0
 if [ "$PACKAGES" = 1 ] && [ "$MAPS" -lt 1048576 ] 2> /dev/null; then RAISE_MAPS=1; fi
 
+# Wine waits on events, mutexes and semaphores in the kernel when it can open /dev/ntsync (Linux 6.14 and newer, module
+# ntsync); without it each wait is a round trip to the wineserver. Many distributions build the module but load it only
+# when asked: it is loaded now and at every boot.
+NTSYNC_CONF=/etc/modules-load.d/premierenux-ntsync.conf
+LOAD_NTSYNC=0
+if [ "$PACKAGES" = 1 ] && modinfo -F filename ntsync 2> /dev/null | grep -q '\.ko'; then
+    if [ ! -e /dev/ntsync ] || ! grep -qsx ntsync /etc/modules-load.d/*.conf /run/modules-load.d/*.conf \
+        /usr/local/lib/modules-load.d/*.conf /usr/lib/modules-load.d/*.conf; then LOAD_NTSYNC=1; fi
+fi
+ntsync_plan() {
+    if [ "$LOAD_NTSYNC" = 1 ]; then echo "module ntsync loaded, now and at each boot (sudo, $NTSYNC_CONF)"
+    elif [ -e /dev/ntsync ]; then echo "/dev/ntsync is there: Wine waits in the kernel"
+    elif modinfo ntsync > /dev/null 2>&1; then echo "module ntsync not loaded (--no-packages): Wine waits through the wineserver"
+    else echo "not in this kernel (Linux 6.14 and newer have it): Wine waits through the wineserver"; fi
+}
+# Wine gives a thread the nice value of its Windows priority (time-critical: the lowest one allowed) only when the user
+# may lower nice values (RLIMIT_NICE above 20); most distributions allow none, and then Premiere's audio and playback
+# threads count no more than its background work. A limit of -11, the one of Arch Linux's "realtime" group, takes effect
+# at the next login.
+NICE_CONF=/etc/security/limits.d/99-premierenux.conf
+NICE_HARD=$(ulimit -H -e 2> /dev/null || echo 0)
+case "$NICE_HARD" in unlimited) NICE_HARD=40 ;; ''|*[!0-9]*) NICE_HARD=0 ;; esac
+SET_NICE=0
+if [ "$PACKAGES" = 1 ] && [ "$NICE_HARD" -le 20 ] && [ -d /etc/security/limits.d ] && [ ! -f "$NICE_CONF" ]; then SET_NICE=1; fi
+nice_plan() {
+    if [ "$SET_NICE" = 1 ]; then echo "nice down to -11 for $(id -un), from the next login (sudo, $NICE_CONF)"
+    elif [ "$NICE_HARD" -gt 20 ]; then echo "Wine sets nice values from Windows priorities (down to $((20 - NICE_HARD)))"
+    elif [ -f "$NICE_CONF" ]; then echo "$NICE_CONF is there: from the next login"
+    else echo "left alone: Premiere's threads all run at the same nice value"; fi
+}
+
 # ---------- plan ----------
 
+# the desktop folder for the shortcut (empty: none, or --no-desktop-icon)
+DESK=""; DESK_DONE=""
+[ "$DESKTOP_ICON" = 1 ] && DESK=$(prnux_desktop_dir)
+if [ -n "$DESK" ]; then DESK_PLAN="$DESK/premierenux.desktop"
+elif [ "$DESKTOP_ICON" = 0 ]; then DESK_PLAN="skipped (--no-desktop-icon)"
+else DESK_PLAN="skipped: no desktop folder (XDG_DESKTOP_DIR)"; fi
 head1 "Plan"
 say "  Install folder    $PRNUX_HOME"
 say "  Premiere Pro      $PP_SRC  ($(du -sh "$PP_SRC" 2> /dev/null | cut -f1))"
 say "  System packages   $([ "$PACKAGES" = 1 ] && echo "Wine libraries, fonts, python3, a C compiler (sudo)" || echo skipped)"
 say "  Memory mappings   vm.max_map_count $MAPS$([ "$RAISE_MAPS" = 1 ] && echo ", raised to 1048576 (sudo, /etc/sysctl.d/99-premierenux.conf)" || echo ", left alone")"
+say "  NTSync            $(ntsync_plan)"
+say "  Thread priority   $(nice_plan)"
 say "  Wine runner       $WINE_VER (Wine TkG staging, checked by SHA-256)"
-say "  Faster drawing    $([ "$STOCK_WINE" = 1 ] && echo "off: the runner's own gdiplus.dll and font cache (--stock-wine)" || echo "wine-speed/: gdiplus.dll with a speed patch$([ "$BUILD_GDIPLUS" = 1 ] && echo ", built here"), font cache of 64")"
+say "  Faster drawing    $([ "$STOCK_WINE" = 1 ] && echo "off: the runner's own gdiplus.dll and font cache (--stock-wine)" || echo "wine-speed/: gdiplus.dll with speed patches$([ "$BUILD_GDIPLUS" = 1 ] && echo ", built here"), font cache of 64")"
 say "  dzn + OpenGL      $([ "$DZN" = 1 ] && echo "Mesa 25.2.8 prebuilt packages of NuxFX" || echo skipped)"
 say "  DXVK / vkd3d      3.0.1 / 3.0.1"
 say "  CUDA bridge       $([ "$CUDA" = 1 ] && echo "nvidia-libs 1.0.2" || echo "off (Premiere renders in software; --cuda for its CUDA renderer on an NVIDIA GPU)")"
 say "  WinRT JSON shim   winrt-json/ (Premiere needs IMap<HSTRING, IJsonValue> on JsonObject)"
 say "  Drop library      x11-drop/, built here (a dialog opened for dropped files takes no input without it)"
+say "  Desktop shortcut  $DESK_PLAN"
 [ "$PP_MAJOR" -ge 25 ] && say "  Object Mask       $([ -n "$ML_SRC" ] && echo "models from $ML_SRC ($(du -sh "$ML_SRC" 2> /dev/null | cut -f1))" || echo "models not found in the Windows files")"
 [ "$DRY" = 1 ] && { say; say "dry run: nothing changed"; exit 0; }
 # the wineserver of a running Premiere would keep "waiting for the wineserver" below from ever finishing
@@ -355,6 +426,13 @@ fi
 if [ "$RAISE_MAPS" = 1 ]; then
     soft "raising vm.max_map_count" sudo sh -c "mkdir -p /etc/sysctl.d && echo 'vm.max_map_count=1048576' > /etc/sysctl.d/99-premierenux.conf && sysctl -w vm.max_map_count=1048576"
 fi
+if [ "$LOAD_NTSYNC" = 1 ]; then
+    soft "loading the ntsync module, now and at each boot" sudo sh -c "mkdir -p /etc/modules-load.d && echo ntsync > $NTSYNC_CONF && modprobe ntsync"
+fi
+if [ "$SET_NICE" = 1 ]; then
+    soft "letting Wine use thread priorities (nice down to -11, from the next login)" \
+        sudo sh -c "printf '# PremiereNux: Wine sets nice values from Windows thread priorities\n%s - nice -11\n' '$(id -un)' > $NICE_CONF"
+fi
 
 step "Wine runner"
 RUNNER_V=""
@@ -377,8 +455,8 @@ fi
 
 step "Faster drawing (wine-speed/)"
 # Premiere draws its interface through gdiplus, on one thread that also handles the input: Wine's gdiplus with the speed
-# patch of wine-speed/, and win32u.so keeping 64 unused fonts in place of 10, take away 43% of that thread's work
-# during playback (README, "Speed"). Only the installer's own runner changes, only files known by their SHA-256, and
+# patch of wine-speed/, and win32u.so keeping 64 unused fonts in place of 10, take away two thirds of that thread's
+# work during playback (README, "Speed"). Only the installer's own runner changes, only files known by their SHA-256, and
 # the runner's own files stay in backups/runner-stock (--stock-wine puts them back).
 RT_LIB="$PRNUX_HOME/runner/lib/wine"
 GDIP="$RT_LIB/x86_64-windows/gdiplus.dll"
@@ -490,7 +568,7 @@ for kv in "PRNUX_HOME=$PRNUX_HOME" "WINE_BIN_DIR=$WINE_BIN_DIR" "WINEPREFIX=$WIN
     printf '%s\n' "$kv" >> "$PRNUX_CONFIG"
 done
 # With the CUDA bridge visible Premiere picks its CUDA renderer. Its Program monitor stays blank (white or black) on the
-# DirectX display path, which the launcher turns off for Premiere Pro 2026 (scripts/premiere_settings.py).
+# DirectX display path, which the launcher turns off for Premiere Pro 25 and newer (scripts/premiere_settings.py).
 sed -i '/^PRNUX_DISABLE_CUDA=/d' "$PRNUX_CONFIG"
 [ "$CUDA" = 1 ] || echo "PRNUX_DISABLE_CUDA=1" >> "$PRNUX_CONFIG"
 
@@ -686,6 +764,22 @@ Exec=/usr/bin/env PRNUX_DISABLE_CUDA=1 "$PRNUX_HOME/scripts/launch_premiere.sh"
 EOF
 if have update-desktop-database; then update-desktop-database -q "$APPS" 2> /dev/null || true; fi
 good "menu entry: $APPS/premierenux.desktop (it also opens .prproj files)"
+# The same entry on the desktop. KDE and most file managers start a desktop file from there only when it is executable;
+# GNOME's desktop icons and Xfce also want it marked as trusted (gio metadata, ignored where gvfs does not run).
+if [ -n "$DESK" ]; then
+    ICON="$DESK/premierenux.desktop"
+    if install -m 755 "$APPS/premierenux.desktop" "$ICON"; then
+        if have gio; then
+            gio set "$ICON" metadata::trusted true > /dev/null 2>&1 || true
+            sum=$(sha256sum "$ICON" | cut -c1-64)
+            gio set -t string "$ICON" metadata::xfce-exe-checksum "$sum" > /dev/null 2>&1 || true
+        fi
+        good "desktop shortcut: $ICON"
+        DESK_DONE=1
+    else
+        note "could not write the desktop shortcut $ICON"
+    fi
+fi
 
 step "Drop library"
 # Wine's X11 driver hands dropped files to Premiere inside its handler of the drop message; a dialog that Premiere opens
@@ -720,10 +814,13 @@ CHK_DESC="JSON shim in the prefix"; chk test -f "$SYS32/premierenux_json.dll"
 CHK_DESC="Adobe Desktop Common in the prefix"; chk test -d "$ADC64_DST/NGL"
 [ "$PP_MAJOR" -ge 25 ] && { CHK_DESC="Object Mask models in the prefix"; chk bash -c 'compgen -G "$1" > /dev/null' _ "$ML_DST/*/ObjectMask"; }
 CHK_DESC="fonts visible to Wine (fc-list)"; chk sh -c '[ "$(fc-list | wc -l)" -gt 100 ]'
+if [ -r /dev/ntsync ]; then good "NTSync: Wine waits in the kernel (/dev/ntsync)"
+elif [ "$LOAD_NTSYNC" = 1 ]; then note "NTSync: the ntsync module did not load ($LOG), so Wine waits through the wineserver"
+else note "NTSync: $(ntsync_plan)"; fi
 
 ELAPSED=$(( $(date +%s) - T0 ))
 if [ "$ELAPSED" -lt 90 ]; then head1 "Done in $ELAPSED s"; else head1 "Done in $(( (ELAPSED + 30) / 60 )) min"; fi
-say "  Start:      $PRNUX_HOME/scripts/launch_premiere.sh   (or the \"$PP_NAME\" menu entry)"
+say "  Start:      $PRNUX_HOME/scripts/launch_premiere.sh   (or the \"$PP_NAME\" menu entry${DESK_DONE:+ or desktop shortcut})"
 say "  Problems:   $PRNUX_HOME/scripts/doctor.sh   (prints what a bug report needs)"
 say "  Remove:     $PRNUX_HOME/scripts/uninstall.sh"
 say "  Log:        $LOG"

@@ -531,6 +531,25 @@ static int check_pixels(int rounds)
         new_alpha_blend_bmp_pixels(&gb, x, y, src, w, h, stride, fmt);
         new_bitmap_scanline_span_fill(&bb, (const DWORD *)src, sx0 - 3, sx0, sx1, sy, mode);
         fast_calls += pixel_calls;
+
+        /* spans of one colour, as a solid brush fills them: bitmap_span_fill_color, which blends again only where the
+         * pixel under it changes, against the original with a row of that colour */
+        if (format != PixelFormat24bppRGB)
+        {
+            DWORD row[64], last_dst = 0, last_result = 0;
+            BOOL have_last = FALSE;
+            ARGB color = ((uint32_t *)src)[rndi(0, 64 * 64 - 1)];
+            int k, spans = rndi(1, 6);
+
+            for (i = 0; i < 64; i++) row[i] = color;
+            for (k = 0; k < spans; k++)
+            {
+                int y2 = rndi(-3, BH + 2), x0 = rndi(-10, BW + 5), x1 = x0 + rndi(0, 60);
+
+                old_bitmap_scanline_span_fill(&ba, row, x0, x0, x1, y2, mode);
+                bitmap_span_fill_color(&bb, color, x0, x1, y2, mode, &last_dst, &last_result, &have_last);
+            }
+        }
         if (memcmp(a, b, BW * 4 * BH))
         {
             printf("round %d: format %#x, source %#x, mode %d, rect %d,%d %dx%d: pixels differ\n", r, format, fmt,

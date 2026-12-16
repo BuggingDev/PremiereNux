@@ -9,7 +9,7 @@
 # (~/.config/premierenux/premierenux.conf, KEY=value lines), else from the defaults below.
 
 PRNUX_CONFIG="${PRNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/premierenux/premierenux.conf}"
-PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_DISABLE_CUDA PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN"
+PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_DISABLE_CUDA PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_THREAD_HINTS PRNUX_LOCALE_FIX PRNUX_START_PROJECT"
 if [ -f "$PRNUX_CONFIG" ]; then
     while IFS= read -r _line || [ -n "$_line" ]; do
         _line=${_line%$'\r'}
@@ -27,7 +27,14 @@ PRNUX_SCRIPTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PRNUX_HOME="${PRNUX_HOME:-$HOME/.local/share/premierenux}"
 WINE_BIN_DIR="${WINE_BIN_DIR:-$PRNUX_HOME/runner/bin}"
 WINEPREFIX="${WINEPREFIX:-$PRNUX_HOME/wineprefix}"
-PP_DIR="${PP_DIR:-$WINEPREFIX/drive_c/Program Files/Adobe/Adobe Premiere Pro 2024}"
+# Premiere's folder in the prefix: as the config file has it (install.sh writes it), else the newest one there
+if [ -z "${PP_DIR:-}" ]; then
+    for _d in "$WINEPREFIX/drive_c/Program Files/Adobe"/Adobe\ Premiere\ Pro\ 20*; do
+        [ -f "$_d/Adobe Premiere Pro.exe" ] && PP_DIR=$_d
+    done
+    PP_DIR="${PP_DIR:-$WINEPREFIX/drive_c/Program Files/Adobe/Adobe Premiere Pro 2027}"
+    unset _d
+fi
 DZN_PREFIX="${DZN_PREFIX:-$PRNUX_HOME/dzn}"
 PRNUX_GL_PREFIX="${PRNUX_GL_PREFIX:-$PRNUX_HOME/mesa-gl}"
 PRNUX_LOG_DIR="${PRNUX_LOG_DIR:-$PRNUX_HOME/logs}"
@@ -135,18 +142,57 @@ prnux_prefix_pids() {
     done
 }
 
+# Premiere 2026 stopped with MissingFonts during start under tr_TR and started under en_US.UTF-8, so the launcher gives
+# it en_US.UTF-8 when the desktop's locale is tr_TR and en_US.UTF-8 is installed (PRNUX_LOCALE_FIX=0: never). Wine takes
+# the Windows locale and the ANSI code page from LC_CTYPE: 1252 then, which has no İ ı Ş ş Ğ ğ, so a program that opens
+# a file by its ANSI name cannot reach a path with one of them; Unicode names reach every path. Prints the locale for
+# Premiere, nothing when the desktop's one stays.
+prnux_locale_fix() {
+    [ "${PRNUX_LOCALE_FIX:-1}" = 1 ] || return 0
+    case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+        tr_TR*) locale -a 2> /dev/null | grep -Eqix 'en_US\.utf-?8' && echo en_US.UTF-8 ;;
+    esac
+    return 0
+}
+
+# The desktop folder (XDG_DESKTOP_DIR of user-dirs.dirs: ~/Desktop, or its translation such as ~/Masaüstü); nothing
+# when there is none, or when it is the home folder itself
+prnux_desktop_dir() {
+    local d="" conf="${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs"
+    if command -v xdg-user-dir > /dev/null 2>&1; then
+        d=$(xdg-user-dir DESKTOP 2> /dev/null)
+    elif [ -f "$conf" ]; then
+        d=$(sed -n 's/^XDG_DESKTOP_DIR="\(.*\)"$/\1/p' "$conf" | tail -n 1)
+        case "$d" in '$HOME'*) d="$HOME${d#'$HOME'}" ;; esac
+    fi
+    [ -n "$d" ] || d="$HOME/Desktop"
+    case "${d%/}" in "${HOME%/}" | "") return 0 ;; esac
+    [ -d "$d" ] && printf '%s\n' "${d%/}"
+    return 0
+}
+
 # ---------- audio ----------
 
 # Premiere stops at a modal box "No output device is available" (its main window is dead until the box is answered) when Wine
 # finds no sound output. Wine talks to a PulseAudio-protocol server (PulseAudio, or PipeWire's pipewire-pulse) or to ALSA.
 # A server whose socket exists but does not answer is as bad as none, hence the time limit.
 
-# prnux_pulse_probe SERVER: success when that server answers within 4 s and has an output. SERVER "" is libpulse's own search
-# (PULSE_SERVER, the X11 property, client.conf, the default socket). The environment keeps SERVER on success.
+# prnux_pulse_probe SERVER: require an output, with a timeout on each query. SERVER "" uses libpulse's default
+# search. Reuse the replies for the log so that startup never opens extra, unbounded connections to the server.
 prnux_pulse_probe() {
     if [ -n "$1" ]; then export PULSE_SERVER="$1"; else unset PULSE_SERVER; fi
-    timeout 4 pactl info > /dev/null 2>&1 || return 1
-    [ -n "$(timeout 4 pactl list short sinks 2> /dev/null)" ]
+    local info sinks line name=PulseAudio count=0
+    info=$(LC_ALL=C timeout 4 pactl info 2> /dev/null) || return 1
+    sinks=$(timeout 4 pactl list short sinks 2> /dev/null) || return 1
+    [ -n "$sinks" ] || return 1
+    while IFS= read -r line; do
+        case "$line" in "Server Name: "*) name=${line#Server Name: }; break ;; esac
+    done <<< "$info"
+    while IFS= read -r line; do
+        [ -z "$line" ] || count=$((count + 1))
+    done <<< "$sinks"
+    [ "$count" -gt 0 ] || return 1
+    PRNUX_AUDIO_INFO="$name, $count output(s), server ${1:-by default}"
 }
 
 # prnux_audio_setup: looks for a sound server that answers and leaves PULSE_SERVER pointing at it (unset for libpulse's
@@ -165,7 +211,6 @@ prnux_audio_setup() {
         case "$cand" in unix:*) [ -S "${cand#unix:}" ] || continue ;; esac
         if prnux_pulse_probe "$cand"; then
             PRNUX_AUDIO=ok
-            PRNUX_AUDIO_INFO="$(pactl info 2> /dev/null | sed -n 's/^Server Name: //p' | head -n 1), $(pactl list short sinks 2> /dev/null | wc -l) output(s), server ${cand:-by default}"
             return 0
         fi
     done

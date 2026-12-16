@@ -7,13 +7,15 @@
 # them alone, PRNUX_SCR_DIALOG=1 keeps the System Compatibility Report at start). Beside Premiere premiere_panels.py
 # moves empty popup windows out of the way (PRNUX_PANEL_FIX=0 turns that off). Wine loads premierenux_drop.so, which lets a
 # dialog that Premiere opens for dropped files take clicks and keys (PRNUX_DROP_FIX=0 leaves it out). Premiere runs in a
-# systemd scope of its own that comes first for CPU and disk time and keeps it in memory (PRNUX_PRIORITY=0 leaves it out).
+# systemd scope of its own that comes first for CPU and disk time and keeps it in memory (PRNUX_PRIORITY=0 leaves it
+# out), and premiere_latency.py gives its interface, playback, display and audio threads a short time slice (PRNUX_THREAD_HINTS=0
+# leaves that out). PRNUX_AUDIO_LATENCY=MS asks the sound server for a buffer of MS milliseconds (as PULSE_LATENCY_MSEC
+# does). Under a tr_TR locale Premiere runs with en_US.UTF-8 (PRNUX_LOCALE_FIX=0 keeps tr_TR).
 #
-#   launch_premiere.sh [SECONDS] [--ext-location DIR]... [FILE...]
+#   launch_premiere.sh [SECONDS] [--home | FILE...]
 #
 # SECONDS stops Premiere after that many seconds (default 0: no limit). FILE is a project (or media) for Premiere to
-# open, as the menu entry passes a .prproj that is opened from the file manager. --ext-location DIR (repeatable) links
-# plug-ins, CEP extensions and their data from DIR (a Windows root or a folder in it) into the prefix; the links stay.
+# open, as the menu entry passes a .prproj that is opened from the file manager.
 set -u
 # DXVK: a queue of one frame, no wait for the vertical blank, and Direct3D names the NVIDIA GPU as what it is (DXVK can
 # report it as an AMD one). A DXVK_CONFIG from the environment replaces this.
@@ -21,53 +23,54 @@ export DXVK_CONFIG="${DXVK_CONFIG:-dxgi.maxFrameLatency = 1; dxgi.syncInterval =
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/common.sh"
 SECS=0
-POS=0
-EXT_LOCATIONS=()
-FILES=()
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --ext-location)
-            if [ $# -lt 2 ] || [ -z "$2" ]; then echo "--ext-location needs a folder" >&2; exit 2; fi
-            EXT_LOCATIONS+=("$2"); shift 2 ;;
-        --ext-location=*)
-            loc=${1#*=}
-            if [ -z "$loc" ]; then echo "--ext-location needs a folder" >&2; exit 2; fi
-            EXT_LOCATIONS+=("$loc"); shift ;;
-        *)
-            # the first positional argument is SECONDS when it is a number; the rest are files
-            if [ "$POS" = 0 ] && case "$1" in '' | *[!0-9]*) false ;; *) true ;; esac; then
-                SECS=$1
-            elif path=$(realpath -e -- "$1" 2> /dev/null); then
-                # Wine's drive Z: is the Linux root, so /a/b.prproj is Z:\a\b.prproj
-                FILES+=("Z:${path//\//\\}")
-            else
-                echo "not found: $1" >&2
-            fi
-            POS=$((POS + 1)); shift ;;
+case "${1:-}" in
+    '' | *[!0-9]*) ;;
+    *) SECS=$1; shift ;;
+esac
+# A local project goes straight to the editing workspace, skipping the Home screen. An explicit file wins.
+# Never turn a missing path or a timed diagnostic run into an implicit project open.
+if [ "$#" = 1 ] && [ "$1" = --home ]; then
+    shift
+elif [ "$#" = 0 ] && [ "$SECS" = 0 ]; then
+    case "${PRNUX_START_PROJECT:-}" in
+        /*.[pP][rR][pP][rR][oO][jJ])
+            if [ -f "$PRNUX_START_PROJECT" ] && [ -r "$PRNUX_START_PROJECT" ]; then
+                set -- "$PRNUX_START_PROJECT"
+            fi ;;
     esac
+fi
+# Wine's drive Z: is the Linux root, so /a/b.prproj is Z:\a\b.prproj
+FILES=()
+for f in "$@"; do
+    if path=$(realpath -e -- "$f" 2> /dev/null); then
+        FILES+=("Z:${path//\//\\}")
+    else
+        echo "not found: $f" >&2
+    fi
 done
 
-if [ -n "$(prnux_prefix_pids 'Adobe Premiere Pro[.]exe' | head -n 1)" ]; then
-    if [ "${PRNUX_RESTART:-0}" = 1 ]; then
-        "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1
-        sleep 2
-    else
-        MSG="Premiere Pro already runs in this prefix. Close it, or run again with PRNUX_RESTART=1."
-        [ "${#FILES[@]}" -gt 0 ] && MSG="Premiere Pro already runs: open the project with File > Open Project."
-        echo "$MSG" >&2
-        command -v notify-send > /dev/null 2>&1 && notify-send "Premiere Pro" "$MSG" 2> /dev/null
-        exit 1
-    fi
+if [ "${PRNUX_RESTART:-0}" != 1 ] && [ -n "$(prnux_prefix_pids 'Adobe Premiere Pro[.]exe' | head -n 1)" ]; then
+    MSG="Premiere Pro already runs in this prefix. Close it, or run again with PRNUX_RESTART=1."
+    [ "${#FILES[@]}" -gt 0 ] && MSG="Premiere Pro already runs: open the project with File > Open Project."
+    echo "$MSG" >&2
+    command -v notify-send > /dev/null 2>&1 && notify-send "Premiere Pro" "$MSG" 2> /dev/null
+    exit 1
 fi
-"$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1 || true
-sleep 1
-# Premiere 2026 hit MissingFonts during startup under tr_TR.
-case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
-    tr_TR*)
-        if locale -a 2>/dev/null | grep -Eix 'en_US\.utf-?8' >/dev/null; then
-            export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
-        fi ;;
+# A wineserver that is left in the prefix (or the one of a copy to restart) stops first, and the start waits for its end
+# in place of a fixed second; with none (the usual case) there is nothing to wait for.
+if "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1; then
+    timeout 8 "$WINE_BIN_DIR/wineserver" -w > /dev/null 2>&1 || {
+        echo "the wineserver of $WINEPREFIX did not stop within 8 s" >&2
+        exit 1
+    }
+fi
+case "${PRNUX_AUDIO_LATENCY:-}" in
+    '' | *[!0-9]*) ;;
+    *) export PULSE_LATENCY_MSEC="${PULSE_LATENCY_MSEC:-$PRNUX_AUDIO_LATENCY}" ;;
 esac
+# en_US.UTF-8 in place of a tr_TR locale (prnux_locale_fix in common.sh says why; PRNUX_LOCALE_FIX=0 keeps tr_TR)
+LOCALE_FIX=$(prnux_locale_fix)
+[ -n "$LOCALE_FIX" ] && export LANG="$LOCALE_FIX" LC_ALL="$LOCALE_FIX"
 prnux_env
 if [ "$(prnux_vulkan_mode)" = dzn ] && [ ! -f "$VK_ICD_FILENAMES" ]; then
     echo "dzn ICD not found: $VK_ICD_FILENAMES (run install.sh again)" >&2
@@ -117,12 +120,21 @@ if [ "${PRNUX_AUDIO_CHECK:-1}" = 1 ]; then
 fi
 
 # Premiere's settings for Wine (premiere_settings.py says what each one is for). Its settings folders are named after the
-# major version: 26.0 for Premiere Pro 2026.
+# major version: 26.0 for Premiere Pro 2026, 27.0 for 2027.
 PPV=$(sed -n 's/.*<Data key="ProductVersion">\([0-9][0-9.]*\).*/\1/p' "$PP_DIR/AMT/application.xml" 2> /dev/null | head -n 1)
 if command -v python3 > /dev/null 2>&1; then
     python3 "$HERE/premiere_settings.py" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}" "${PPV:+${PPV%%.*}.0}" \
         > "$LOGD/settings.log" 2>&1 || true
 fi
+
+# A wrapper can opt in for a dedicated local projects directory. No disk crawl.
+mask_cache() {
+    [ -n "${PRNUX_MASK_ROOT:-}" ] && [ "$SECS" = 0 ] || return 0
+    local cache="$PRNUX_HOME/backups/object-masks"
+    [ "$1" != restore ] || [ -d "$cache" ] || return 0
+    python3 -I "$HERE/mask_cache.py" "$1" "$PRNUX_MASK_ROOT" "$cache" >> "$LOGD/masks.log" 2>&1 || true
+}
+mask_cache restore
 
 # Wine's X11 driver hands dropped files to Premiere while it handles the drop message, and until that returns the thread
 # reads no X events: a dialog opened for the drop ("File Import Failure") takes no input and Premiere stops responding.
@@ -161,6 +173,10 @@ if [ "${PRNUX_PRIORITY:-1}" = 1 ] && command -v systemd-run > /dev/null 2>&1; th
             > "$LOGD/priority.log"
     fi
 fi
+# Wine waits on events, mutexes and semaphores in the kernel when it can open /dev/ntsync (Linux 6.14 and newer, module
+# ntsync), else each wait is a round trip to the wineserver (README, "Speed").
+if [ -r /dev/ntsync ]; then echo "sync: ntsync (/dev/ntsync)" > "$LOGD/sync.log"
+else echo "sync: through the wineserver (no /dev/ntsync: sudo modprobe ntsync, or install.sh)" > "$LOGD/sync.log"; fi
 
 cd "$PP_DIR" || exit 1
 if [ "$SECS" -gt 0 ]; then
@@ -171,6 +187,17 @@ else
     "${SCOPE[@]}" env LD_PRELOAD="$PRELOAD" wine "Adobe Premiere Pro.exe" "${FILES[@]}" \
         > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null &
     premiere_pid=$!
+    media_pid=
+    # Only a wrapper with its own private socket and a writable output directory opts in.
+    if [ -n "${PRNUX_MEDIA_SOCKET:-}" ] && [ -n "${PRNUX_MEDIA_OUTPUT:-}" ]; then
+        python3 -I "$HERE/media_drop.py" "$premiere_pid" > "$LOGD/media.log" 2>&1 &
+        media_pid=$!
+    fi
+    latency_pid=
+    if [ "${PRNUX_THREAD_HINTS:-1}" = 1 ] && command -v python3 > /dev/null 2>&1; then
+        python3 -I "$HERE/premiere_latency.py" "$premiere_pid" > "$LOGD/latency.log" 2>&1 &
+        latency_pid=$!
+    fi
     panel_pid=
     if [ -n "${DISPLAY:-}" ] && [ "${PRNUX_PANEL_FIX:-1}" = 1 ] && python3 -c 'import Xlib' > /dev/null 2>&1; then
         python3 "$HERE/premiere_panels.py" "$premiere_pid" > "$LOGD/panels.log" 2>&1 &
@@ -178,6 +205,14 @@ else
     fi
     wait "$premiere_pid"
     rc=$?
+    if [ -n "$media_pid" ]; then
+        kill "$media_pid" 2> /dev/null || true
+        wait "$media_pid" 2> /dev/null || true
+    fi
+    if [ -n "$latency_pid" ]; then
+        kill "$latency_pid" 2> /dev/null || true
+        wait "$latency_pid" 2> /dev/null || true
+    fi
     if [ -n "$panel_pid" ]; then
         kill "$panel_pid" 2> /dev/null || true
         wait "$panel_pid" 2> /dev/null || true
@@ -185,4 +220,5 @@ else
 fi
 echo "rc=$rc" > "$LOGD/rc"
 "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1 || true
+if [ "$rc" = 0 ]; then mask_cache save; fi
 echo "log directory: $LOGD (rc=$rc)"

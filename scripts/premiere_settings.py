@@ -6,11 +6,12 @@
     premiere_settings.py USER_DIR VERSION
 
 USER_DIR is the Windows user folder in the prefix (drive_c/users/<name>), VERSION the name of Premiere's settings
-folders (26.0 for Premiere Pro 2026; empty when unknown). A setting is written only when it differs, so a second run
-changes nothing. A file that does not exist yet is created with these settings alone; Premiere adds its own entries
-when it saves it. A new preferences file also starts with media analysis off, which Premiere's Import view can turn
-back on. The settings were checked with Premiere Pro 26.5.2; an older version gets only the start-up report
-setting, in a file that Premiere has written. Prints one line per change.
+folders (26.0 for Premiere Pro 2026, 27.0 for 2027; empty when unknown). A setting is written only when it differs, so a
+second run changes nothing. A file that does not exist yet is created with these settings alone; Premiere adds its own
+entries when it saves it. A new preferences file also starts with media analysis off, which Premiere's Import view can
+turn back on. The settings were checked with Premiere Pro 26.5.2; 27 and newer get them as 26 does. Version 25 gets the
+interface setting, in a preferences file that Premiere has written, and two of the monitor display entries; older
+versions get only the start-up report setting, in a file that Premiere has written. Prints one line per change.
 
     PRNUX_PREMIERE_SETTINGS=0   leaves the Debug Database and the preferences alone
     PRNUX_SCR_DIALOG=1          keeps the System Compatibility Report at start
@@ -34,6 +35,14 @@ DEBUG = [
     ('Player.RedrawAfterResizeDelayMs', '25', '250'),
     # The points of pen, ellipse and rectangle masks are drawn in the Program monitor and can be dragged.
     ('NewMasking.ForceSoftwareMode', 'true', 'false'),
+]
+
+# The monitor display path of Premiere 25 (the same entries exist in its Debug Database): with the CUDA renderer the
+# Program monitor stays white or black on the DirectX path, so it is drawn another way; the renderer stays
+# "Mercury Playback Engine GPU Acceleration (CUDA)".
+MONITOR = [
+    ('DS.DisableDirectXDisplay', 'true', 'false'),
+    ('Player.DirectXAcceleratedRenderer', 'false', 'true'),
 ]
 
 # Preferences: the interface drawn by the GPU leaves panels black and puts labels of Effect Controls on top of each
@@ -89,16 +98,16 @@ def write(path, data):
     os.replace(path + '.tmp', path)
 
 
-def debug_database(path):
-    want = {name: value for name, value, _ in DEBUG}
+def debug_database(path, rows=DEBUG):
+    want = {name: value for name, value, _ in rows}
     try:
         with open(path, 'rb') as f:
             text = f.read().decode('utf-8', 'surrogateescape')
     except FileNotFoundError:
         text = None
     if text is None:
-        write(path, ''.join('%s\t%s\t%s\r\n' % row for row in DEBUG).encode())
-        print('created %s: %s' % (path, ', '.join('%s=%s' % (n, v) for n, v, _ in DEBUG)))
+        write(path, ''.join('%s\t%s\t%s\r\n' % row for row in rows).encode())
+        print('created %s: %s' % (path, ', '.join('%s=%s' % (n, v) for n, v, _ in rows)))
         return
     nl = '\r\r\n' if '\r\r\n' in text else '\r\n' if '\r\n' in text else '\n'
     lines, seen, changed = text.split('\n'), set(), []
@@ -112,7 +121,7 @@ def debug_database(path):
                 lines[i] = '\t'.join(cols) + line[len(body):]
                 changed.append(cols[0])
     text = '\n'.join(lines)
-    missing = [row for row in DEBUG if row[0] not in seen]
+    missing = [row for row in rows if row[0] not in seen]
     if missing:
         if text and not text.endswith('\n'):
             text += nl
@@ -140,11 +149,15 @@ def set_property(data, name, value):
     return data[:at] + b'\n\t\t\t' + element + data[at:]
 
 
-def preferences_file(path):
+def preferences_file(path, full=True):
+    # full: every setting; else only the interface setting, and only in a file that Premiere has written (the frame of a
+    # new file is the one of Premiere 26)
     try:
         with open(path, 'rb') as f:
             data = f.read()
     except FileNotFoundError:
+        if not full:
+            return
         data = None
     new = NEW_PREFS if data is None else data
     done = []
@@ -154,19 +167,20 @@ def preferences_file(path):
     if data is None:
         new = set_property(new, ANALYSIS, b'false')
         done.append(ANALYSIS + '=false')
-    m = re.search(rb'<App\.Prefs\.AudioHardwareSetup>([^<]*)</App\.Prefs\.AudioHardwareSetup>', new)
-    if m:
-        raw = m.group(1).decode('utf-8').replace('&lt;', '<').replace('&gt;', '>').replace('&quot;', '"')
-        setup = json.loads(raw.replace('&apos;', "'").replace('&amp;', '&'))
-        mme = [c for c in setup.get('abe.io.audio.classes', []) if c.get('abe.io.audio.mme.latency') == MME_DEFAULT]
-        for c in mme:
-            c['abe.io.audio.mme.latency'] = MME_LATENCY
-        if mme:
-            new = set_property(new, AUDIO, xml_text(json.dumps(setup, separators=(',', ':'), ensure_ascii=False)).encode())
-            done.append('MME latency %d ms' % MME_LATENCY)
-    else:
-        new = set_property(new, AUDIO, xml_text(json.dumps(AUDIO_SETUP, separators=(',', ':'))).encode())
-        done.append('MME output at %d ms' % MME_LATENCY)
+    if full:
+        m = re.search(rb'<App\.Prefs\.AudioHardwareSetup>([^<]*)</App\.Prefs\.AudioHardwareSetup>', new)
+        if m:
+            raw = m.group(1).decode('utf-8').replace('&lt;', '<').replace('&gt;', '>').replace('&quot;', '"')
+            setup = json.loads(raw.replace('&apos;', "'").replace('&amp;', '&'))
+            mme = [c for c in setup.get('abe.io.audio.classes', []) if c.get('abe.io.audio.mme.latency') == MME_DEFAULT]
+            for c in mme:
+                c['abe.io.audio.mme.latency'] = MME_LATENCY
+            if mme:
+                new = set_property(new, AUDIO, xml_text(json.dumps(setup, separators=(',', ':'), ensure_ascii=False)).encode())
+                done.append('MME latency %d ms' % MME_LATENCY)
+        else:
+            new = set_property(new, AUDIO, xml_text(json.dumps(AUDIO_SETUP, separators=(',', ':'))).encode())
+            done.append('MME output at %d ms' % MME_LATENCY)
     if new == data:
         return
     ET.fromstring(new)  # still well-formed, or nothing is written
@@ -174,12 +188,12 @@ def preferences_file(path):
     print('%s %s: %s' % ('created' if data is None else 'updated', path, ', '.join(done)))
 
 
-def preferences(folder, user):
+def preferences(folder, user, full=True):
     # Premiere keeps its preferences in Profile-<Windows user>; other profiles (a Creative Cloud one) only when it has them
     name = 'Adobe Premiere Pro Prefs'
     own = os.path.join(folder, 'Profile-' + user, name)
     for path in [own] + sorted(set(glob.glob(os.path.join(folder, 'Profile-*', name))) - {own}):
-        guarded(preferences_file, path)
+        guarded(lambda path: preferences_file(path, full), path)
 
 
 def no_startup_report(path, create):
@@ -209,6 +223,7 @@ def main():
     roaming = os.path.join(user_dir, 'AppData', 'Roaming', 'Adobe', 'Premiere Pro')
     major = version.split('.')[0]
     checked = major.isdigit() and int(major) >= 26  # the versions these settings were checked with
+    ui_checked = major.isdigit() and int(major) >= 25  # 25: the interface and monitor settings, checked with 25
     if os.environ.get('PRNUX_SCR_DIALOG', '0') != '1':
         # before the first start of a checked version the file is created, so that the report does not show even once
         for folder in [os.path.join(roaming, version)] if version else glob.glob(os.path.join(roaming, '*', '')):
@@ -216,7 +231,13 @@ def main():
     if os.environ.get('PRNUX_PREMIERE_SETTINGS', '1') != '0' and checked:
         guarded(debug_database, os.path.join(roaming, version, 'Debug Database.txt'))
         preferences(os.path.join(user_dir, 'Documents', 'Adobe', 'Premiere Pro', version),
-                    os.path.basename(os.path.normpath(user_dir)))
+                    os.path.basename(os.path.normpath(user_dir)), full=True)
+    elif os.environ.get('PRNUX_PREMIERE_SETTINGS', '1') != '0' and ui_checked:
+        # 25.x: the interface drawn by the GPU gives buttons and fields odd shapes, so the CPU draws it, and the monitors
+        # avoid the DirectX display path (needed with the CUDA renderer); the other settings were checked with 26 only
+        guarded(lambda path: debug_database(path, MONITOR), os.path.join(roaming, version, 'Debug Database.txt'))
+        preferences(os.path.join(user_dir, 'Documents', 'Adobe', 'Premiere Pro', version),
+                    os.path.basename(os.path.normpath(user_dir)), full=False)
 
 
 if __name__ == '__main__':

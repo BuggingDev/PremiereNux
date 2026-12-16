@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PremiereNux contributors
+"""Lets the threads of Premiere that a click or playback waits for run sooner. launch_premiere.sh runs it beside
+Premiere (PRNUX_THREAD_HINTS=0 leaves it out).
+
+    premiere_latency.py PID
+
+Premiere's main thread, the playback module (ML::PlayModuleT in /proc), Display Thread and AR::AudioPrefetch
+each get these hints.
+  - a time slice of 0.5 ms in place of the kernel's default (1.6 ms on the test machine; chrt --other --sched-runtime,
+    Linux 6.12 and newer): the scheduler (EEVDF) gives a thread with a shorter slice an earlier deadline, so it runs
+    sooner after it wakes up, also when other threads keep the cores busy;
+  - a lower nice value, as far as RLIMIT_NICE allows (most systems allow none; Wine sets nice values from the Windows
+    thread priorities in that same range, and when it raises one again, it is lowered again);
+  - a minimum utilization (uclampset -m): the frequency governor (schedutil) keeps the core fast while it runs.
+A hint that the kernel or the tools do not have is skipped; realtime policies are never used. Threads are looked for
+every 200 ms at startup, then every second for half a minute and every 3 s afterwards (a project opened later starts its playback threads then); a thread's
+name is read during its first 10 s only, as Windows programs name a thread when it starts. Ends when Premiere ends.
+Prints one line per thread it changed, with what the kernel reports then.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+# Linux keeps the first 15 bytes of a thread's name. Name: (nice, minimum utilization of 1024)
+PLAYBACK = 'ML::PlayModuleT'
+THREADS = {'Display Thread': (-7, 768), PLAYBACK: (-6, 768), 'AR::AudioPrefet': (-6, 512)}
+MAIN = (-5, 640)
+SLICE_NS = 500000
+
+
+def tool(name, *args):
+    """Runs a util-linux tool; True when it worked."""
+    path = shutil.which(name)
+    if not path:
+        return False
+    try:
+        return subprocess.run([path, *map(str, args)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=2).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def lower_nice(tid, nice):
+    """False when the thread is gone."""
+    try:
+        if os.getpriority(os.PRIO_PROCESS, tid) > nice:
+            os.setpriority(os.PRIO_PROCESS, tid, nice)
+    except PermissionError:
+        pass  # RLIMIT_NICE allows no lower value: the other hints do not need one
+    except OSError:
+        return False
+    return True
+
+
+def sched_field(tid, field):
+    """A number of /proc/TID/sched, or None."""
+    try:
+        with open('/proc/%d/sched' % tid, encoding='ascii', errors='replace') as f:
+            for line in f:
+                if line.split(':')[0].strip() == field:
+                    return int(line.split(':')[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def hint(tid, name, nice, util_min):
+    """True when the thread got its hints."""
+    try:
+        if os.sched_getscheduler(tid) != os.SCHED_OTHER:
+            return False
+    except OSError:
+        return False
+    # the slice before the nice value: an older chrt passes nice 0 to sched_setattr with the slice
+    short = tool('chrt', '--other', '--sched-runtime', SLICE_NS, '--pid', 0, tid)
+    if not lower_nice(tid, nice):
+        return False
+    boost = tool('uclampset', '-m', util_min, '-p', tid)
+    try:
+        now = os.getpriority(os.PRIO_PROCESS, tid)
+    except OSError:
+        return False
+    got = sched_field(tid, 'se.slice')
+    got_min = sched_field(tid, 'uclamp.min')
+    print('%d %s: nice %d, slice %s, util_min %s' % (
+        tid, name, now, '%d ns' % got if got is not None else ('%d ns' % SLICE_NS if short else 'default'),
+        got_min if got_min is not None else (util_min if boost else 'default')), flush=True)
+    return True
+
+
+def watch(pid):
+    proc = Path('/proc') / str(pid)
+    seen = {}  # tid: (its name when last read, when it was first seen)
+    hinted = {}  # tid: its nice value
+    playback_tid = None
+    start = time.monotonic()
+    while True:
+        try:
+            # until Wine has loaded Premiere the process is still Wine's loader
+            ready = (proc / 'comm').read_text().startswith('Adobe Premiere')
+            tids = [int(t.name) for t in (proc / 'task').iterdir()] if ready else []
+        except (OSError, ValueError):
+            return
+        now = time.monotonic()
+        alive = set(tids)
+        hinted = {tid: nice for tid, nice in hinted.items() if tid in alive}  # only Premiere's own threads are touched
+        # Effect workers inherit the playback thread's Linux name. In Premiere 27,
+        # opening different effects repeatedly creates sets of 12 of these. Keep
+        # only the first playback thread boosted. Recheck surviving candidates
+        # when it exits, even if they are past the usual name discovery window.
+        if playback_tid is not None and playback_tid not in hinted:
+            playback_tid = None
+            seen = {tid: v for tid, v in seen.items() if tid in alive and v[0] != PLAYBACK}
+        for tid in tids:
+            if tid in hinted:
+                if not lower_nice(tid, hinted[tid]):
+                    del hinted[tid]
+                continue
+            old = seen.get(tid)
+            if old and now - old[1] > 10:
+                continue
+            try:
+                name = (proc / 'task' / str(tid) / 'comm').read_text().strip()
+            except OSError:
+                continue
+            if old and old[0] == name:
+                continue
+            seen[tid] = (name, old[1] if old else now)
+            if name == PLAYBACK and playback_tid is not None and tid != pid:
+                continue
+            wanted = MAIN if tid == pid else THREADS.get(name)
+            if wanted and hint(tid, name, *wanted):
+                hinted[tid] = wanted[0]
+                if name == PLAYBACK and tid != pid:
+                    playback_tid = tid
+        if len(seen) > len(tids) + 64:  # forget the threads that ended
+            seen = {tid: v for tid, v in seen.items() if tid in alive}
+        # Give the UI thread its first hint while Wine is loading the workspace.
+        elapsed = now - start
+        time.sleep(.2 if elapsed < 6 else 1 if elapsed < 30 else 3)
+
+
+if __name__ == '__main__':
+    watch(int(sys.argv[1]))

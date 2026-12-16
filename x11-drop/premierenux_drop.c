@@ -49,6 +49,8 @@ struct client_message
     int format;
 };
 
+#include "media_drop.h"
+
 /* the first members of struct x11drv_thread_data in dlls/winex11.drv/x11drv.h */
 struct thread_data
 {
@@ -164,17 +166,27 @@ EXPORT intptr_t NtUserMessageCall(void *hwnd, unsigned int msg, uintptr_t wparam
         report(&reported_missing, "NtUserMessageCall of win32u.so not found");
         return 0;
     }
+    if (type == NT_USER_DRAG_DROP_CALL && msg != WINE_DRAG_DROP_DROP)
+        remember_media(msg, wparam, lparam);
     if (type != NT_USER_DRAG_DROP_CALL || msg != WINE_DRAG_DROP_DROP)
         return call(hwnd, msg, wparam, lparam, result_info, type, ansi);
     if (!(data = find_drop_data()))
     {
+        clear_media();
         report(&reported_unknown, "drop left as it is: the X11 driver's data was not recognized");
         return call(hwnd, msg, wparam, lparam, result_info, type, ansi);
     }
     report(&reported_used, "a dialog opened by a file drop gets input");
     event = data->current_event;
     data->current_event = NULL;
-    ret = call(hwnd, msg, wparam, lparam, result_info, type, ansi);
+    int queued = queue_media(event);
+    clear_media();
+    if (queued)
+    {
+        call(NULL, 1, 0, 0, NULL, type, 0); /* Wine releases the original drag object on LEAVE */
+        ret = 1; /* DROPEFFECT_COPY */
+    }
+    else ret = call(hwnd, msg, wparam, lparam, result_info, type, ansi);
     data->current_event = event;
     return ret;
 }

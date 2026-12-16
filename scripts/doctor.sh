@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PremiereNux contributors
-# Prints what is needed to understand a problem: the installation, Wine, the graphics route, sound, fonts and the last run.
+# Prints what is needed to understand a problem: the installation, Wine, its drives and locale, the graphics route,
+# sound, fonts and the last run.
 # Changes nothing. Paste the output into a bug report.
 #
 #   doctor.sh
@@ -46,7 +47,7 @@ if [ -f "$PP_DIR/Adobe Premiere Pro.exe" ]; then
     case "${PPV%%.*}" in
         ''|*[!0-9]*) ;;
         *) if [ "${PPV%%.*}" -ge 25 ]; then
-               if compgen -G "$WINEPREFIX/drive_c/Program Files/Common Files/Adobe/Premiere Pro/$(printf '%s' "$PPV" | cut -d. -f1,2)/*/ObjectMask" > /dev/null; then
+               if compgen -G "$WINEPREFIX/drive_c/Program Files/Common Files/Adobe/Premiere Pro/${PPV%%.*}.*/*/ObjectMask" > /dev/null; then
                    ok "Object Mask models are in the prefix"
                else
                    warn "Object Mask models are missing: the tool does nothing (run install.sh with --windows DIR)"
@@ -67,6 +68,29 @@ if command -v python3 > /dev/null 2>&1; then
     else warn "python-xlib missing: empty popup windows can stay on top ($(prnux_pkg_hint python3-xlib))"; fi
 else
     warn "python3 missing: Premiere's settings for Wine are not written ($(prnux_pkg_hint python3 python3-xlib))"
+fi
+
+sec "Drives and locale"
+# Premiere reaches the Linux tree through Z: (Z:\mnt\data\clip.mp4); Wine gives a disk that udisks2 calls removable
+# (a USB disk) a letter of its own while it is mounted, and a file dropped from such a disk arrives with that letter
+if [ -d "$WINEPREFIX/dosdevices" ]; then
+    DRIVES=""
+    for d in "$WINEPREFIX"/dosdevices/?:; do
+        [ -L "$d" ] || continue
+        t=$(readlink "$d")
+        [ "$t" = ../drive_c ] && t="(the prefix)"
+        DRIVES="$DRIVES  $(basename "$d" | tr '[:lower:]' '[:upper:]') $t"
+    done
+    printf '  drives:   %s\n' "${DRIVES#  }"
+    [ -L "$WINEPREFIX/dosdevices/z:" ] || warn "the prefix has no drive Z: (/), so Premiere reaches no file outside it (winecfg's Drives tab adds it)"
+fi
+LOC="${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}"
+LOCALE_FIX=$(prnux_locale_fix)
+if [ -n "$LOCALE_FIX" ]; then
+    printf '  locale:   %s; Premiere runs with %s (PRNUX_LOCALE_FIX=0 keeps %s), so Windows code page 1252:\n' "$LOC" "$LOCALE_FIX" "$LOC"
+    printf '            a program that opens files by ANSI name cannot reach a path with İ ı Ş ş Ğ ğ (Unicode names can)\n'
+else
+    printf '  locale:   %s\n' "$LOC"
 fi
 
 sec "Graphics"
@@ -100,6 +124,28 @@ elif timeout 10 systemd-run --user --scope --quiet --collect -p CPUWeight=1000 -
 else
     warn "systemd-run --user --scope does not work here: Premiere gets no scope of its own"
 fi
+# Wine waits on events, mutexes and semaphores in the kernel with /dev/ntsync, else each wait is a round trip to the
+# wineserver
+if [ -r /dev/ntsync ]; then ok "NTSync: Wine waits in the kernel (/dev/ntsync)"
+elif modinfo ntsync > /dev/null 2>&1; then warn "NTSync is not loaded: each wait of Wine goes through the wineserver (sudo modprobe ntsync; install.sh loads it at boot)"
+else warn "no NTSync in kernel $(uname -r) (Linux 6.14 and newer): each wait of Wine goes through the wineserver"; fi
+# Wine sets nice values from Windows thread priorities only when the user may lower them (RLIMIT_NICE above 20)
+NICE_HARD=$(ulimit -H -e 2> /dev/null || echo 0)
+case "$NICE_HARD" in unlimited) NICE_HARD=40 ;; ''|*[!0-9]*) NICE_HARD=0 ;; esac
+if [ "$NICE_HARD" -gt 20 ]; then ok "Wine sets nice values from Windows thread priorities (down to $((20 - NICE_HARD)))"
+else warn "nice values cannot go below 0 here (RLIMIT_NICE $NICE_HARD): Wine leaves Windows thread priorities out, and Premiere's playback threads count no more than its background work (install.sh sets a limit)"; fi
+# premiere_latency.py: a short time slice (Linux 6.12 and newer) and a minimum utilization for the interface, playback,
+# display and audio threads; each is tried on a short-lived command here
+if [ "${PRNUX_THREAD_HINTS:-1}" = 0 ]; then warn "PRNUX_THREAD_HINTS=0: Premiere's interface, playback, display and audio threads get no hints"
+elif ! command -v python3 > /dev/null 2>&1; then warn "python3 missing: Premiere's interface, playback, display and audio threads get no hints"
+else
+    if chrt --other --sched-runtime 500000 0 grep -q 'se.slice *: *500000$' /proc/self/sched 2> /dev/null; then
+        ok "thread hints: a 0.5 ms time slice for the interface, playback, display and audio threads"
+    else warn "thread hints: no short time slice (needs Linux 6.12 and newer, and chrt of util-linux 2.41 or newer)"; fi
+    if uclampset -m 512 grep -q 'uclamp.min *: *512$' /proc/self/sched 2> /dev/null; then
+        ok "thread hints: the cores stay fast while those threads run (uclamp)"
+    else warn "thread hints: no minimum utilization (needs a kernel with uclamp and uclampset)"; fi
+fi
 PREFS="$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/Documents/Adobe/Premiere Pro/${PPMAJOR}.0/Profile-${USER:-$(id -un)}/Adobe Premiere Pro Prefs"
 if [ "$PPMAJOR" -ge 26 ] && [ -f "$PREFS" ] &&
    ! grep -q '<BE.Prefs.MediaIntelligence.AnalyzeImportedMediaForMISO>false<' "$PREFS"; then
@@ -131,6 +177,8 @@ if [ -n "$LAST" ] && [ -d "$LAST" ]; then
     printf '  log:      %s (%s)\n' "$LAST" "$(cat "$LAST/rc" 2> /dev/null || echo 'still running or killed')"
     [ -f "$LAST/audio.log" ] && printf '  audio:    %s\n' "$(sed 's/^audio: //' "$LAST/audio.log" | head -n 1)"
     [ -f "$LAST/priority.log" ] && printf '  priority: %s\n' "$(sed 's/^priority: //' "$LAST/priority.log" | head -n 1)"
+    [ -f "$LAST/sync.log" ] && printf '  sync:     %s\n' "$(sed 's/^sync: //' "$LAST/sync.log" | head -n 1)"
+    [ -s "$LAST/latency.log" ] && sed 's/^/  threads:  /' "$LAST/latency.log" | head -n 4
     [ -s "$LAST/settings.log" ] && sed 's/^/  settings: /' "$LAST/settings.log" | head -n 6
     [ -f "$LAST/panels.log" ] && printf '  windows:  %s empty popup window(s) moved behind Premiere\n' "$(grep -c '^Lowering' "$LAST/panels.log")"
     grep -a '^premierenux_drop: ' "$LAST/err.log" 2> /dev/null | sort -u | sed 's/^premierenux_drop: /  drop:     /' | head -n 3

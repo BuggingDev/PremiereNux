@@ -1,7 +1,9 @@
 Faster drawing in Wine's gdiplus, for the interface of Adobe Premiere Pro (PremiereNux, wine-speed/).
 Applies to Wine 11.17 with wine-staging 11.17's gdiplus-Performance-Improvements (staging/0003 and staging/0004), the
-gdiplus of the Wine TkG staging runner. Every result stays the same; tests/wine_speed.sh runs the changed functions
-next to the original ones.
+gdiplus of the Wine TkG staging runner. Every result stays the same, but for one fix (GDI32_GdipDrawDriverString).
+tests/wine_speed.sh runs the changed region and pixel functions next to the original ones; check/gdipdiff.sh calls
+the changed GDI+ functions with random input under Wine, with the original and with the patched DLL, and compares
+every result.
 
 region.c
   - flat_path_to_rect: a path that is one rectangle with sides along the axes (GdipFillRectangle, GdipAddPathRectangle)
@@ -10,14 +12,124 @@ region.c
     in place of qsort.
   - merge_scans: scanlines with the same scans join into one band before ExtCreateRegion, which adds rectangles one at
     a time at a cost that grows with the region.
+  - region_rect_visible (GdipIsVisibleRegionRect, GdipIsVisibleRect): rectangles and their intersections are tested
+    without a GDI region; regions with other paths come from a cache of the last 8 GDI regions made, by their shape and
+    bounds, which get_clip_hrgn uses too (get_region_hrgn_cached).
+  - get_transformed_region_bounds: the bounds of a moved or scaled copy of a small region, made on the stack.
 graphics.c
   - Blending into 32-bit ARGB, PARGB and RGB bitmaps reads and writes the pixels directly, in place of a
     GdipBitmapGetPixel and a GdipBitmapSetPixel call for each pixel.
-  - A solid fill into a bitmap uses one row of its colour for every row, in place of a buffer the size of the area.
+  - A solid fill into a bitmap uses one row of its colour for every row, in place of a buffer the size of the area; into
+    a 32-bit bitmap a span of it is filled in one pass, and a colour that is not opaque is blended again only where the
+    pixel under it changes.
+  - GdipIsVisibleRect and GdipGetVisibleClipBounds work on the clip without copying it.
+  - restore_container moves the saved clip into the graphics, in place of a copy that end_container then deletes.
+  - get_font_hfont keeps the average character width of the last 64 fonts, in place of a DC and a font to get it.
+  - Text is measured, and glyphs are got, in one of 8 memory DCs that keep their last font (acquire_font_dc), in place
+    of a new DC with a font selected into it for each string; font_link_get_text_extent_point uses the font selected.
+  - SOFTWARE_GdipDrawDriverString gets the bitmap of each glyph with its metrics, in one call in place of two.
+  - gdi_transform_acquire_saved: callers that save and restore the DC themselves do not save it a second time, as
+    RestoreDC selects the font, brush and pen again in each driver.
+  - GdipFillRectangles makes the path of up to 16 rectangles on the stack.
+  - GDI32_GdipDrawDriverString (fix): ExtTextOutW reads an advance for the last glyph too, which the array did not
+    have. Reading past its end gave underlines and strikeouts of any length, and stalls of seconds for long ones; the
+    advance of the last glyph is there now.
+image.c
+  - get_screen_resolution keeps the resolution of memory DCs (the system DPI, or 96 for threads not aware of DPI).
+imageattributes.c
+  - The last GpImageAttributes disposed of is used again for the next one made.
+gdiplus.c
+  - The caches are freed when the DLL is unloaded.
 
+--- a/dlls/gdiplus/gdiplus.c
++++ b/dlls/gdiplus/gdiplus.c
+@@ -72,6 +72,9 @@
+         if (reserved) break;
+         free_installed_fonts();
+         free_generic_string_formats();
++        free_font_dcs();
++        free_region_hrgn_cache();
++        free_spare_imageattr();
+         break;
+     }
+     return TRUE;
+--- a/dlls/gdiplus/gdiplus_private.h
++++ b/dlls/gdiplus/gdiplus_private.h
+@@ -164,6 +164,10 @@
+ extern void delete_element(region_element *element);
+ 
+ extern GpStatus get_region_hrgn(struct region_element *element, const RECT *bounds, HRGN *hrgn);
++extern GpStatus region_rect_visible(region_element *element, const RECT *rect, BOOL *res);
++extern GpStatus get_region_hrgn_cached(struct region_element *element, const RECT *bounds, HRGN *hrgn);
++extern BOOL get_transformed_region_bounds(const region_element *element, GpMatrix *matrix, GpGraphics *graphics,
++    GpRectF *rect);
+ 
+ extern GpStatus get_hatch_data(GpHatchStyle hatchstyle, const unsigned char **result);
+ 
+@@ -295,6 +299,7 @@
+     GraphicsContainer contid; /* last-issued container ID */
+     INT origin_x, origin_y;
+     INT gdi_transform_acquire_count, gdi_transform_save;
++    BOOL gdi_transform_kept; /* the first gdi_transform_acquire did not save the DC: its caller restores it */
+     GpMatrix gdi_transform;
+     HRGN gdi_clip;
+     /* For giving the caller an HDC when we technically can't: */
+@@ -694,6 +699,7 @@
+     INT *underlined_indexes;
+     INT underlined_index_count;
+     void *user_data;
++    const LOGFONTW *selected_lf; /* the font selected into hdc, or NULL when not known */
+ };
+ 
+ typedef GpStatus (*gdip_format_string_callback)(struct gdip_format_string_info *info);
+@@ -703,6 +709,15 @@
+     GDIPCONST RectF *rect, GDIPCONST GpStringFormat *format, int ignore_empty_clip,
+     gdip_format_string_callback callback, void *user_data);
+ 
++GpStatus gdip_format_string_lf(GpGraphics *graphics, HDC hdc, const LOGFONTW *selected_lf,
++    GDIPCONST WCHAR *string, INT length, GDIPCONST GpFont *font,
++    GDIPCONST RectF *rect, GDIPCONST GpStringFormat *format, int ignore_empty_clip,
++    gdip_format_string_callback callback, void *user_data);
++
++extern void free_font_dcs(void);
++extern void free_region_hrgn_cache(void);
++extern void free_spare_imageattr(void);
++
+ void get_log_fontW(const GpFont *, GpGraphics *, LOGFONTW *);
+ 
+ static inline BOOL image_lock(GpImage *image)
 --- a/dlls/gdiplus/graphics.c
 +++ b/dlls/gdiplus/graphics.c
-@@ -511,6 +511,52 @@
+@@ -156,6 +156,8 @@
+ }
+ 
+ static ARGB blend_colors(ARGB start, ARGB end, REAL position);
++static void gdi_transform_acquire_saved(GpGraphics *graphics, HDC hdc);
++static void gdi_transform_release_saved(GpGraphics *graphics);
+ 
+ static void init_hatch_palette(ARGB *hatch_palette, ARGB fore_color, ARGB back_color)
+ {
+@@ -483,13 +485,15 @@
+     if (stat == Ok)
+         stat = GdipIsMatrixIdentity(&transform, &identity);
+ 
+-    if (stat == Ok)
++    /* get_region_hrgn leaves the region as it is: a copy is only needed to transform it */
++    if (stat == Ok && identity)
++        stat = get_region_hrgn_cached(&graphics->clip->node, &gdi_bounds, hrgn);
++    else if (stat == Ok)
+         stat = GdipCloneRegion(graphics->clip, &rgn);
+ 
+-    if (stat == Ok)
++    if (stat == Ok && !identity)
+     {
+-        if (!identity)
+-            stat = GdipTransformRegion(rgn, &transform);
++        stat = GdipTransformRegion(rgn, &transform);
+ 
+         if (stat == Ok)
+             stat = get_region_hrgn(&rgn->node, &gdi_bounds, hrgn);
+@@ -511,6 +515,52 @@
      return stat;
  }
  
@@ -70,7 +182,7 @@ graphics.c
  /* Draw ARGB data to the given graphics object */
  static GpStatus alpha_blend_bmp_pixels(GpGraphics *graphics, INT dst_x, INT dst_y,
      const BYTE *src, INT src_width, INT src_height, INT src_stride, const PixelFormat fmt)
-@@ -519,6 +565,43 @@
+@@ -519,6 +569,43 @@
      INT x, y;
      CompositingMode comp_mode = graphics->compmode;
  
@@ -114,7 +226,284 @@ graphics.c
      for (y=0; y<src_height; y++)
      {
          for (x=0; x<src_width; x++)
-@@ -4654,6 +4737,30 @@
+@@ -2375,18 +2462,14 @@
+     free(container);
+ }
+ 
++/* end_container deletes the container next: its clip moves to the graphics in place of a copy */
+ static GpStatus restore_container(GpGraphics* graphics,
+-        GDIPCONST GraphicsContainerItem* container){
+-    GpStatus sts;
+-    GpRegion *newClip;
+-
+-    sts = GdipCloneRegion(container->clip, &newClip);
+-    if(sts != Ok) return sts;
+-
++        GraphicsContainerItem* container){
+     graphics->worldtrans = container->worldtrans;
+ 
+     GdipDeleteRegion(graphics->clip);
+-    graphics->clip = newClip;
++    graphics->clip = container->clip;
++    container->clip = NULL;
+ 
+     graphics->contid = container->contid - 1;
+ 
+@@ -2503,15 +2586,57 @@
+     lstrcpyW(lf->lfFaceName, font->family->FamilyName);
+ }
+ 
+-void get_font_hfont(GpGraphics *graphics, GDIPCONST GpFont *font,
+-                           GDIPCONST GpStringFormat *format, HFONT *hfont,
+-                           LOGFONTW *lfw_return, GDIPCONST GpMatrix *matrix)
++/* The average character width of the fonts that get_font_hfont makes, by their LOGFONTW. Getting it takes a DC and
++ * the font selected into it, for each string that is drawn or measured. Like the fonts that win32u keeps, an entry
++ * stays when fonts are added. */
++static struct font_width
++{
++    LOGFONTW lf;
++    LONG width;
++} font_widths[64];
++static unsigned int font_width_count, font_width_next;
++static SRWLOCK font_width_lock = SRWLOCK_INIT;
++
++static BOOL find_font_width(const LOGFONTW *lf, LONG *width)
++{
++    unsigned int i;
++    BOOL found = FALSE;
++
++    AcquireSRWLockShared(&font_width_lock);
++    for (i = 0; i < font_width_count; i++)
++    {
++        if (!memcmp(&font_widths[i].lf, lf, sizeof(*lf)))
++        {
++            *width = font_widths[i].width;
++            found = TRUE;
++            break;
++        }
++    }
++    ReleaseSRWLockShared(&font_width_lock);
++    return found;
++}
++
++static void add_font_width(const LOGFONTW *lf, LONG width)
++{
++    AcquireSRWLockExclusive(&font_width_lock);
++    font_widths[font_width_next].lf = *lf;
++    font_widths[font_width_next].width = width;
++    font_width_next = (font_width_next + 1) % ARRAY_SIZE(font_widths);
++    if (font_width_count < ARRAY_SIZE(font_widths))
++        font_width_count++;
++    ReleaseSRWLockExclusive(&font_width_lock);
++}
++
++/* The LOGFONTW of the font that get_font_hfont makes */
++static void get_font_logfont(GpGraphics *graphics, GDIPCONST GpFont *font, GDIPCONST GpMatrix *matrix,
++                             LOGFONTW *lf)
+ {
+-    HDC hdc = CreateCompatibleDC(0);
++    HDC hdc;
+     REAL angle, rel_width, rel_height, font_height;
+     LOGFONTW lfw;
+     HFONT unscaled_font;
+     TEXTMETRICW textmet;
++    LONG ave_width;
+ 
+     if (font->unit == UnitPixel || font->unit == UnitWorld)
+         font_height = font->emSize;
+@@ -2533,23 +2658,134 @@
+         rel_height /= graphics->scale;
+     }
+ 
++    /* the bytes after the face name are compared as well */
++    memset(&lfw, 0, sizeof(lfw));
+     get_log_fontW(font, graphics, &lfw);
+     lfw.lfHeight = -gdip_round(font_height * rel_height);
+-    unscaled_font = CreateFontIndirectW(&lfw);
+ 
+-    SelectObject(hdc, unscaled_font);
+-    GetTextMetricsW(hdc, &textmet);
++    if (!find_font_width(&lfw, &ave_width))
++    {
++        hdc = CreateCompatibleDC(0);
++        unscaled_font = CreateFontIndirectW(&lfw);
+ 
+-    lfw.lfWidth = gdip_round(textmet.tmAveCharWidth * rel_width / rel_height);
++        SelectObject(hdc, unscaled_font);
++        if (GetTextMetricsW(hdc, &textmet))
++            add_font_width(&lfw, textmet.tmAveCharWidth);
++        else
++            textmet.tmAveCharWidth = 0;
++        ave_width = textmet.tmAveCharWidth;
++
++        DeleteDC(hdc);
++        DeleteObject(unscaled_font);
++    }
++
++    lfw.lfWidth = gdip_round(ave_width * rel_width / rel_height);
+     lfw.lfEscapement = lfw.lfOrientation = gdip_round((angle / M_PI) * 1800.0);
+ 
++    *lf = lfw;
++}
++
++void get_font_hfont(GpGraphics *graphics, GDIPCONST GpFont *font,
++                           GDIPCONST GpStringFormat *format, HFONT *hfont,
++                           LOGFONTW *lfw_return, GDIPCONST GpMatrix *matrix)
++{
++    LOGFONTW lfw;
++
++    get_font_logfont(graphics, font, matrix, &lfw);
++
+     *hfont = CreateFontIndirectW(&lfw);
+ 
+     if (lfw_return)
+         *lfw_return = lfw;
++}
+ 
+-    DeleteDC(hdc);
+-    DeleteObject(unscaled_font);
++/* Memory DCs as CreateCompatibleDC(0) makes them, for measuring text and getting glyphs. Each keeps the last font
++ * selected into it, and selects another only for another LOGFONTW: making a DC, selecting a font into it and
++ * deleting the DC selected fonts three times, in each display driver, for each string Adobe Premiere Pro measured.
++ * Nothing else of their state changes. */
++struct font_dc
++{
++    HDC hdc;
++    HFONT hfont; /* NULL: not to be kept */
++    LOGFONTW lf;
++};
++
++static struct font_dc font_dcs[8];
++static unsigned int font_dc_count;
++static SRWLOCK font_dc_lock = SRWLOCK_INIT;
++
++/* A DC with the font hfont, made of lf, selected, or one like it: hfont then is deleted */
++static BOOL acquire_font_dc(HFONT hfont, const LOGFONTW *lf, struct font_dc *dc)
++{
++    unsigned int i;
++
++    dc->hdc = NULL;
++    if (hfont)
++    {
++        AcquireSRWLockExclusive(&font_dc_lock);
++        for (i = 0; i < font_dc_count; i++)
++            if (!memcmp(&font_dcs[i].lf, lf, sizeof(*lf)))
++                break;
++        if (i == font_dc_count && font_dc_count)
++            i = font_dc_count - 1;
++        if (i < font_dc_count)
++        {
++            *dc = font_dcs[i];
++            font_dcs[i] = font_dcs[--font_dc_count];
++        }
++        ReleaseSRWLockExclusive(&font_dc_lock);
++    }
++
++    if (!dc->hdc)
++    {
++        if (!(dc->hdc = CreateCompatibleDC(0)))
++        {
++            DeleteObject(hfont);
++            return FALSE;
++        }
++        dc->hfont = NULL;
++    }
++
++    if (dc->hfont && !memcmp(&dc->lf, lf, sizeof(*lf)))
++        DeleteObject(hfont);
++    else
++    {
++        SelectObject(dc->hdc, hfont);
++        DeleteObject(dc->hfont);
++        dc->hfont = hfont;
++        dc->lf = *lf;
++    }
++    return TRUE;
++}
++
++static void release_font_dc(struct font_dc *dc)
++{
++    if (dc->hfont)
++    {
++        AcquireSRWLockExclusive(&font_dc_lock);
++        if (font_dc_count < ARRAY_SIZE(font_dcs))
++        {
++            font_dcs[font_dc_count++] = *dc;
++            dc->hdc = NULL;
++        }
++        ReleaseSRWLockExclusive(&font_dc_lock);
++    }
++
++    if (dc->hdc)
++    {
++        DeleteDC(dc->hdc);
++        DeleteObject(dc->hfont);
++    }
++}
++
++void free_font_dcs(void)
++{
++    while (font_dc_count)
++    {
++        font_dc_count--;
++        DeleteDC(font_dcs[font_dc_count].hdc);
++        DeleteObject(font_dcs[font_dc_count].hfont);
++    }
+ }
+ 
+ GpStatus WINGDIPAPI GdipCreateFromHDC(HDC hdc, GpGraphics **graphics)
+@@ -3624,7 +3860,7 @@
+                 DeleteObject(hrgn);
+             }
+ 
+-            gdi_transform_acquire(graphics);
++            gdi_transform_acquire_saved(graphics, dst_hdc);
+ 
+             if (bitmap->image.flags & ImageFlagsHasAlpha)
+             {
+@@ -3637,7 +3873,7 @@
+                     src_hdc, srcx, srcy, srcwidth, srcheight, SRCCOPY);
+             }
+ 
+-            gdi_transform_release(graphics);
++            gdi_transform_release_saved(graphics);
+ 
+             RestoreDC(dst_hdc, save_state);
+ 
+@@ -3864,12 +4100,12 @@
+ 
+     ExtSelectClipRgn(graphics->hdc, hrgn, RGN_COPY);
+ 
+-    gdi_transform_acquire(graphics);
++    gdi_transform_acquire_saved(graphics, hdc);
+ 
+     retval = draw_poly(graphics, pen, path->pathdata.Points,
+                        path->pathdata.Types, path->pathdata.Count, TRUE);
+ 
+-    gdi_transform_release(graphics);
++    gdi_transform_release_saved(graphics);
+ 
+ end:
+     restore_dc(graphics, hdc, save_state);
+@@ -4627,7 +4863,7 @@
+ 
+     ExtSelectClipRgn(hdc, hrgn, RGN_COPY);
+ 
+-    gdi_transform_acquire(graphics);
++    gdi_transform_acquire_saved(graphics, hdc);
+ 
+     BeginPath(hdc);
+     retval = draw_poly(graphics, NULL, path->pathdata.Points,
+@@ -4639,7 +4875,7 @@
+         retval = brush_fill_path(graphics, brush);
+     }
+ 
+-    gdi_transform_release(graphics);
++    gdi_transform_release_saved(graphics);
+ 
+ end:
+     RestoreDC(hdc, save_state);
+@@ -4654,6 +4890,30 @@
  {
      int x;
  
@@ -145,7 +534,146 @@ graphics.c
      for (x = start_x; x < end_x; x++)
      {
          ARGB dst_color, src_color;
-@@ -5159,14 +5266,22 @@
+@@ -4893,6 +5153,50 @@
+         return status;
+     }
+ 
++    if (count <= 16)
++    {
++        /* The path that GdipAddPathRectangles makes, without taking memory for it and for its copies: Adobe
++         * Premiere Pro fills many rectangles one at a time. */
++        GpPointF points[16 * 4];
++        BYTE types[16 * 4];
++        GpPath rect_path;
++        INT i, n = 0;
++
++        for (i = 0; i < count; i++)
++        {
++            REAL x = rects[i].X, y = rects[i].Y, width = rects[i].Width, height = rects[i].Height;
++
++            if (width <= 0.0 || height <= 0.0)
++                continue;
++
++            points[n].X = x;
++            points[n].Y = y;
++            types[n++] = PathPointTypeStart;
++            points[n].X = x + width;
++            points[n].Y = y;
++            types[n++] = PathPointTypeLine;
++            /* extend_current_figure leaves out a point equal to the last one */
++            if (!(points[n - 1].X == x + width && points[n - 1].Y == y + height))
++            {
++                points[n].X = x + width;
++                points[n].Y = y + height;
++                types[n++] = PathPointTypeLine;
++            }
++            points[n].X = x;
++            points[n].Y = y + height;
++            types[n++] = PathPointTypeLine | PathPointTypeCloseSubpath;
++        }
++
++        memset(&rect_path, 0, sizeof(rect_path));
++        rect_path.fill = FillModeAlternate;
++        rect_path.newfigure = TRUE;
++        rect_path.datalen = n;
++        rect_path.pathdata.Count = n;
++        rect_path.pathdata.Points = points;
++        rect_path.pathdata.Types = types;
++        return GdipFillPath(graphics, brush, &rect_path);
++    }
++
+     status = GdipCreatePath(FillModeAlternate, &path);
+     if (status != Ok) return status;
+ 
+@@ -5067,6 +5371,59 @@
+     return status;
+ }
+ 
++/* bitmap_scanline_span_fill for a span of one colour into a 32-bit bitmap, with the same results: a colour drawn
++ * over a pixel gives a pixel that depends only on the one before, the same for most pixels of an area */
++static void bitmap_span_fill_color(GpBitmap *dst_bitmap, ARGB color, int start_x, int end_x, int y,
++    CompositingMode comp_mode, DWORD *last_dst, DWORD *last_result, BOOL *have_last)
++{
++    PixelFormat format = dst_bitmap->format;
++    DWORD *dst_row;
++    int x;
++
++    /* GdipBitmapSetPixel leaves pixels outside the bitmap alone */
++    if (y < 0 || y >= dst_bitmap->height)
++        return;
++    if (start_x < 0) start_x = 0;
++    if (end_x > dst_bitmap->width) end_x = dst_bitmap->width;
++    dst_row = (DWORD *)(dst_bitmap->bits + dst_bitmap->stride * y);
++
++    if (comp_mode == CompositingModeSourceCopy || (color & 0xff000000) == 0xff000000)
++    {
++        DWORD value = make_32bpp_pixel(format, (color & 0xff000000) ? color : 0);
++
++        for (x = start_x; x < end_x; x++)
++            dst_row[x] = value;
++        return;
++    }
++
++    if (!(color & 0xff000000))
++        return;
++
++    for (x = start_x; x < end_x; x++)
++    {
++        if (!*have_last || dst_row[x] != *last_dst)
++        {
++            *last_dst = dst_row[x];
++            *last_result = make_32bpp_pixel(format, color_over(get_32bpp_pixel(format, dst_row[x]), color));
++            *have_last = TRUE;
++        }
++        dst_row[x] = *last_result;
++    }
++}
++
++static BOOL is_one_color(const ARGB *row, INT width, ARGB *color)
++{
++    INT x;
++
++    if (width <= 0)
++        return FALSE;
++    for (x = 1; x < width; x++)
++        if (row[x] != row[0])
++            return FALSE;
++    *color = row[0];
++    return TRUE;
++}
++
+ static GpStatus alpha_blend_pixels_gpregion(GpGraphics *graphics, INT dst_x, INT dst_y,
+     const BYTE *src, INT src_width, INT src_height, INT src_stride, GpRegion* region)
+ {
+@@ -5085,7 +5442,27 @@
+         GpBitmap *dst_bitmap = (GpBitmap*)graphics->image;
+         CompositingMode comp_mode = graphics->compmode;
+         size_t i;
++        ARGB color;
+ 
++        /* a stride of 0 repeats one row: a solid brush */
++        if (!src_stride && is_32bpp_blend_format(dst_bitmap->format) &&
++            is_one_color((const ARGB *)src, src_width, &color))
++        {
++            DWORD last_dst = 0, last_result = 0;
++            BOOL have_last = FALSE;
++
++            for (i = 0; i < spans.length; i++)
++            {
++                struct span *span = &spans.spans[i];
++
++                assert(span->y >= dst_y);
++                assert(span->y - dst_y < src_height);
++
++                bitmap_span_fill_color(dst_bitmap, color, span->x[0], span->x[1], span->y, comp_mode,
++                    &last_dst, &last_result, &have_last);
++            }
++        }
++        else
+         for (i = 0; i < spans.length; i++)
+         {
+             struct span *span = &spans.spans[i];
+@@ -5159,14 +5536,22 @@
  
      if (stat == Ok)
      {
@@ -170,7 +698,7 @@ graphics.c
  
              if (stat == Ok)
              {
-@@ -5178,7 +5293,7 @@
+@@ -5178,7 +5563,7 @@
                  else
                      stat = alpha_blend_pixels_gpregion(graphics, gp_bound_rect.X,
                          gp_bound_rect.Y, (BYTE*)pixel_data, gp_bound_rect.Width,
@@ -179,9 +707,792 @@ graphics.c
              }
  
              free(pixel_data);
+@@ -5489,6 +5874,28 @@
+     if(graphics->busy)
+         return ObjectBusy;
+ 
++    if (!is_metafile_graphics(graphics))
++    {
++        region_element bounds_rect, visible;
++        GpRectF rectf;
++
++        /* the region of get_visible_clip_region, transformed without copying the clip where that takes no memory */
++        if ((stat = get_graphics_bounds(graphics, &rectf)) != Ok)
++            return stat;
++        bounds_rect.type = RegionDataRect;
++        bounds_rect.elementdata.rect = rectf;
++        visible.type = CombineModeIntersect;
++        visible.elementdata.combine.left = &bounds_rect;
++        visible.elementdata.combine.right = &graphics->clip->node;
++
++        if ((stat = get_graphics_transform(graphics, CoordinateSpaceWorld, CoordinateSpaceDevice,
++                &device_to_world)) != Ok)
++            return stat;
++
++        if (get_transformed_region_bounds(&visible, &device_to_world, graphics, rect))
++            return Ok;
++    }
++
+     /* intersect window and graphics clipping regions */
+     if((stat = GdipCreateRegion(&clip_rgn)) != Ok)
+         return stat;
+@@ -5658,6 +6065,26 @@
+     pts[1].X -= pts[0].X;
+     pts[1].Y -= pts[0].Y;
+ 
++    if (!is_metafile_graphics(graphics))
++    {
++        region_element bounds_rect, visible;
++        GpRectF rectf;
++        RECT rect;
++
++        /* the region of get_visible_clip_region, without copying the clip */
++        if ((stat = get_graphics_bounds(graphics, &rectf)) != Ok)
++            return stat;
++        bounds_rect.type = RegionDataRect;
++        bounds_rect.elementdata.rect = rectf;
++        visible.type = CombineModeIntersect;
++        visible.elementdata.combine.left = &bounds_rect;
++        visible.elementdata.combine.right = &graphics->clip->node;
++
++        /* as GdipIsVisibleRegionRect */
++        SetRect(&rect, ceilr(pts[0].X), ceilr(pts[0].Y), ceilr(pts[0].X + pts[1].X), ceilr(pts[0].Y + pts[1].Y));
++        return region_rect_visible(&visible, &rect, result);
++    }
++
+     if((stat = GdipCreateRegion(&rgn)) != Ok)
+         return stat;
+ 
+@@ -5753,6 +6180,7 @@
+ {
+     DWORD to_measure_length;
+     HFONT hfont, oldhfont;
++    LOGFONTW lf;
+     SIZE sizeaux = { 0 };
+     int i = index, fitaux = 0;
+     struct gdip_font_link_section *section;
+@@ -5769,11 +6197,20 @@
+ 
+         to_measure_length = min(length - (i - index), section->end - i);
+ 
+-        get_font_hfont(info->graphics, section->font, NULL, &hfont, NULL, NULL);
+-        oldhfont = SelectObject(info->hdc, hfont);
+-        GetTextExtentExPointW(info->hdc, &info->string[i], to_measure_length, max_ext, &fitaux, NULL, &sizeaux);
+-        SelectObject(info->hdc, oldhfont);
+-        DeleteObject(hfont);
++        get_font_logfont(info->graphics, section->font, NULL, &lf);
++        if (info->selected_lf && !memcmp(&lf, info->selected_lf, sizeof(lf)))
++        {
++            /* a font like it is selected */
++            GetTextExtentExPointW(info->hdc, &info->string[i], to_measure_length, max_ext, &fitaux, NULL, &sizeaux);
++        }
++        else
++        {
++            hfont = CreateFontIndirectW(&lf);
++            oldhfont = SelectObject(info->hdc, hfont);
++            GetTextExtentExPointW(info->hdc, &info->string[i], to_measure_length, max_ext, &fitaux, NULL, &sizeaux);
++            SelectObject(info->hdc, oldhfont);
++            DeleteObject(hfont);
++        }
+ 
+         max_ext -= sizeaux.cx;
+         if (fit)
+@@ -5805,6 +6242,16 @@
+     GDIPCONST RectF *rect, GDIPCONST GpStringFormat *format, int ignore_empty_clip,
+     gdip_format_string_callback callback, void *user_data)
+ {
++    return gdip_format_string_lf(graphics, hdc, NULL, string, length, font, rect, format, ignore_empty_clip,
++                                 callback, user_data);
++}
++
++/* gdip_format_string for a hdc with a font of selected_lf selected */
++GpStatus gdip_format_string_lf(GpGraphics *graphics, HDC hdc, const LOGFONTW *selected_lf,
++    GDIPCONST WCHAR *string, INT length, GDIPCONST GpFont *font,
++    GDIPCONST RectF *rect, GDIPCONST GpStringFormat *format, int ignore_empty_clip,
++    gdip_format_string_callback callback, void *user_data)
++{
+     WCHAR* stringdup;
+     int sum = 0, height = 0, fit, fitcpy, i, j, lret, nwidth,
+         nheight, lineend, lineno = 0;
+@@ -5824,6 +6271,7 @@
+     info.rect = rect;
+     info.bounds = &bounds;
+     info.user_data = user_data;
++    info.selected_lf = selected_lf;
+ 
+     if(length == -1) length = lstrlenW(string);
+ 
+@@ -6111,9 +6559,12 @@
+ {
+     GpStatus stat;
+     int i;
+-    HFONT gdifont, oldfont;
++    HFONT gdifont, oldfont = NULL;
+     struct measure_ranges_args args;
+-    HDC hdc, temp_hdc=NULL;
++    struct font_dc font_dc = { 0 };
++    LOGFONTW lfw;
++    BOOL own_dc = FALSE;
++    HDC hdc = NULL;
+     RectF scaled_rect;
+     REAL margin_x, offsety = 0.0f;
+ 
+@@ -6126,11 +6577,9 @@
+     if (regionCount < stringFormat->range_count)
+         return InvalidParameter;
+ 
++    /* without a DC of the graphics, one of acquire_font_dc once the font is known */
+     if(!has_gdi_dc(graphics))
+-    {
+-        hdc = temp_hdc = CreateCompatibleDC(0);
+-        if (!temp_hdc) return OutOfMemory;
+-    }
++        own_dc = TRUE;
+     else
+     {
+         stat = gdi_dc_acquire(graphics, &hdc);
+@@ -6173,18 +6622,28 @@
+     if (scaled_rect.Width >= 1 << 23) scaled_rect.Width = 1 << 23;
+     if (scaled_rect.Height >= 1 << 23) scaled_rect.Height = 1 << 23;
+ 
+-    get_font_hfont(graphics, font, stringFormat, &gdifont, NULL, NULL);
+-    oldfont = SelectObject(hdc, gdifont);
++    get_font_hfont(graphics, font, stringFormat, &gdifont, &lfw, NULL);
++    if (own_dc)
++    {
++        if (!acquire_font_dc(gdifont, &lfw, &font_dc))
++            return OutOfMemory;
++        hdc = font_dc.hdc;
++    }
++    else
++        oldfont = SelectObject(hdc, gdifont);
+ 
+     for (i=0; i<stringFormat->range_count; i++)
+     {
+         stat = GdipSetEmpty(regions[i]);
+         if (stat != Ok)
+         {
+-            SelectObject(hdc, oldfont);
+-            DeleteObject(gdifont);
+-            if (temp_hdc)
+-                DeleteDC(temp_hdc);
++            if (own_dc)
++                release_font_dc(&font_dc);
++            else
++            {
++                SelectObject(hdc, oldfont);
++                DeleteObject(gdifont);
++            }
+             return stat;
+         }
+     }
+@@ -6193,18 +6652,19 @@
+ 
+     gdi_transform_acquire(graphics);
+ 
+-    stat = gdip_format_string(graphics, hdc, string, length, font, &scaled_rect, stringFormat,
++    stat = gdip_format_string_lf(graphics, hdc, &lfw, string, length, font, &scaled_rect, stringFormat,
+         (stringFormat->attr & StringFormatFlagsNoClip) != 0, measure_ranges_callback, &args);
+ 
+     gdi_transform_release(graphics);
+ 
+-    SelectObject(hdc, oldfont);
+-    DeleteObject(gdifont);
+-
+-    if (temp_hdc)
+-        DeleteDC(temp_hdc);
++    if (own_dc)
++        release_font_dc(&font_dc);
+     else
++    {
++        SelectObject(hdc, oldfont);
++        DeleteObject(gdifont);
+         gdi_dc_release(graphics, hdc);
++    }
+ 
+     return stat;
+ }
+@@ -6250,9 +6710,12 @@
+     INT *codepointsfitted, INT *linesfilled)
+ {
+     GpStatus status;
+-    HFONT oldfont, gdifont;
++    HFONT oldfont = NULL, gdifont;
+     struct measure_string_args args;
+-    HDC temp_hdc=NULL, hdc;
++    struct font_dc font_dc = { 0 };
++    LOGFONTW lfw;
++    BOOL own_dc = FALSE;
++    HDC hdc = NULL;
+     RectF scaled_rect;
+     REAL margin_x;
+     INT lines, glyphs;
+@@ -6264,11 +6727,9 @@
+     if(!graphics || !string || !font || !rect || !bounds)
+         return InvalidParameter;
+ 
++    /* without a DC of the graphics, one of acquire_font_dc once the font is known */
+     if(!has_gdi_dc(graphics))
+-    {
+-        hdc = temp_hdc = CreateCompatibleDC(0);
+-        if (!temp_hdc) return OutOfMemory;
+-    }
++        own_dc = TRUE;
+     else
+     {
+         status = gdi_dc_acquire(graphics, &hdc);
+@@ -6300,8 +6761,15 @@
+     if (scaled_rect.Width >= 1 << 23) scaled_rect.Width = 1 << 23;
+     if (scaled_rect.Height >= 1 << 23) scaled_rect.Height = 1 << 23;
+ 
+-    get_font_hfont(graphics, font, format, &gdifont, NULL, NULL);
+-    oldfont = SelectObject(hdc, gdifont);
++    get_font_hfont(graphics, font, format, &gdifont, &lfw, NULL);
++    if (own_dc)
++    {
++        if (!acquire_font_dc(gdifont, &lfw, &font_dc))
++            return OutOfMemory;
++        hdc = font_dc.hdc;
++    }
++    else
++        oldfont = SelectObject(hdc, gdifont);
+ 
+     set_rect(bounds, rect->X, rect->Y, 0.0f, 0.0f);
+ 
+@@ -6312,7 +6780,7 @@
+ 
+     gdi_transform_acquire(graphics);
+ 
+-    gdip_format_string(graphics, hdc, string, length, font, &scaled_rect, format, TRUE,
++    gdip_format_string_lf(graphics, hdc, &lfw, string, length, font, &scaled_rect, format, TRUE,
+         measure_string_callback, &args);
+ 
+     gdi_transform_release(graphics);
+@@ -6350,12 +6818,15 @@
+         }
+     }
+ 
+-    SelectObject(hdc, oldfont);
+-    DeleteObject(gdifont);
+-end:
+-    if (temp_hdc)
+-        DeleteDC(temp_hdc);
++    if (own_dc)
++        release_font_dc(&font_dc);
+     else
++    {
++        SelectObject(hdc, oldfont);
++        DeleteObject(gdifont);
++    }
++end:
++    if (!own_dc)
+         gdi_dc_release(graphics, hdc);
+ 
+     return Ok;
+@@ -6435,11 +6906,14 @@
+     GpPointF rectcpy[4];
+     POINT corners[4];
+     REAL rel_width, rel_height, margin_x;
+-    INT save_state, format_flags = 0;
++    INT save_state = 0, format_flags = 0;
+     REAL offsety = 0.0;
+     struct draw_string_args args;
+     RectF scaled_rect;
+-    HDC hdc, temp_hdc=NULL;
++    struct font_dc font_dc = { 0 };
++    LOGFONTW lfw;
++    BOOL own_dc = FALSE;
++    HDC hdc = NULL;
+     TEXTMETRICW textmetric;
+ 
+     TRACE("(%p, %s, %i, %p, %s, %p, %p)\n", graphics, debugstr_wn(string, length),
+@@ -6459,7 +6933,8 @@
+     }
+     else
+     {
+-        hdc = temp_hdc = CreateCompatibleDC(0);
++        /* one of acquire_font_dc once the font is known: text is only measured with it, whatever its clip */
++        own_dc = TRUE;
+     }
+ 
+     if(format){
+@@ -6484,7 +6959,8 @@
+         TRACE("line align %d, offsety %f\n", format->line_align, offsety);
+     }
+ 
+-    save_state = SaveDC(hdc);
++    if (!own_dc)
++        save_state = SaveDC(hdc);
+ 
+     transform_properties(graphics, NULL, TRUE, &rel_width, &rel_height, NULL);
+     rectcpy[3].X = rectcpy[0].X = rect->X;
+@@ -6511,7 +6987,7 @@
+     if (scaled_rect.Width >= 1 << 23) scaled_rect.Width = 1 << 23;
+     if (scaled_rect.Height >= 1 << 23) scaled_rect.Height = 1 << 23;
+ 
+-    if (!(format_flags & StringFormatFlagsNoClip) &&
++    if (!own_dc && !(format_flags & StringFormatFlagsNoClip) &&
+         scaled_rect.Width != 1 << 23 && scaled_rect.Height != 1 << 23 &&
+         rect->Width > 0.0 && rect->Height > 0.0)
+     {
+@@ -6520,8 +6996,16 @@
+         SelectClipRgn(hdc, rgn);
+     }
+ 
+-    get_font_hfont(graphics, font, format, &gdifont, NULL, NULL);
+-    SelectObject(hdc, gdifont);
++    get_font_hfont(graphics, font, format, &gdifont, &lfw, NULL);
++    if (own_dc)
++    {
++        if (!acquire_font_dc(gdifont, &lfw, &font_dc))
++            goto end;
++        hdc = font_dc.hdc;
++        gdifont = NULL;
++    }
++    else
++        SelectObject(hdc, gdifont);
+ 
+     args.brush = brush;
+ 
+@@ -6531,25 +7015,29 @@
+     args.rel_width = rel_width;
+     args.rel_height = rel_height;
+ 
+-    gdi_transform_acquire(graphics);
++    gdi_transform_acquire_saved(graphics, hdc);
+ 
+     GetTextMetricsW(hdc, &textmetric);
+     args.ascent = textmetric.tmAscent / rel_height;
+ 
+-    gdip_format_string(graphics, hdc, string, length, font, &scaled_rect, format, TRUE,
++    gdip_format_string_lf(graphics, hdc, &lfw, string, length, font, &scaled_rect, format, TRUE,
+         draw_string_callback, &args);
+ 
+-    gdi_transform_release(graphics);
++    gdi_transform_release_saved(graphics);
+ 
+     DeleteObject(rgn);
+     DeleteObject(gdifont);
+ end:
+-    RestoreDC(hdc, save_state);
+-
+-    if (temp_hdc)
+-        DeleteDC(temp_hdc);
++    if (own_dc)
++    {
++        if (font_dc.hdc)
++            release_font_dc(&font_dc);
++    }
+     else
++    {
++        RestoreDC(hdc, save_state);
+         gdi_dc_release(graphics, hdc);
++    }
+ 
+     return Ok;
+ }
+@@ -7610,6 +8098,48 @@
+     return Ok;
+ }
+ 
++/* What gdi_transform_acquire sets, leaving out the calls that would change nothing */
++static void set_gdi_device_transform(HDC hdc)
++{
++    POINT org;
++
++    ModifyWorldTransform(hdc, NULL, MWT_IDENTITY);
++    if (GetGraphicsMode(hdc) != GM_COMPATIBLE)
++        SetGraphicsMode(hdc, GM_COMPATIBLE);
++    if (GetMapMode(hdc) != MM_TEXT)
++        SetMapMode(hdc, MM_TEXT);
++    if (!GetWindowOrgEx(hdc, &org) || org.x || org.y)
++        SetWindowOrgEx(hdc, 0, 0, NULL);
++    if (!GetViewportOrgEx(hdc, &org) || org.x || org.y)
++        SetViewportOrgEx(hdc, 0, 0, NULL);
++}
++
++/* gdi_transform_acquire for callers that saved the state of hdc, the DC of the graphics, and restore it after
++ * gdi_transform_release_saved: the DC is not saved a second time. RestoreDC selects the font, brush and pen again
++ * in each driver, which made it the dearest call of filling a path in Adobe Premiere Pro. Metafiles record each
++ * call, and keep those of gdi_transform_acquire. */
++static void gdi_transform_acquire_saved(GpGraphics *graphics, HDC hdc)
++{
++    if (graphics->gdi_transform_acquire_count == 0 && has_gdi_dc(graphics))
++    {
++        DWORD type = GetObjectType(hdc);
++
++        if (type != OBJ_DC && type != OBJ_MEMDC)
++        {
++            gdi_transform_acquire(graphics);
++            return;
++        }
++        set_gdi_device_transform(hdc);
++        graphics->gdi_transform_kept = TRUE;
++    }
++    graphics->gdi_transform_acquire_count++;
++}
++
++static void gdi_transform_release_saved(GpGraphics *graphics)
++{
++    gdi_transform_release(graphics);
++}
++
+ GpStatus gdi_transform_acquire(GpGraphics *graphics)
+ {
+     if (graphics->gdi_transform_acquire_count == 0 && has_gdi_dc(graphics))
+@@ -7622,6 +8152,7 @@
+             return stat;
+ 
+         graphics->gdi_transform_save = SaveDC(hdc);
++        graphics->gdi_transform_kept = FALSE;
+         ModifyWorldTransform(hdc, NULL, MWT_IDENTITY);
+         SetGraphicsMode(hdc, GM_COMPATIBLE);
+         SetMapMode(hdc, MM_TEXT);
+@@ -7639,7 +8170,7 @@
+         ERR("called without matching gdi_transform_acquire\n");
+         return GenericError;
+     }
+-    if (graphics->gdi_transform_acquire_count == 1 && graphics->hdc)
++    if (graphics->gdi_transform_acquire_count == 1 && graphics->hdc && !graphics->gdi_transform_kept)
+     {
+         RestoreDC(graphics->hdc, graphics->gdi_transform_save);
+         gdi_dc_release(graphics, graphics->hdc);
+@@ -7969,7 +8500,7 @@
+     if (!(flags & DriverStringOptionsRealizedAdvance) && length > 1)
+     {
+         real_positions = malloc(sizeof(*real_positions) * length);
+-        eto_positions = malloc(sizeof(*eto_positions) * 2 * (length - 1));
++        eto_positions = malloc(sizeof(*eto_positions) * 2 * length);
+         if (!real_positions || !eto_positions)
+         {
+             free(real_positions);
+@@ -8029,11 +8560,23 @@
+ 
+     SetTextAlign(hdc, TA_BASELINE|TA_LEFT);
+ 
+-    gdi_transform_acquire(graphics);
++    gdi_transform_acquire_saved(graphics, hdc);
++
++    if (eto_positions)
++    {
++        /* ExtTextOutW reads a pair for the last glyph too: its advance ends an underline or a strikeout */
++        SIZE size;
++
++        if (!((eto_flags & ETO_GLYPH_INDEX) ? GetTextExtentPointI(hdc, text + length - 1, 1, &size)
++                                            : GetTextExtentPoint32W(hdc, text + length - 1, 1, &size)))
++            size.cx = 0;
++        eto_positions[2 * length - 2] = size.cx;
++        eto_positions[2 * length - 1] = 0;
++    }
+ 
+     ExtTextOutW(hdc, gdip_round(pt.X), gdip_round(pt.Y), eto_flags, NULL, text, length, eto_positions);
+ 
+-    gdi_transform_release(graphics);
++    gdi_transform_release_saved(graphics);
+ 
+     RestoreDC(hdc, save_state);
+ 
+@@ -8058,11 +8601,20 @@
+     POINT *pti;
+     HFONT hfont;
+     HDC hdc;
++    struct font_dc font_dc;
++    LOGFONTW lfw;
+     int min_x=INT_MAX, min_y=INT_MAX, max_x=INT_MIN, max_y=INT_MIN, i, x, y;
+     DWORD max_glyphsize=0;
+     GLYPHMETRICS glyphmetrics;
+     static const MAT2 identity = {{0,1}, {0,0}, {0,0}, {0,1}};
+-    BYTE *glyph_mask;
++    struct glyph_bits
++    {
++        GLYPHMETRICS metrics;
++        DWORD size, offset;
++        BOOL have_bits;
++    } *glyphs;
++    BYTE *glyph_data = NULL;
++    DWORD glyph_data_size = 0, glyph_data_used = 0;
+     BYTE *text_mask;
+     int text_mask_stride;
+     BYTE *pixel_data;
+@@ -8107,29 +8659,88 @@
+         free(real_positions);
+     }
+ 
+-    get_font_hfont(graphics, font, format, &hfont, NULL, matrix);
++    get_font_hfont(graphics, font, format, &hfont, &lfw, matrix);
+ 
+-    hdc = CreateCompatibleDC(0);
+-    SelectObject(hdc, hfont);
++    glyphs = malloc(sizeof(*glyphs) * length);
++    if (!glyphs)
++    {
++        free(pti);
++        DeleteObject(hfont);
++        return OutOfMemory;
++    }
++
++    if (!acquire_font_dc(hfont, &lfw, &font_dc))
++    {
++        ERR("CreateCompatibleDC failed\n");
++        free(glyphs);
++        free(pti);
++        return GenericError;
++    }
++    hdc = font_dc.hdc;
+ 
+-    /* Get the boundaries of the text to be drawn */
++    /* Get the boundaries of the text to be drawn, and the glyphs: with room for them, one call gets both */
+     for (i=0; i<length; i++)
+     {
+-        DWORD glyphsize;
++        DWORD glyphsize, room;
+         int left, top, right, bottom;
++        BOOL have_bits = FALSE;
+ 
++        if (glyph_data_size - glyph_data_used < 4096)
++        {
++            DWORD size = max(glyph_data_size * 2, glyph_data_used + 4096);
++            BYTE *data = realloc(glyph_data, size);
++
++            if (data)
++            {
++                glyph_data = data;
++                glyph_data_size = size;
++            }
++        }
++
++        room = glyph_data_size - glyph_data_used;
+         glyphsize = GetGlyphOutlineW(hdc, text[i], ggo_flags,
+-            &glyphmetrics, 0, NULL, &identity);
++            &glyphmetrics, room, room ? glyph_data + glyph_data_used : NULL, &identity);
++        if (glyphsize != GDI_ERROR && glyphsize <= room)
++            have_bits = TRUE;
++        else
++        {
++            /* the room left may be too small */
++            if (glyphsize == GDI_ERROR)
++                glyphsize = GetGlyphOutlineW(hdc, text[i], ggo_flags,
++                    &glyphmetrics, 0, NULL, &identity);
++
++            if (glyphsize != GDI_ERROR && glyphsize > room)
++            {
++                BYTE *data = realloc(glyph_data, glyph_data_used + glyphsize);
++                GLYPHMETRICS metrics;
++
++                if (data)
++                {
++                    glyph_data = data;
++                    glyph_data_size = glyph_data_used + glyphsize;
++                    have_bits = GetGlyphOutlineW(hdc, text[i], ggo_flags, &metrics, glyphsize,
++                        glyph_data + glyph_data_used, &identity) != GDI_ERROR;
++                }
++            }
++        }
+ 
+         if (glyphsize == GDI_ERROR)
+         {
+             ERR("GetGlyphOutlineW failed\n");
++            free(glyph_data);
++            free(glyphs);
+             free(pti);
+-            DeleteDC(hdc);
+-            DeleteObject(hfont);
++            release_font_dc(&font_dc);
+             return GenericError;
+         }
+ 
++        glyphs[i].metrics = glyphmetrics;
++        glyphs[i].size = glyphsize;
++        glyphs[i].offset = glyph_data_used;
++        glyphs[i].have_bits = have_bits;
++        if (have_bits)
++            glyph_data_used += glyphsize;
++
+         if (glyphsize > max_glyphsize)
+             max_glyphsize = glyphsize;
+ 
+@@ -8153,48 +8764,47 @@
+         }
+     }
+ 
++    release_font_dc(&font_dc);
++
+     if (max_glyphsize == 0)
+     {
+         /* Nothing to draw. */
++        free(glyph_data);
++        free(glyphs);
+         free(pti);
+-        DeleteDC(hdc);
+-        DeleteObject(hfont);
+         return Ok;
+     }
+ 
+-    glyph_mask = calloc(1, max_glyphsize);
+     text_mask = calloc(1, (max_x - min_x) * (max_y - min_y));
+     text_mask_stride = max_x - min_x;
+ 
+-    if (!(glyph_mask && text_mask))
++    if (!text_mask)
+     {
+-        free(glyph_mask);
+-        free(text_mask);
++        free(glyph_data);
++        free(glyphs);
+         free(pti);
+-        DeleteDC(hdc);
+-        DeleteObject(hfont);
+         return OutOfMemory;
+     }
+ 
+     /* Generate a mask for the text */
+     for (i=0; i<length; i++)
+     {
+-        DWORD ret;
++        const BYTE *glyph_mask;
+         int left, top, stride;
+ 
+-        ret = GetGlyphOutlineW(hdc, text[i], ggo_flags,
+-            &glyphmetrics, max_glyphsize, glyph_mask, &identity);
+-
+-        if (ret == GDI_ERROR || ret == 0)
++        if (!glyphs[i].have_bits || !glyphs[i].size)
+             continue; /* empty glyph */
+ 
++        glyphmetrics = glyphs[i].metrics;
++        glyph_mask = glyph_data + glyphs[i].offset;
++
+         left = pti[i].x + glyphmetrics.gmptGlyphOrigin.x;
+         top = pti[i].y - glyphmetrics.gmptGlyphOrigin.y;
+         stride = (glyphmetrics.gmBlackBoxX + 3) & (~3);
+ 
+         for (y=0; y<glyphmetrics.gmBlackBoxY; y++)
+         {
+-            BYTE *glyph_val = glyph_mask + y * stride;
++            const BYTE *glyph_val = glyph_mask + y * stride;
+             BYTE *text_val = text_mask + (left - min_x) + (top - min_y + y) * text_mask_stride;
+             for (x=0; x<glyphmetrics.gmBlackBoxX; x++)
+             {
+@@ -8206,9 +8816,8 @@
+     }
+ 
+     free(pti);
+-    DeleteDC(hdc);
+-    DeleteObject(hfont);
+-    free(glyph_mask);
++    free(glyphs);
++    free(glyph_data);
+ 
+     /* get the brush data */
+     pixel_data = calloc((max_x - min_x) * (max_y - min_y), 4);
+--- a/dlls/gdiplus/image.c
++++ b/dlls/gdiplus/image.c
+@@ -1838,14 +1838,38 @@
+     }
+ }
+ 
++/* The resolution of a memory DC is the system DPI, read once when the process starts, or 96 for threads that are not
++ * DPI aware: it is kept for each of the two, in place of a DC for each bitmap made. */
++static LONG screen_resolution[2][2];
++
+ static GpStatus get_screen_resolution(REAL *xres, REAL *yres)
+ {
+-    HDC screendc = CreateCompatibleDC(0);
++    int aware = GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext()) != DPI_AWARENESS_UNAWARE;
++    LONG x = ReadAcquire(&screen_resolution[aware][0]), y = ReadAcquire(&screen_resolution[aware][1]);
++    HDC screendc;
++
++    if (x > 0 && y > 0)
++    {
++        *xres = (REAL)x;
++        *yres = (REAL)y;
++        return Ok;
++    }
++
++    screendc = CreateCompatibleDC(0);
+ 
+     if (!screendc) return GenericError;
+ 
+-    *xres = (REAL)GetDeviceCaps(screendc, LOGPIXELSX);
+-    *yres = (REAL)GetDeviceCaps(screendc, LOGPIXELSY);
++    x = GetDeviceCaps(screendc, LOGPIXELSX);
++    y = GetDeviceCaps(screendc, LOGPIXELSY);
++    *xres = (REAL)x;
++    *yres = (REAL)y;
++
++    /* the thread may have changed its awareness in between: keep only what the DC agrees with */
++    if (aware == (GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext()) != DPI_AWARENESS_UNAWARE))
++    {
++        WriteRelease(&screen_resolution[aware][1], y);
++        WriteRelease(&screen_resolution[aware][0], x);
++    }
+ 
+     DeleteDC(screendc);
+ 
+--- a/dlls/gdiplus/imageattributes.c
++++ b/dlls/gdiplus/imageattributes.c
+@@ -84,12 +84,24 @@
+     return stat;
+ }
+ 
++/* The last GpImageAttributes disposed of, for the next one made: Adobe Premiere Pro makes and disposes of one for
++ * each image it draws, and memory of their size took a search through the free blocks of the heap each time. */
++static GpImageAttributes *spare_imageattr;
++
++void free_spare_imageattr(void)
++{
++    free(InterlockedExchangePointer((void **)&spare_imageattr, NULL));
++}
++
+ GpStatus WINGDIPAPI GdipCreateImageAttributes(GpImageAttributes **imageattr)
+ {
+     if(!imageattr)
+         return InvalidParameter;
+ 
+-    *imageattr = calloc(1, sizeof(GpImageAttributes));
++    if ((*imageattr = InterlockedExchangePointer((void **)&spare_imageattr, NULL)))
++        memset(*imageattr, 0, sizeof(GpImageAttributes));
++    else
++        *imageattr = calloc(1, sizeof(GpImageAttributes));
+     if(!*imageattr) return OutOfMemory;
+ 
+     (*imageattr)->wrap = WrapModeClamp;
+@@ -101,6 +113,7 @@
+ 
+ GpStatus WINGDIPAPI GdipDisposeImageAttributes(GpImageAttributes *imageattr)
+ {
++    GpImageAttributes *old;
+     int i;
+ 
+     TRACE("(%p)\n", imageattr);
+@@ -109,9 +122,15 @@
+         return InvalidParameter;
+ 
+     for (i=0; i<ColorAdjustTypeCount; i++)
++    {
+         free(imageattr->colorremaptables[i].colormap);
++        imageattr->colorremaptables[i].colormap = NULL;
++    }
+ 
+-    free(imageattr);
++    /* the one kept before is freed, unless it is this one, disposed of twice */
++    old = InterlockedExchangePointer((void **)&spare_imageattr, imageattr);
++    if (old != imageattr)
++        free(old);
+ 
+     return Ok;
+ }
 --- a/dlls/gdiplus/region.c
 +++ b/dlls/gdiplus/region.c
-@@ -1140,6 +1140,113 @@
+@@ -121,6 +121,7 @@
+ 
+ static void get_region_bounding_box(struct region_element *element,
+     REAL *min_x, REAL *min_y, REAL *max_x, REAL *max_y, BOOL *empty, BOOL *infinite);
++static GpStatus transform_region_element(region_element* element, GpMatrix *matrix);
+ 
+ static inline INT get_element_size(const region_element* element)
+ {
+@@ -1140,6 +1141,113 @@
      return (edge1->x > edge2->x) - (edge1->x < edge2->x);
  }
  
@@ -295,7 +1606,7 @@ graphics.c
  static GpStatus edge_list_to_rgndata(struct edge_list *edges, FillMode fill_mode, RGNDATA **rgndata)
  {
      int i, start_x = 0, winding_count = 0;
-@@ -1148,7 +1255,7 @@
+@@ -1148,7 +1256,7 @@
      RECT *scans, bound = {0};
  
      /* sort edges */
@@ -304,7 +1615,7 @@ graphics.c
  
      /* allocate rgndata */
      *rgndata = malloc(sizeof(RGNDATAHEADER) + sizeof(RECT) * edges->length / 2);
-@@ -1191,6 +1298,8 @@
+@@ -1191,6 +1299,8 @@
          }
      }
  
@@ -313,7 +1624,7 @@ graphics.c
      (*rgndata)->rdh.dwSize = sizeof(RGNDATAHEADER);
      (*rgndata)->rdh.iType = RDH_RECTANGLES;
      (*rgndata)->rdh.nCount = scan_count;
-@@ -1200,12 +1309,81 @@
+@@ -1200,12 +1310,81 @@
      return Ok;
  }
  
@@ -395,7 +1706,7 @@ graphics.c
  
      if (!path->pathdata.Count)
      {
-@@ -1213,6 +1391,12 @@
+@@ -1213,6 +1392,12 @@
          return *hrgn ? Ok : OutOfMemory;
      }
  
@@ -408,7 +1719,442 @@ graphics.c
      if (stat == Ok)
          stat = GdipClonePath(path, &flat_path);
  
-@@ -2479,6 +2663,14 @@
+@@ -1372,6 +1557,402 @@
+     }
+ }
+ 
++/* A gdi32 region that is one rectangle at most, or infinite (a NULL HRGN of get_region_hrgn). */
++struct rect_region
++{
++    enum { RECT_REGION_EMPTY, RECT_REGION_RECT, RECT_REGION_INFINITE } type;
++    RECT rect;
++};
++
++/* as NtGdiSetRectRgn */
++static void set_rect_region(struct rect_region *rgn, INT left, INT top, INT right, INT bottom)
++{
++    if (left > right) { INT x = left; left = right; right = x; }
++    if (top > bottom) { INT y = top; top = bottom; bottom = y; }
++    if (left != right && top != bottom)
++    {
++        rgn->type = RECT_REGION_RECT;
++        rgn->rect.left = left;
++        rgn->rect.top = top;
++        rgn->rect.right = right;
++        rgn->rect.bottom = bottom;
++    }
++    else
++        rgn->type = RECT_REGION_EMPTY;
++}
++
++/* as overlapping() of win32u */
++static inline BOOL rects_overlap(const RECT *r1, const RECT *r2)
++{
++    return r1->right > r2->left && r1->left < r2->right && r1->bottom > r2->top && r1->top < r2->bottom;
++}
++
++/* The region that get_region_hrgn makes of an element, without making it, when that is a rectangle at most: for
++ * rectangles, paths of one rectangle and their intersections. Returns FALSE for other elements. */
++static BOOL get_rect_region(const region_element *element, const RECT *bounds, struct rect_region *rgn)
++{
++    struct rect_region left, right;
++    RECT rect;
++
++    switch (element->type)
++    {
++        case RegionDataInfiniteRect:
++            rgn->type = RECT_REGION_INFINITE;
++            return TRUE;
++        case RegionDataEmptyRect:
++            rgn->type = RECT_REGION_EMPTY;
++            return TRUE;
++        case RegionDataRect:
++        {
++            const GpRectF *rc = &element->elementdata.rect;
++
++            if (rc->Width <= 0.0 || rc->Height <= 0.0)
++                rgn->type = RECT_REGION_EMPTY;
++            else
++                set_rect_region(rgn, rgn_round(rc->X), rgn_round(rc->Y),
++                    rgn_round(rc->X + rc->Width), rgn_round(rc->Y + rc->Height));
++            return TRUE;
++        }
++        case RegionDataPath:
++            /* as get_path_hrgn */
++            if (!element->elementdata.path->pathdata.Count)
++            {
++                rgn->type = RECT_REGION_EMPTY;
++                return TRUE;
++            }
++            if (!flat_path_to_rect(element->elementdata.path, bounds, &rect))
++                return FALSE;
++            set_rect_region(rgn, rect.left, rect.top, rect.right, rect.bottom);
++            return TRUE;
++        case CombineModeIntersect:
++            if (!get_rect_region(element->elementdata.combine.left, bounds, &left) ||
++                !get_rect_region(element->elementdata.combine.right, bounds, &right))
++                return FALSE;
++            if (left.type == RECT_REGION_INFINITE)
++                *rgn = right;
++            else if (right.type == RECT_REGION_INFINITE)
++                *rgn = left;
++            /* as CombineRgn with RGN_AND */
++            else if (left.type == RECT_REGION_EMPTY || right.type == RECT_REGION_EMPTY ||
++                     !rects_overlap(&left.rect, &right.rect))
++                rgn->type = RECT_REGION_EMPTY;
++            else
++            {
++                rgn->type = RECT_REGION_RECT;
++                rgn->rect.left = max(left.rect.left, right.rect.left);
++                rgn->rect.top = max(left.rect.top, right.rect.top);
++                rgn->rect.right = min(left.rect.right, right.rect.right);
++                rgn->rect.bottom = min(left.rect.bottom, right.rect.bottom);
++            }
++            return TRUE;
++        default:
++            return FALSE;
++    }
++}
++
++/* The last gdi32 regions that get_region_hrgn made of paths, by the element and bounds they were made of. Adobe
++ * Premiere Pro clips to paths of a few rectangles and asks GdipIsVisibleRect before most things it draws: making
++ * the same region again each time took a tenth of its interface thread. */
++static struct hrgn_cache_entry
++{
++    BYTE *key;
++    DWORD key_size;
++    HRGN hrgn; /* NULL: infinite */
++} hrgn_cache[8];
++static unsigned int hrgn_cache_next;
++static SRWLOCK hrgn_cache_lock = SRWLOCK_INIT;
++
++void free_region_hrgn_cache(void)
++{
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(hrgn_cache); i++)
++    {
++        free(hrgn_cache[i].key);
++        DeleteObject(hrgn_cache[i].hrgn);
++        hrgn_cache[i].key = NULL;
++        hrgn_cache[i].hrgn = NULL;
++    }
++}
++
++struct key_writer
++{
++    BYTE *buf;
++    DWORD pos, size;
++    BOOL has_path;
++};
++
++static void key_write(struct key_writer *w, const void *data, DWORD size)
++{
++    if (w->pos <= w->size && size <= w->size - w->pos)
++        memcpy(w->buf + w->pos, data, size);
++    w->pos = (w->pos <= w->size && size <= w->size - w->pos) ? w->pos + size : w->size + 1;
++}
++
++/* everything of an element that get_region_hrgn reads */
++static void key_write_element(struct key_writer *w, const region_element *element)
++{
++    key_write(w, &element->type, sizeof(element->type));
++    switch (element->type)
++    {
++        case RegionDataInfiniteRect:
++        case RegionDataEmptyRect:
++            return;
++        case RegionDataRect:
++            key_write(w, &element->elementdata.rect, sizeof(element->elementdata.rect));
++            return;
++        case RegionDataPath:
++        {
++            const GpPath *path = element->elementdata.path;
++
++            w->has_path = TRUE;
++            key_write(w, &path->fill, sizeof(path->fill));
++            key_write(w, &path->pathdata.Count, sizeof(path->pathdata.Count));
++            if (path->pathdata.Count > 0)
++            {
++                key_write(w, path->pathdata.Points, path->pathdata.Count * sizeof(*path->pathdata.Points));
++                key_write(w, path->pathdata.Types, path->pathdata.Count);
++            }
++            return;
++        }
++        default:
++            key_write_element(w, element->elementdata.combine.left);
++            key_write_element(w, element->elementdata.combine.right);
++            return;
++    }
++}
++
++/* Finds or makes the region of element in the cache, then calls use() with it while the cache is locked; returns
++ * FALSE when the region is not to be kept: it has no path, or its key does not fit. */
++static BOOL with_cached_region_hrgn(region_element *element, const RECT *bounds,
++    GpStatus (*use)(HRGN hrgn, void *param), void *param, GpStatus *stat)
++{
++    BYTE buf[1024], *key;
++    struct key_writer w = { buf, 0, sizeof(buf), FALSE };
++    struct hrgn_cache_entry *entry;
++    unsigned int i;
++    HRGN hrgn;
++
++    key_write(&w, bounds, sizeof(*bounds));
++    key_write_element(&w, element);
++    if (!w.has_path || w.pos > w.size)
++        return FALSE;
++
++    AcquireSRWLockExclusive(&hrgn_cache_lock);
++    for (i = 0; i < ARRAY_SIZE(hrgn_cache); i++)
++    {
++        entry = &hrgn_cache[i];
++        if (entry->key && entry->key_size == w.pos && !memcmp(entry->key, buf, w.pos))
++        {
++            *stat = use(entry->hrgn, param);
++            ReleaseSRWLockExclusive(&hrgn_cache_lock);
++            return TRUE;
++        }
++    }
++    ReleaseSRWLockExclusive(&hrgn_cache_lock);
++
++    if ((*stat = get_region_hrgn(element, bounds, &hrgn)) != Ok)
++        return TRUE;
++    if (!(key = malloc(w.pos)))
++    {
++        *stat = use(hrgn, param);
++        DeleteObject(hrgn);
++        return TRUE;
++    }
++    memcpy(key, buf, w.pos);
++
++    AcquireSRWLockExclusive(&hrgn_cache_lock);
++    *stat = use(hrgn, param);
++    entry = &hrgn_cache[hrgn_cache_next];
++    hrgn_cache_next = (hrgn_cache_next + 1) % ARRAY_SIZE(hrgn_cache);
++    free(entry->key);
++    DeleteObject(entry->hrgn);
++    entry->key = key;
++    entry->key_size = w.pos;
++    entry->hrgn = hrgn;
++    ReleaseSRWLockExclusive(&hrgn_cache_lock);
++    return TRUE;
++}
++
++struct rect_visible_param
++{
++    const RECT *rect;
++    BOOL *res;
++};
++
++static GpStatus use_rect_visible(HRGN hrgn, void *param)
++{
++    struct rect_visible_param *p = param;
++
++    *p->res = hrgn ? RectInRegion(hrgn, p->rect) : TRUE;
++    return Ok;
++}
++
++static GpStatus use_copy(HRGN hrgn, void *param)
++{
++    HRGN *copy = param;
++
++    if (!hrgn)
++    {
++        *copy = NULL;
++        return Ok;
++    }
++    if (!(*copy = CreateRectRgn(0, 0, 0, 0)))
++        return OutOfMemory;
++    CombineRgn(*copy, hrgn, NULL, RGN_COPY);
++    return Ok;
++}
++
++/* get_region_hrgn, from the cache for regions with paths: the caller owns the region it gets */
++GpStatus get_region_hrgn_cached(struct region_element *element, const RECT *bounds, HRGN *hrgn)
++{
++    GpStatus stat;
++
++    if (with_cached_region_hrgn(element, bounds, use_copy, hrgn, &stat))
++        return stat;
++    return get_region_hrgn(element, bounds, hrgn);
++}
++
++/* GdipGetRegionHRgn without a graphics, then RectInRegion. Regions of rectangles take no gdi32 region: Adobe Premiere
++ * Pro asks GdipIsVisibleRect before most things it draws, and the gdi32 regions took a fifth of its interface
++ * thread. */
++GpStatus region_rect_visible(region_element *element, const RECT *rect, BOOL *res)
++{
++    REAL min_x, min_y, max_x, max_y;
++    BOOL empty, infinite;
++    struct rect_region rgn;
++    RECT bounds, rc;
++    GpStatus stat;
++    HRGN hrgn;
++
++    get_region_bounding_box(element, &min_x, &min_y, &max_x, &max_y, &empty, &infinite);
++
++    if (empty)
++    {
++        /* a NULL HRGN if infinite, an empty one if not */
++        *res = infinite;
++        return Ok;
++    }
++
++    bounds.left = floorf(min_x);
++    bounds.top = floorf(min_y);
++    bounds.right = ceilf(max_x) + 1;
++    bounds.bottom = ceilf(max_y) + 1;
++
++    if (get_rect_region(element, &bounds, &rgn))
++    {
++        /* as NtGdiRectInRegion */
++        rc = *rect;
++        if (rc.left > rc.right) { INT x = rc.left; rc.left = rc.right; rc.right = x; }
++        if (rc.top > rc.bottom) { INT y = rc.top; rc.top = rc.bottom; rc.bottom = y; }
++        *res = rgn.type == RECT_REGION_INFINITE ||
++            (rgn.type == RECT_REGION_RECT && rects_overlap(&rgn.rect, &rc));
++        return Ok;
++    }
++
++    {
++        struct rect_visible_param param = { rect, res };
++
++        if (with_cached_region_hrgn(element, &bounds, use_rect_visible, &param, &stat))
++            return stat;
++    }
++
++    stat = get_region_hrgn(element, &bounds, &hrgn);
++    if (stat != Ok)
++        return stat;
++
++    if (!hrgn)
++    {
++        *res = TRUE;
++        return Ok;
++    }
++
++    *res = RectInRegion(hrgn, rect);
++    DeleteObject(hrgn);
++    return Ok;
++}
++
++/* A copy of a small region on the stack, for transform_region_element to change: the paths have their own points,
++ * and share their types with the region copied. */
++struct element_copies
++{
++    region_element elements[32];
++    GpPath paths[8];
++    GpPointF points[256];
++    int elements_used, paths_used, points_used;
++};
++
++static region_element *copy_elements(const region_element *element, struct element_copies *c)
++{
++    region_element *copy;
++
++    if (c->elements_used >= ARRAY_SIZE(c->elements))
++        return NULL;
++    copy = &c->elements[c->elements_used++];
++    switch (element->type)
++    {
++        case RegionDataInfiniteRect:
++        case RegionDataEmptyRect:
++        case RegionDataRect:
++            *copy = *element;
++            return copy;
++        case RegionDataPath:
++        {
++            const GpPath *path = element->elementdata.path;
++            GpPath *path_copy;
++
++            if (c->paths_used >= ARRAY_SIZE(c->paths) || path->pathdata.Count < 0 ||
++                path->pathdata.Count > ARRAY_SIZE(c->points) - c->points_used)
++                return NULL;
++            path_copy = &c->paths[c->paths_used++];
++            *path_copy = *path;
++            path_copy->pathdata.Points = &c->points[c->points_used];
++            if (path->pathdata.Count)
++                memcpy(path_copy->pathdata.Points, path->pathdata.Points,
++                       path->pathdata.Count * sizeof(*path->pathdata.Points));
++            c->points_used += path->pathdata.Count;
++            copy->type = RegionDataPath;
++            copy->elementdata.path = path_copy;
++            return copy;
++        }
++        case CombineModeIntersect:
++        case CombineModeUnion:
++        case CombineModeXor:
++        case CombineModeExclude:
++        case CombineModeComplement:
++            copy->type = element->type;
++            if (!(copy->elementdata.combine.left = copy_elements(element->elementdata.combine.left, c)) ||
++                !(copy->elementdata.combine.right = copy_elements(element->elementdata.combine.right, c)))
++                return NULL;
++            return copy;
++        default:
++            return NULL;
++    }
++}
++
++/* GdipTransformRegion and GdipGetRegionBounds for a copy of a region, without the copy taking memory: only for
++ * small regions and matrices that keep rectangles as such. Returns FALSE for others. */
++BOOL get_transformed_region_bounds(const region_element *element, GpMatrix *matrix, GpGraphics *graphics,
++    GpRectF *rect)
++{
++    struct element_copies copies;
++    GpRegion region;
++    region_element *copy;
++
++    if (matrix->matrix[1] != 0.0 || matrix->matrix[2] != 0.0)
++        return FALSE;
++    copies.elements_used = copies.paths_used = copies.points_used = 0;
++    if (!(copy = copy_elements(element, &copies)))
++        return FALSE;
++    /* with no rotation or shear, this moves rectangles and points and takes no memory */
++    if (transform_region_element(copy, matrix) != Ok)
++        return FALSE;
++
++    region.num_children = 0;
++    region.node = *copy;
++    return GdipGetRegionBounds(&region, graphics, rect) == Ok;
++}
++
+ /*****************************************************************************
+  * GdipGetRegionHRgn [GDIPLUS.@]
+  */
+@@ -1501,8 +2082,6 @@
+  */
+ GpStatus WINGDIPAPI GdipIsVisibleRegionRect(GpRegion* region, REAL x, REAL y, REAL w, REAL h, GpGraphics *graphics, BOOL *res)
+ {
+-    HRGN hrgn;
+-    GpStatus stat;
+     RECT rect;
+ 
+     TRACE("(%p, %.2f, %.2f, %.2f, %.2f, %p, %p)\n", region, x, y, w, h, graphics, res);
+@@ -1510,21 +2089,8 @@
+     if(!region || !res)
+         return InvalidParameter;
+ 
+-    if((stat = GdipGetRegionHRgn(region, NULL, &hrgn)) != Ok)
+-        return stat;
+-
+-    /* infinite */
+-    if(!hrgn){
+-        *res = TRUE;
+-        return Ok;
+-    }
+-
+     SetRect(&rect, ceilr(x), ceilr(y), ceilr(x + w), ceilr(y + h));
+-    *res = RectInRegion(hrgn, &rect);
+-
+-    DeleteObject(hrgn);
+-
+-    return Ok;
++    return region_rect_visible(&region->node, &rect, res);
+ }
+ 
+ /*****************************************************************************
+@@ -2479,6 +3045,14 @@
          {
              GpPath *path = element->elementdata.path;
              struct edge_list edge_list = { 0 };
@@ -423,7 +2169,7 @@ graphics.c
  
              stat = GdipFlattenPath(path, NULL, FlatnessDefault);
  
-@@ -2487,7 +2679,7 @@
+@@ -2487,7 +3061,7 @@
  
              if (stat == Ok)
              {

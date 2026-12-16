@@ -15,11 +15,15 @@ fail=0
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
-# gdiplus.dll in the repository is the one install.sh accepts
-if [ "$(sha256sum wine-speed/gdiplus.dll | cut -c1-64)" = "$(pin GDIPLUS_SHA)" ]; then
+# gdiplus.dll in the repository is the one install.sh accepts, and git has it (.gitignore leaves other DLLs out)
+if [ "$(sha256sum wine-speed/gdiplus.dll 2> /dev/null | cut -c1-64)" = "$(pin GDIPLUS_SHA)" ]; then
     echo "wine_speed: gdiplus.dll has the SHA-256 of install.sh"
 else
     echo "wine_speed: FAILED: wine-speed/gdiplus.dll differs from GDIPLUS_SHA in install.sh"; fail=1
+fi
+if git rev-parse --is-inside-work-tree > /dev/null 2>&1 &&
+    ! git ls-files --error-unmatch wine-speed/gdiplus.dll > /dev/null 2>&1; then
+    echo "wine_speed: FAILED: git does not have wine-speed/gdiplus.dll (see .gitignore)"; fail=1
 fi
 
 # font_cache.py on a copy of the runner's win32u.so
@@ -81,10 +85,16 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
     run_step 0
     grep -q 'speed patch is in the runner' "$t/step.out" && grep -q 'keeps 64 unused fonts' "$t/step.out" || step_ok=0
     [ "$(sums)" = "$(pin GDIPLUS_SHA) $(pin WIN32U_FAST_SHA) " ] || step_ok=0
+    # a gdiplus.dll of an earlier wine-speed/ (here any other file) gives way to this one, and the backup stays
+    printf 'earlier' >> "$h/runner/lib/wine/x86_64-windows/gdiplus.dll"
+    run_step 0
+    [ "$(sums)" = "$(pin GDIPLUS_SHA) $(pin WIN32U_FAST_SHA) " ] || step_ok=0
+    [ "$(sha256sum "$h/backups/runner-stock/gdiplus.dll" | cut -c1-64)" = "$(pin GDIPLUS_STOCK_SHA)" ] || step_ok=0
     run_step 1
     [ "$(sums)" = "$(pin GDIPLUS_STOCK_SHA) $(pin WIN32U_STOCK_SHA) " ] || step_ok=0
     if [ "$step_ok" = 1 ]; then
-        echo "wine_speed: the installer's step puts both files in, keeps the originals, and --stock-wine puts them back"
+        echo "wine_speed: the installer's step puts both files in, keeps the originals, replaces an earlier gdiplus.dll," \
+             "and --stock-wine puts them back"
     else
         sed 's/^/wine_speed: /' "$t/step.out"; echo "wine_speed: FAILED: the installer's step"; fail=1
     fi
@@ -104,11 +114,13 @@ elif ! command -v "$CC" > /dev/null 2>&1 || ! command -v python3 > /dev/null 2>&
 else
     G=dlls/gdiplus
     mkdir -p "$t/a"
-    tar -xJf "$TARBALL" -C "$t/a" --strip-components=1 \
-        "wine-11.17/$G/region.c" "wine-11.17/$G/graphics.c" "wine-11.17/$G/gdiplus_private.h"
+    tar -xJf "$TARBALL" -C "$t/a" --strip-components=1 "wine-11.17/$G/region.c" "wine-11.17/$G/graphics.c" \
+        "wine-11.17/$G/gdiplus_private.h" "wine-11.17/$G/gdiplus.c" "wine-11.17/$G/image.c" \
+        "wine-11.17/$G/imageattributes.c"
     for p in wine-speed/staging/*.patch; do patch -d "$t/a" -p1 --quiet < "$p"; done
     cp -r "$t/a" "$t/b"
     patch -d "$t/b" -p1 --quiet < wine-speed/gdiplus-fast.patch
+    patch -d "$t/b" -p1 --quiet < wine-speed/gdiplus-text.patch
     A=$t/a/$G
     B=$t/b/$G
     python3 -I wine-speed/check/extract.py "$t/extracted.h" "$A/region.c:cmp_edges" "$A/region.c:grow_capacity_geometric" \
@@ -123,7 +135,7 @@ else
         "$A/graphics.c:alpha_blend_bmp_pixels:old_alpha_blend_bmp_pixels" \
         "$B/graphics.c:alpha_blend_bmp_pixels:new_alpha_blend_bmp_pixels" \
         "$A/graphics.c:bitmap_scanline_span_fill:old_bitmap_scanline_span_fill" \
-        "$B/graphics.c:bitmap_scanline_span_fill:new_bitmap_scanline_span_fill"
+        "$B/graphics.c:bitmap_scanline_span_fill:new_bitmap_scanline_span_fill" "$B/graphics.c:bitmap_span_fill_color"
     "$CC" -std=gnu11 -O2 -w -I"$t" -o "$t/gdipcheck" wine-speed/check/gdipcheck.c -lm
     if "$t/gdipcheck" 4000 40000 0 400000 > "$t/out.txt"; then
         sed 's/^/wine_speed: /' "$t/out.txt"
