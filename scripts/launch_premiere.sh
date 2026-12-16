@@ -58,8 +58,7 @@ if [ "$POS" = 0 ] && [ "$HOME_MODE" = 0 ] && [ "$SECS" = 0 ]; then
     case "${PRNUX_START_PROJECT:-}" in
         /*.[pP][rR][pP][rR][oO][jJ])
             if [ -f "$PRNUX_START_PROJECT" ] && [ -r "$PRNUX_START_PROJECT" ]; then
-                set -- "$PRNUX_START_PROJECT"
-                if path=$(realpath -e -- "$1" 2> /dev/null); then
+                if path=$(realpath -e -- "$PRNUX_START_PROJECT" 2> /dev/null); then
                     FILES+=("Z:${path//\//\\}")
                 fi
             fi ;;
@@ -99,7 +98,8 @@ LOGD="$PRNUX_LOG_DIR/premiere_$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$LOGD"
 echo "$LOGD" > "$PRNUX_LOG_DIR/LATEST"
 
-# Plug-ins and extensions; unsigned CEP extensions need debug mode.
+# Plug-ins and extensions; unsigned CEP extensions need debug mode. One that cannot be linked (a real folder of that
+# name in the prefix, a missing source) is reported, and Premiere starts with the others.
 if [ "${#EXT_LOCATIONS[@]}" -gt 0 ]; then
     if ! command -v python3 > /dev/null 2>&1; then echo "--ext-location needs python3" >&2; exit 1; fi
     EXT_LOG="$LOGD/extensions.log"
@@ -108,7 +108,7 @@ if [ "${#EXT_LOCATIONS[@]}" -gt 0 ]; then
         cat "$EXT_LOG"
     else
         cat "$EXT_LOG" >&2
-        exit 1
+        echo "--ext-location: not everything was linked (above); Premiere starts anyway" >&2
     fi
     if grep -q '^extension ' "$EXT_LOG" && ! grep -aq '"PlayerDebugMode"="1"' "$WINEPREFIX/user.reg" 2> /dev/null; then
         REGTMP=$(mktemp)

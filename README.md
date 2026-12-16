@@ -275,12 +275,13 @@ Premiere plug-ins (Sapphire, Voukoder, ...) and CEP extensions (Motion Bro, ...)
 ```
 
 DIR can also be the `MediaCore` folder, a CEP `extensions` folder, one plug-in or extension folder, or a folder from the
-Windows layout (`Program Files`, `ProgramData`, a user's `AppData`), which is linked at the same path. Folders under
-MediaCore are copied as real folders with linked files (Premiere does not scan linked folders). Support folders that
-match a plug-in (for example `Program Files/BorisFX`, `ProgramData/GenArts`, `Program Files/Voukoder`) are linked, and
-`scripts/premiere_ext.py --register` sets Voukoder's COM registration and Sapphire's registry entries through Wine;
+Windows layout (`Program Files`, `ProgramData`, a user's `AppData`), which is linked at the same path. A plug-in folder
+under MediaCore becomes a real folder of links to its files (Premiere does not scan linked folders). Support folders
+that match a plug-in (for example `Program Files/BorisFX`, `ProgramData/GenArts`, `Program Files/Voukoder`) are linked,
+and `scripts/premiere_ext.py --register` sets Voukoder's COM registration and Sapphire's registry entries through Wine;
 CEP extensions get `PlayerDebugMode=1`. The links stay in the prefix, so later starts from the menu entry use them. The
-source folders must stay available; real files or folders of the same name in the prefix are not replaced.
+source folders must stay available; real files or folders of the same name in the prefix are not replaced (the launcher
+says so in its output and `extensions.log`, and Premiere starts with the rest).
 
 Requirements: x86_64 Linux with a Vulkan 1.3 capable GPU driver, an X11 or XWayland session, a sound server (PipeWire
 with `pipewire-pulse`, or PulseAudio), `sudo`, `curl`, `git`. The installer adds `python3`, python-xlib and a C
@@ -565,16 +566,18 @@ set up and `doctor.sh` reports:
   example "Masks" over "Motion"). On 26.5.2 with the launcher's settings the preview of the Export workspace shows the
   frames, masks included.
 - The shared plug-in folder `Program Files/Adobe/Common` (8 GB, shared with After Effects) is not copied; use
-  `--ext-location` to link its `Plug-ins/7.0/MediaCore` folder into the prefix (see *Premiere Pro 2026 launch options*).
+  `--ext-location` to link its `Plug-ins/7.0/MediaCore` folder into the prefix (see *Premiere Pro 2026 and 2027 launch
+  options*).
 - Logs: `~/.local/share/premierenux/logs/` (`install_*.log`, `premiere_*/err.log`). `PRNUX_WINEDEBUG=+seh` and
   other Wine debug channels work with `launch_premiere.sh`.
 - `winrt-json/build.sh` rebuilds the shim (needs the MinGW-w64 cross compiler); `winrt-json/test_json.c` is its
   self-test (`wine test_json.exe`).
 - `x11-drop/build.sh` rebuilds the drop library; `tests/x11_drop.sh` checks it without Wine, against stand-ins for
   Wine's `win32u.so` and `libX11.so.6`.
-- `tests/premiere_settings.sh`, `tests/premiere_ext.sh`, `tests/setup_media.sh`, `tests/menu_entry.sh`, `tests/thread_hints.sh` and
-  `tests/locale_fix.sh` check the launcher's settings and plug-in links for Premiere, the run of Adobe setup, the installer's menu step
-  (with the desktop shortcut), the thread hints and the locale that Premiere gets, without Wine.
+- `tests/premiere_settings.sh`, `tests/premiere_ext.sh`, `tests/setup_media.sh`, `tests/menu_entry.sh`,
+  `tests/thread_hints.sh` and `tests/locale_fix.sh` check the launcher's settings and plug-in links for Premiere, the run
+  of Adobe setup, the installer's menu step (with the desktop shortcut), the thread hints and the locale that Premiere
+  gets, without Wine.
 - `wine-speed/build.sh` rebuilds `gdiplus.dll`, `winmm.dll` and `winepulse.so` (downloads Wine's source; needs flex,
   bison, libpulse's development files and the MinGW-w64 cross compiler or clang with lld). `tests/wine_speed.sh
   wine-11.17.tar.xz` compares the patched functions of gdiplus with the original ones and checks that the sound clock
