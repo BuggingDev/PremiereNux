@@ -111,9 +111,12 @@ first start) and on a used one:
 
 A setting is written only when it differs, and Premiere keeps the values when it saves these files. Another latency
 chosen in *Audio Hardware* stays, and so does media analysis once Premiere has written its preferences. `PRNUX_PREMIERE_SETTINGS=0` leaves the Debug Database and the preferences alone,
-`PRNUX_SCR_DIALOG=1` keeps the report at start. Older versions of Premiere get only the report setting, and only once
-Premiere has written its own `SCRPriorState.json`. The launcher also sets `DXVK_CONFIG` to one queued frame, no wait
-for the vertical blank and the NVIDIA GPU reported as itself; a `DXVK_CONFIG` of your own replaces it.
+`PRNUX_SCR_DIALOG=1` keeps the report at start. Premiere Pro 25 draws its interface on the GPU too, and under Wine
+that gives buttons and fields odd shapes: it gets `MZ.Prefs.UseGpuAcceleration false` once Premiere has written its
+preferences, and `DS.DisableDirectXDisplay true` and `Player.DirectXAcceleratedRenderer false`. Older versions of
+Premiere get only the report setting, and only once Premiere has written its own `SCRPriorState.json`. The launcher
+also sets `DXVK_CONFIG` to one queued frame, no wait for the vertical blank and the NVIDIA GPU reported as itself; a
+`DXVK_CONFIG` of your own replaces it.
 
 Beside Premiere, `scripts/premiere_panels.py` watches for the popup windows that Wine leaves behind as black boxes
 after a menu or a tool flyout closes (`OS_PopupWindow`, `Uploading File...`), and for the wide black strip that a closed
