@@ -33,12 +33,17 @@ if ! LC_ALL=C grep -qa 'steady clock offset' "$RT_LIB/x86_64-unix/winepulse.so" 
     [ ! -f "$RT_LIB/x86_64-unix/winepulse.so" ] || warn "the runner's own winmm.dll or winepulse.so: the sound clock moves in steps of 10 ms that come 5 to 16 ms apart, Wine's sound threads run without their priority, and Premiere's sound needs 30 ms of latency (install.sh without --stock-wine puts the even one in)"
 elif LC_ALL=C grep -qa 'due back by the audio clock' "$RT_LIB/x86_64-windows/winmm.dll"; then ok "an even sound clock, buffers handed on as they play (20 ms of MME latency): winmm.dll and winepulse.so of wine-speed/"
 else warn "an earlier winmm.dll of wine-speed/: it gives buffers back only every 10 ms, so Premiere's sound keeps 30 ms of latency (install.sh puts the new one in)"; fi
+# and on Wine's Wayland driver (PRNUX_DISPLAY=wayland) drops come through wine-speed/'s winewayland.so; the runner's own takes none
+DISPLAY_MODE=$(prnux_display_mode)
+if LC_ALL=C grep -qa 'the source sent no data within' "$RT_LIB/x86_64-unix/winewayland.so" 2> /dev/null; then ok "drag and drop on Wine's Wayland driver: winewayland.so of wine-speed/"
+elif [ "$DISPLAY_MODE" = wayland ] && [ -f "$RT_LIB/x86_64-unix/winewayland.so" ]; then warn "the runner's own winewayland.so: Premiere takes no dropped files on Wine's Wayland driver (install.sh without --stock-wine puts the one of wine-speed/ in)"; fi
 if command -v python3 > /dev/null 2>&1 && FONTS=$(python3 -I "$HERE/font_cache.py" --show "$RT_LIB/x86_64-unix/win32u.so" 2> /dev/null); then
     if [ "$FONTS" -gt 10 ]; then ok "Wine keeps $FONTS unused fonts"
     else warn "Wine keeps $FONTS unused fonts: Premiere's interface loads fonts again on each redraw (install.sh raises it to 64)"; fi
 fi
 DROP_LIB="$PRNUX_HOME/lib/premierenux_drop.so"
-if [ ! -f "$DROP_LIB" ]; then warn "drop library missing: a dialog that Premiere opens for dropped files takes no input (install.sh builds it with a C compiler)"
+if [ "$DISPLAY_MODE" = wayland ]; then ok "drop library: not needed on Wine's Wayland driver"
+elif [ ! -f "$DROP_LIB" ]; then warn "drop library missing: a dialog that Premiere opens for dropped files takes no input (install.sh builds it with a C compiler)"
 elif [ "${PRNUX_DROP_FIX:-1}" = 0 ]; then warn "PRNUX_DROP_FIX=0: the drop library is left out"
 else case "$DROP_LIB" in
          *[[:space:]:]*) warn "the launcher cannot load $DROP_LIB: LD_PRELOAD splits paths at spaces and colons" ;;
@@ -102,7 +107,15 @@ fi
 
 sec "Graphics"
 printf '  route:    %s\n' "$(prnux_vulkan_mode) ($(is_d3d12_host && echo 'GPU through Direct3D 12' || echo "the host's own driver"))"
-printf '  display:  %s\n' "${DISPLAY:-none} ${WAYLAND_DISPLAY:+(Wayland session: $WAYLAND_DISPLAY, Wine runs on XWayland)}"
+if [ "$DISPLAY_MODE" = wayland ]; then
+    WL_SOCKET=$(prnux_wayland_socket) || WL_SOCKET="${WAYLAND_DISPLAY:-wayland-0} (not found)"
+    printf '  display:  Wayland %s, Wine'"'"'s Wayland driver (PRNUX_DISPLAY=%s)\n' "$WL_SOCKET" "${PRNUX_DISPLAY:-auto}"
+    for l in libwayland-client.so.0 libwayland-egl.so.1 libxkbcommon.so.0 libxkbregistry.so.0; do
+        prnux_have_lib "$l" || warn "$l missing: Wine's Wayland driver does not load ($(prnux_pkg_hint "$l"))"
+    done
+else
+    printf '  display:  %s\n' "${DISPLAY:-none}${WAYLAND_DISPLAY:+ (Wayland session: $WAYLAND_DISPLAY, Wine runs on Xwayland; PRNUX_DISPLAY=wayland takes its Wayland driver)}"
+fi
 if [ "${PRNUX_DISABLE_CUDA:-0}" = 1 ]; then ok "CUDA bridge hidden: Premiere renders in software (install.sh --cuda for its CUDA renderer)"
 elif [ "$PPMAJOR" -ge 26 ] && [ "${PRNUX_PREMIERE_SETTINGS:-1}" != 0 ] && command -v python3 > /dev/null 2>&1; then
     ok "CUDA bridge visible: Premiere uses its CUDA renderer; the launcher's settings keep the Program monitor drawn"

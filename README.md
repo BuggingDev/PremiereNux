@@ -33,6 +33,9 @@ Wine. It follows the [MattKC forum guide](https://forum.mattkc.com/viewtopic.php
 - **A launcher** that writes the settings Premiere needs under Wine, and works around what goes wrong without them:
   a blank Program monitor, popups left behind as black boxes, dialogs that freeze after a file drop, a missing sound
   device, a Turkish locale.
+- **Drag and drop from any desktop.** Files dropped from GTK 3, GTK 4 and Qt programs (the file managers of GNOME,
+  KDE, Xfce, Cinnamon and LXQt) arrive on X11 and Wayland desktops. Wine's own Wayland driver takes no drops; with
+  `PRNUX_DISPLAY=wayland` the one of `wine-speed/` takes them, and files on the clipboard.
 - **A faster interface.** With the patched `gdiplus` and a larger font cache, Premiere's interface thread works two
   thirds less during playback, and the window answers in 2 ms (95th percentile) in place of 12 to 85 ms.
 - **Low latency.** A frame that a display thread draws reaches the screen about 1.5 ms later, where Wine held it up to
@@ -85,7 +88,8 @@ The test machine (`fastfetch`):
 
 ## Requirements
 
-- x86_64 Linux, with an X11 or Xwayland session
+- x86_64 Linux, with an X11 or a Wayland session (Wine draws through Xwayland there, or through its own Wayland driver
+  with `PRNUX_DISPLAY=wayland`)
 - a GPU driver with Vulkan 1.3
 - a sound server: PipeWire with `pipewire-pulse`, or PulseAudio
 - `sudo`, `curl` and `git` (the installer adds `python3`, python-xlib and a C compiler when they are missing)
@@ -171,7 +175,7 @@ one of these:
 | `--no-dzn` | no dzn and Mesa OpenGL (the default when `/dev/dxg` is missing) |
 | `--build-shim` | build the JSON shim from `winrt-json/` (needs MinGW-w64) |
 | `--build-wine-speed` | build the files of `wine-speed/` from Wine's source in place of the shipped ones |
-| `--stock-wine` | keep, or put back, the runner's own `gdiplus.dll`, `winmm.dll`, `winepulse.so` and font cache |
+| `--stock-wine` | keep, or put back, the runner's own `gdiplus.dll`, `winmm.dll`, `winepulse.so`, `winewayland.so` and font cache |
 | `--force` | redo parts that look finished |
 | `--dry-run` | show the plan and change nothing |
 
@@ -236,6 +240,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_SURFACE_FLUSH_MS=N` | 2 | how often, in ms, `wine-speed/`'s gdiplus hands what was drawn to the screen; 0 turns it off |
 | `PRNUX_PRESENT_FIX=0` | 1 | leave out the Vulkan present layer |
 | `PRNUX_VULKAN=...` | `auto` | the Vulkan driver: `auto`, `dzn` (Vulkan on Direct3D 12) or `system` |
+| `PRNUX_DISPLAY=...` | `auto` | Wine's display driver: `x11` (on Xwayland under a Wayland desktop), or `wayland`; `auto` takes X11 unless there is no X server ([details](docs/how-it-works.md#x11-or-wayland)) |
 | `PRNUX_WINEDEBUG=...` | `-all` | Wine's debug channels, for example `+seh` |
 | `PRNUX_EXTRA_OVERRIDES=...` | none | more Wine DLL overrides, as in `WINEDLLOVERRIDES` |
 | `PP_DIR=DIR` | set by the installer | the Premiere folder in the prefix to start |
@@ -286,9 +291,9 @@ Under plain Wine, Premiere's interface thread was busy for nearly all of playbac
 
 The parts that do it:
 
-- `wine-speed/` replaces four files of the Wine runner: `gdiplus.dll` (faster drawing, and a thread that hands what
-  was drawn to the screen every 2 ms), `win32u.so` (64 fonts kept in place of 10), and `winmm.dll` with `winepulse.so`
-  (an even sound clock).
+- `wine-speed/` replaces four files of the Wine runner for this: `gdiplus.dll` (faster drawing, and a thread that
+  hands what was drawn to the screen every 2 ms), `win32u.so` (64 fonts kept in place of 10), and `winmm.dll` with
+  `winepulse.so` (an even sound clock). A fifth, `winewayland.so`, takes drops on Wine's Wayland driver.
 - `vk-present/` is a Vulkan layer that has a present to a child window return once its frame is drawn.
 - NTSync, a nice limit, thread hints and a systemd scope let the threads that a click or playback waits for run first.
 
@@ -312,6 +317,7 @@ drives and locale, graphics, waiting and scheduling, sound server, fonts, the la
 | "Premiere Pro already runs in this prefix" | close it, or start with `PRNUX_RESTART=1` |
 | A plug-in is missing | link it with `--ext-location` (see [Starting Premiere](#starting-premiere)) |
 | Parts of panels stay undrawn (Premiere 2024) | restore the window and maximize it again |
+| Dropped files do not arrive | `display.log` in the run's log folder names the display driver; Wine's Wayland driver takes drops only with the `winewayland.so` of `wine-speed/` (run `install.sh` without `--stock-wine`), and `PRNUX_DISPLAY=x11` goes back to the X11 one |
 
 Keep the `<project name> Masks` folder next to the `.prproj` file when you move a project that uses Object Mask.
 
@@ -325,7 +331,7 @@ never touched.
 ## More documentation
 
 - [docs/how-it-works.md](docs/how-it-works.md): every step of the installer, the settings the launcher writes for
-  Premiere, and the fixes it applies
+  Premiere, the fixes it applies, X11 or Wayland, and drag and drop
 - [docs/performance.md](docs/performance.md): the interface, frames on time, the sound clock and scheduling, with
   measurements
 - [docs/media.md](docs/media.md): other disks, Bubblewrap sandboxes and editing copies

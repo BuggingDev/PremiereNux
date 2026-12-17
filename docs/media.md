@@ -82,4 +82,6 @@ every 250. Copies made before this change keep their key frames; `--seek` makes 
 ## Automatic conversion on drop
 
 Custom Bubblewrap launchers can also enable [automatic conversion on drop and filtered access to mounted
-disks](../media-view/README.md). The regular installer leaves these features off.
+disks](../media-view/README.md). The regular installer leaves these features off. The conversion hands its files to
+Premiere as an X11 drop, so it works with Wine's X11 driver (the default) alone, and stays off with
+`PRNUX_DISPLAY=wayland`.

@@ -7,8 +7,10 @@
 #  - font_cache.py: on a copy of the runner's win32u.so, when the installed runner (or PRNUX_HOME's) has the one that
 #    install.sh knows.
 #  - winepulse-clock.patch and winmm-clock.patch (with staging/): they apply to Wine 11.17's files. Needs the tarball.
-#  - gdiplus.dll, winmm.dll, winepulse.so: the SHA-256 values that install.sh pins, and the strings in them by which
-#    doctor.sh and launch_premiere.sh know them in a runner.
+#  - winewayland-dnd.patch: it applies to Wine 11.17's files, and its file lists (text/uri-list and CF_HDROP) give
+#    what check/uricheck.c expects. Needs the tarball and a C compiler.
+#  - gdiplus.dll, winmm.dll, winepulse.so, winewayland.so: the SHA-256 values that install.sh pins, and the strings in
+#    them by which doctor.sh and launch_premiere.sh know them in a runner.
 #  - the installer's wine-speed/ step, on copies of the runner's own files when they are here.
 #   tests/wine_speed.sh [wine-11.17.tar.xz]      (default: $WORK/wine-11.17.tar.xz, as wine-speed/build.sh keeps it)
 set -eu
@@ -19,7 +21,7 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
 # the files in the repository are the ones install.sh accepts, and git has them (.gitignore leaves other DLLs out)
-for f in gdiplus.dll:GDIPLUS_SHA winmm.dll:WINMM_SHA winepulse.so:WINEPULSE_SHA; do
+for f in gdiplus.dll:GDIPLUS_SHA winmm.dll:WINMM_SHA winepulse.so:WINEPULSE_SHA winewayland.so:WINEWAYLAND_SHA; do
     name=${f%%:*} var=${f#*:}
     if [ "$(sha256sum "wine-speed/$name" 2> /dev/null | cut -c1-64)" = "$(pin "$var")" ]; then
         echo "wine_speed: $name has the SHA-256 of install.sh"
@@ -33,7 +35,8 @@ for f in gdiplus.dll:GDIPLUS_SHA winmm.dll:WINMM_SHA winepulse.so:WINEPULSE_SHA;
 done
 
 # doctor.sh and launch_premiere.sh know these files in a runner by strings in them (Wine's trace messages); the launcher
-# sets 20 ms of MME latency for Premiere only with these two
+# sets 20 ms of MME latency for Premiere only with winepulse.so and winmm.dll, and tells whether Wine's Wayland driver
+# takes drops
 marks=1
 while IFS=: read -r name text scripts; do
     if ! LC_ALL=C grep -qaF "$text" "wine-speed/$name"; then
@@ -46,9 +49,10 @@ done << 'EOF'
 winepulse.so:steady clock offset:doctor.sh launch_premiere.sh
 winmm.dll:by the audio clock:doctor.sh
 winmm.dll:due back by the audio clock:doctor.sh launch_premiere.sh
+winewayland.so:the source sent no data within:doctor.sh launch_premiere.sh
 EOF
 if [ "$marks" = 1 ]; then
-    echo "wine_speed: doctor.sh and launch_premiere.sh find their strings in winepulse.so and winmm.dll"
+    echo "wine_speed: doctor.sh and launch_premiere.sh find their strings in winepulse.so, winmm.dll and winewayland.so"
 else
     fail=1
 fi
@@ -86,12 +90,14 @@ INST="${PRNUX_HOME:-$HOME/.local/share/premierenux}"
 if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
    SM=$(stock_copy winmm.dll x86_64-windows "$(pin WINMM_STOCK_SHA)") &&
    SP=$(stock_copy winepulse.so x86_64-unix "$(pin WINEPULSE_STOCK_SHA)") &&
+   SL=$(stock_copy winewayland.so x86_64-unix "$(pin WINEWAYLAND_STOCK_SHA)") &&
    SW=$(stock_copy win32u.so x86_64-unix "$(pin WIN32U_STOCK_SHA)") && command -v python3 > /dev/null 2>&1; then
     h="$t/home"
     mkdir -p "$h/runner/bin" "$h/runner/lib/wine/x86_64-windows" "$h/runner/lib/wine/x86_64-unix"
     cp "$SG" "$h/runner/lib/wine/x86_64-windows/gdiplus.dll"
     cp "$SM" "$h/runner/lib/wine/x86_64-windows/winmm.dll"
     cp "$SP" "$h/runner/lib/wine/x86_64-unix/winepulse.so"
+    cp "$SL" "$h/runner/lib/wine/x86_64-unix/winewayland.so"
     cp "$SW" "$h/runner/lib/wine/x86_64-unix/win32u.so"
     awk '/^step "Faster drawing/ { p = 1 } /^# install_mesa/ { p = 0 } p' install.sh > "$t/speed.sh"
     run_step() { # STOCK_WINE
@@ -101,7 +107,7 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
             note() { echo "note $*"; }
             have() { command -v "$1" > /dev/null 2>&1; }
             run() { shift; "$@"; }
-            eval "$(grep -E '^(GDIPLUS|WINMM|WINEPULSE|WIN32U)_[A-Z_]*SHA=' install.sh)"
+            eval "$(grep -E '^(GDIPLUS|WINMM|WINEPULSE|WINEWAYLAND|WIN32U)_[A-Z_]*SHA=' install.sh)"
             HERE=$PWD PRNUX_HOME=$h WINE_BIN_DIR=$h/runner/bin DL=$t/dl STOCK_WINE=$1 BUILD_SPEED=0
             # shellcheck disable=SC1091
             . "$t/speed.sh"
@@ -109,17 +115,18 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
     }
     L=$h/runner/lib/wine
     sums() { sha256sum "$L/x86_64-windows/gdiplus.dll" "$L/x86_64-windows/winmm.dll" "$L/x86_64-unix/winepulse.so" \
-                 "$L/x86_64-unix/win32u.so" | cut -c1-64 | tr '\n' ' '; }
-    fast="$(pin GDIPLUS_SHA) $(pin WINMM_SHA) $(pin WINEPULSE_SHA) $(pin WIN32U_FAST_SHA) "
-    stock="$(pin GDIPLUS_STOCK_SHA) $(pin WINMM_STOCK_SHA) $(pin WINEPULSE_STOCK_SHA) $(pin WIN32U_STOCK_SHA) "
+                 "$L/x86_64-unix/winewayland.so" "$L/x86_64-unix/win32u.so" | cut -c1-64 | tr '\n' ' '; }
+    fast="$(pin GDIPLUS_SHA) $(pin WINMM_SHA) $(pin WINEPULSE_SHA) $(pin WINEWAYLAND_SHA) $(pin WIN32U_FAST_SHA) "
+    stock="$(pin GDIPLUS_STOCK_SHA) $(pin WINMM_STOCK_SHA) $(pin WINEPULSE_STOCK_SHA) $(pin WINEWAYLAND_STOCK_SHA)"
+    stock="$stock $(pin WIN32U_STOCK_SHA) "
     backups() { (cd "$h/backups/runner-stock" &&
-                 sha256sum gdiplus.dll winmm.dll winepulse.so win32u.so | cut -c1-64 | tr '\n' ' '); }
+                 sha256sum gdiplus.dll winmm.dll winepulse.so winewayland.so win32u.so | cut -c1-64 | tr '\n' ' '); }
     run_step 0
     step_ok=1
     [ "$(sums)" = "$fast" ] || step_ok=0
     [ "$(backups)" = "$stock" ] || step_ok=0
     run_step 0
-    [ "$(grep -c 'of wine-speed/ is in the runner' "$t/step.out")" = 3 ] || step_ok=0
+    [ "$(grep -c 'of wine-speed/ is in the runner' "$t/step.out")" = 4 ] || step_ok=0
     grep -q 'keeps 64 unused fonts' "$t/step.out" || step_ok=0
     [ "$(sums)" = "$fast" ] || step_ok=0
     # a file of an earlier wine-speed/ (here any other file) gives way to this one, and the backup stays
@@ -131,14 +138,14 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
     run_step 1
     [ "$(sums)" = "$stock" ] || step_ok=0
     if [ "$step_ok" = 1 ]; then
-        echo "wine_speed: the installer's step puts the four files in, keeps the originals, replaces files of an" \
+        echo "wine_speed: the installer's step puts the five files in, keeps the originals, replaces files of an" \
              "earlier wine-speed/, and --stock-wine puts them back"
     else
         sed 's/^/wine_speed: /' "$t/step.out"; echo "wine_speed: FAILED: the installer's step"; fail=1
     fi
 else
-    echo "wine_speed: the installer's step skipped (no runner's own gdiplus.dll, winmm.dll, winepulse.so and" \
-         "win32u.so here, or no python3)"
+    echo "wine_speed: the installer's step skipped (no runner's own gdiplus.dll, winmm.dll, winepulse.so," \
+         "winewayland.so and win32u.so here, or no python3)"
 fi
 
 # the changed functions against the original ones
@@ -201,6 +208,31 @@ if [ -n "$TARBALL" ] && [ -f "$TARBALL" ] && command -v patch > /dev/null 2>&1; 
     done
     [ "$applied" = 0 ] ||
         echo "wine_speed: winepulse-clock.patch and winmm-clock.patch apply to Wine 11.17 with staging/"
+fi
+
+# the Wayland driver's patch applies, and its file lists give what check/uricheck.c expects
+if [ -n "$TARBALL" ] && [ -f "$TARBALL" ] && command -v patch > /dev/null 2>&1; then
+    WL=dlls/winewayland.drv
+    mkdir -p "$t/d" "$t/u"
+    tar -xJf "$TARBALL" -C "$t/d" --strip-components=1 "wine-11.17/$WL/wayland.c" "wine-11.17/$WL/waylanddrv.h" \
+        "wine-11.17/$WL/wayland_data_device.c" "wine-11.17/$WL/window.c"
+    if ! patch -d "$t/d" -p1 --quiet --forward < wine-speed/winewayland-dnd.patch > /dev/null; then
+        echo "wine_speed: FAILED: wine-speed/winewayland-dnd.patch does not apply"; fail=1
+    elif ! command -v "$CC" > /dev/null 2>&1 || ! command -v python3 > /dev/null 2>&1; then
+        echo "wine_speed: winewayland-dnd.patch applies to Wine 11.17 (its file lists not checked: no C compiler or python3)"
+    else
+        echo "wine_speed: winewayland-dnd.patch applies to Wine 11.17"
+        F=$t/d/$WL/wayland_data_device.c
+        python3 -I wine-speed/check/extract.py "$t/u/extracted.h" "$F:hex_value" "$F:ascii_equal" "$F:uri_to_dos_path" \
+            "$F:import_uri_list" "$F:export_hdrop"
+        if "$CC" -std=gnu11 -O2 -w -I"$t/u" -o "$t/uricheck" wine-speed/check/uricheck.c && "$t/uricheck" > "$t/uri.txt"
+        then
+            echo "wine_speed: the file lists of winewayland-dnd.patch: $(grep -c '^ok' "$t/uri.txt") checks passed"
+        else
+            sed 's/^/wine_speed: /' "$t/uri.txt" 2> /dev/null
+            echo "wine_speed: FAILED: the file lists of winewayland-dnd.patch"; fail=1
+        fi
+    fi
 fi
 
 [ "$fail" = 0 ] && echo "wine_speed: all passed"

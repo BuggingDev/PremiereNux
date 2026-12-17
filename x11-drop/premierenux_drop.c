@@ -17,6 +17,11 @@
  * through a pthread key. The library takes the key whose data holds this thread's display and, as the event being
  * handled, an XdndDrop message for that display. If no key passes these checks, the drop is left as it is.
  *
+ * It also mends file lists whose lines end in LF alone, as Chromium and Electron programs send them. Wine's X11 driver
+ * splits a text/uri-list only at CR LF (dlls/winex11.drv/clipboard.c, uri_list_to_drop_files) and makes one wrong file
+ * name of such a list, so the library wraps XGetWindowProperty and gives the driver CR LF lines. Only a whole
+ * text/uri-list read in one call, with no CR in it, is changed.
+ *
  * Checked with Wine 11.17 (staging-tkg). Wine's own calls pass through unchanged.
  */
 #define _GNU_SOURCE
@@ -26,6 +31,7 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -61,11 +67,17 @@ struct thread_data
 typedef intptr_t (*message_call_fn)(void *hwnd, unsigned int msg, uintptr_t wparam, intptr_t lparam,
                                     void *result_info, unsigned int type, int ansi);
 typedef unsigned long (*intern_atom_fn)(void *display, const char *name, int only_if_exists);
+typedef int (*get_property_fn)(void *display, unsigned long window, unsigned long property, long offset, long length,
+                               int delete, unsigned long req_type, unsigned long *type, int *format,
+                               unsigned long *nitems, unsigned long *bytes_after, unsigned char **data);
+typedef int (*x_free_fn)(void *data);
 
 static message_call_fn real_message_call;
+static get_property_fn real_get_property;
+static x_free_fn x_free;
 static intern_atom_fn intern_atom;
 static int data_key = -1;
-static int reported_missing, reported_unknown, reported_used;
+static int reported_missing, reported_unknown, reported_used, reported_property, reported_mended;
 
 /* one line per process and kind, for the launcher's log */
 static void report(int *done, const char *text)
@@ -119,6 +131,17 @@ static message_call_fn message_call(void)
     return fn;
 }
 
+/* a function of libX11.so.6, looked up once */
+static void *x11_function(void **cache, const char *name)
+{
+    void *fn = __atomic_load_n(cache, __ATOMIC_ACQUIRE);
+
+    if (fn) return fn;
+    if (!(fn = dlsym(RTLD_NEXT, name))) fn = loaded_symbol("libX11.so.6", name);
+    if (fn) __atomic_store_n(cache, fn, __ATOMIC_RELEASE);
+    return fn;
+}
+
 /* the winex11 data of this thread if it is handling an XdndDrop message, else NULL */
 static struct thread_data *drop_data(int key)
 {
@@ -129,13 +152,54 @@ static struct thread_data *drop_data(int key)
     if (!data || ((uintptr_t)data & (sizeof(void *) - 1)) || !read_memory(&copy, data, sizeof(copy))) return NULL;
     if (!copy.display || !copy.current_event || !read_memory(&event, copy.current_event, sizeof(event))) return NULL;
     if (event.type != X_CLIENT_MESSAGE || event.display != copy.display || event.format != 32) return NULL;
-    if (!(intern = __atomic_load_n(&intern_atom, __ATOMIC_ACQUIRE)))
-    {
-        if (!(intern = (intern_atom_fn)loaded_symbol("libX11.so.6", "XInternAtom"))) return NULL;
-        __atomic_store_n(&intern_atom, intern, __ATOMIC_RELEASE);
-    }
+    if (!(intern = x11_function((void **)&intern_atom, "XInternAtom"))) return NULL;
     if (event.message_type != intern(copy.display, "XdndDrop", 1)) return NULL;
     return data;
+}
+
+/* Gives a text/uri-list with LF line ends CR LF ones. A list that has a CR, or that starts with LF (a piece of a
+ * list sent in parts), stays as it is. */
+static void mend_uri_list(void *display, unsigned long type, unsigned long *nitems, unsigned char **data)
+{
+    unsigned long size = *nitems, lines = 0, i, j;
+    unsigned char *in = *data, *out;
+    intern_atom_fn intern;
+    x_free_fn free_data;
+
+    if (in[0] == '\n' || memchr(in, '\r', size)) return;
+    for (i = 0; i < size; i++) lines += in[i] == '\n';
+    if (!lines) return;
+    if (!(intern = x11_function((void **)&intern_atom, "XInternAtom")) || type != intern(display, "text/uri-list", 1))
+        return;
+    if (!(free_data = x11_function((void **)&x_free, "XFree")) || !(out = malloc(size + lines + 1))) return;
+    for (i = j = 0; i < size; i++)
+    {
+        if (in[i] == '\n') out[j++] = '\r';
+        out[j++] = in[i];
+    }
+    out[j] = 0; /* as Xlib does */
+    free_data(in);
+    *data = out;
+    *nitems = j;
+    report(&reported_mended, "a file list with LF line ends was given CR LF ones");
+}
+
+EXPORT int XGetWindowProperty(void *display, unsigned long window, unsigned long property, long offset, long length,
+                              int delete, unsigned long req_type, unsigned long *type, int *format,
+                              unsigned long *nitems, unsigned long *bytes_after, unsigned char **data)
+{
+    get_property_fn get = x11_function((void **)&real_get_property, "XGetWindowProperty");
+    int ret;
+
+    if (!get)
+    {
+        report(&reported_property, "XGetWindowProperty of libX11.so.6 not found");
+        return 17; /* BadImplementation */
+    }
+    ret = get(display, window, property, offset, length, delete, req_type, type, format, nitems, bytes_after, data);
+    if (!ret && !offset && !*bytes_after && *format == 8 && *nitems && *data)
+        mend_uri_list(display, *type, nitems, data);
+    return ret;
 }
 
 static struct thread_data *find_drop_data(void)

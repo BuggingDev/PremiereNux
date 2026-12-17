@@ -10,7 +10,10 @@
 # systemd scope of its own that comes first for CPU and disk time and keeps it in memory (PRNUX_PRIORITY=0 leaves it
 # out), and premiere_latency.py gives its interface, playback, display and audio threads a short time slice (PRNUX_THREAD_HINTS=0
 # leaves that out). PRNUX_AUDIO_LATENCY=MS asks the sound server for a buffer of MS milliseconds (as PULSE_LATENCY_MSEC
-# does). Under a tr_TR locale Premiere runs with en_US.UTF-8 (PRNUX_LOCALE_FIX=0 keeps tr_TR).
+# does). Under a tr_TR locale Premiere runs with en_US.UTF-8 (PRNUX_LOCALE_FIX=0 keeps tr_TR). Wine draws through its X11
+# driver, on Xwayland under a Wayland desktop; PRNUX_DISPLAY=wayland takes Wine's Wayland driver, and with no X server
+# it is taken anyway (display.log in the log folder says which). The drop library, the present layer, the popup helper
+# and the media worker belong to the X11 driver and stay off with the Wayland one.
 #
 #   launch_premiere.sh [SECONDS] [--ext-location DIR]... [--home | FILE...]
 #
@@ -87,6 +90,7 @@ esac
 # en_US.UTF-8 in place of a tr_TR locale (prnux_locale_fix in common.sh says why; PRNUX_LOCALE_FIX=0 keeps tr_TR)
 LOCALE_FIX=$(prnux_locale_fix)
 [ -n "$LOCALE_FIX" ] && export LANG="$LOCALE_FIX" LC_ALL="$LOCALE_FIX"
+WAYLAND_SESSION=${WAYLAND_DISPLAY:-} # prnux_env takes it away for the X11 driver
 prnux_env
 if [ "$(prnux_vulkan_mode)" = dzn ] && [ ! -f "$VK_ICD_FILENAMES" ]; then
     echo "dzn ICD not found: $VK_ICD_FILENAMES (run install.sh again)" >&2
@@ -97,6 +101,22 @@ fi
 LOGD="$PRNUX_LOG_DIR/premiere_$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$LOGD"
 echo "$LOGD" > "$PRNUX_LOG_DIR/LATEST"
+
+# The display driver that prnux_env chose (prnux_display_mode in common.sh). Wine 11.17's Wayland driver takes no drops;
+# the one of wine-speed/ does, and is known by a message in it.
+DISPLAY_MODE=$(prnux_display_mode)
+if [ "$DISPLAY_MODE" = wayland ]; then
+    WL_SOCKET=$(prnux_wayland_socket) || WL_SOCKET="${WAYLAND_DISPLAY:-wayland-0}, not found"
+    if LC_ALL=C grep -qaF 'the source sent no data within' "$WINE_BIN_DIR/../lib/wine/x86_64-unix/winewayland.so" \
+            2> /dev/null; then
+        echo "display: Wayland ($WL_SOCKET), Wine's Wayland driver with the drag and drop of wine-speed/"
+    else
+        echo "display: Wayland ($WL_SOCKET), Wine's Wayland driver; this runner's driver takes no drops" \
+            "(install.sh puts the one of wine-speed/ in)"
+    fi
+else
+    echo "display: X11 (${DISPLAY:-none}), Wine's X11 driver${WAYLAND_SESSION:+ on Xwayland}"
+fi > "$LOGD/display.log"
 
 # Plug-ins and extensions; unsigned CEP extensions need debug mode. One that cannot be linked (a real folder of that
 # name in the prefix, a missing source) is reported, and Premiere starts with the others.
@@ -161,10 +181,11 @@ mask_cache restore
 
 # Wine's X11 driver hands dropped files to Premiere while it handles the drop message, and until that returns the thread
 # reads no X events: a dialog opened for the drop ("File Import Failure") takes no input and Premiere stops responding.
-# premierenux_drop.so (x11-drop/ in the repository) lets the dialog read X events. ld.so splits LD_PRELOAD at spaces.
+# premierenux_drop.so (x11-drop/ in the repository) lets the dialog read X events, and mends file lists with LF line
+# ends. The Wayland driver of wine-speed/ needs neither. ld.so splits LD_PRELOAD at spaces.
 PRELOAD=${LD_PRELOAD:-}
 DROP_LIB="$PRNUX_HOME/lib/premierenux_drop.so"
-if [ "${PRNUX_DROP_FIX:-1}" = 1 ] && [ -f "$DROP_LIB" ]; then
+if [ "${PRNUX_DROP_FIX:-1}" = 1 ] && [ "$DISPLAY_MODE" = x11 ] && [ -f "$DROP_LIB" ]; then
     case "$DROP_LIB" in
         *[[:space:]:]*) echo "premierenux_drop.so is left out: LD_PRELOAD cannot hold the path $DROP_LIB" >&2 ;;
         *) PRELOAD="$DROP_LIB${PRELOAD:+:$PRELOAD}" ;;
@@ -179,6 +200,8 @@ fi
 PRESENT_SHARE="$PRNUX_HOME/share"
 if [ "${PRNUX_PRESENT_FIX:-1}" != 1 ]; then
     echo "present: the layer is off (PRNUX_PRESENT_FIX=${PRNUX_PRESENT_FIX})" > "$LOGD/present.log"
+elif [ "$DISPLAY_MODE" != x11 ]; then
+    echo "present: the layer is for Wine's X11 driver, and Premiere runs on the Wayland one" > "$LOGD/present.log"
 elif [ ! -f "$PRESENT_SHARE/vulkan/implicit_layer.d/premierenux_present.json" ]; then
     echo "present: no layer in $PRESENT_SHARE (install.sh builds it with a C compiler)" > "$LOGD/present.log"
 else
@@ -230,10 +253,16 @@ else
         > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null &
     premiere_pid=$!
     media_pid=
-    # Only a wrapper with its own private socket and a writable output directory opts in.
+    # Only a wrapper with its own private socket and a writable output directory opts in. The worker hands the files
+    # it made to Premiere as an X11 drop.
     if [ -n "${PRNUX_MEDIA_SOCKET:-}" ] && [ -n "${PRNUX_MEDIA_OUTPUT:-}" ]; then
-        python3 -I "$HERE/media_drop.py" "$premiere_pid" > "$LOGD/media.log" 2>&1 &
-        media_pid=$!
+        if [ "$DISPLAY_MODE" = x11 ]; then
+            python3 -I "$HERE/media_drop.py" "$premiere_pid" > "$LOGD/media.log" 2>&1 &
+            media_pid=$!
+        else
+            echo "media: the conversion of dropped files works with Wine's X11 driver alone (PRNUX_DISPLAY=x11)" \
+                > "$LOGD/media.log"
+        fi
     fi
     latency_pid=
     if [ "${PRNUX_THREAD_HINTS:-1}" = 1 ] && command -v python3 > /dev/null 2>&1; then
@@ -241,7 +270,8 @@ else
         latency_pid=$!
     fi
     panel_pid=
-    if [ -n "${DISPLAY:-}" ] && [ "${PRNUX_PANEL_FIX:-1}" = 1 ] && python3 -c 'import Xlib' > /dev/null 2>&1; then
+    if [ "$DISPLAY_MODE" = x11 ] && [ -n "${DISPLAY:-}" ] && [ "${PRNUX_PANEL_FIX:-1}" = 1 ] &&
+            python3 -c 'import Xlib' > /dev/null 2>&1; then
         python3 "$HERE/premiere_panels.py" "$premiere_pid" > "$LOGD/panels.log" 2>&1 &
         panel_pid=$!
     fi

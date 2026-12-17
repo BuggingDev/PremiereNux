@@ -9,7 +9,7 @@
 # (~/.config/premierenux/premierenux.conf, KEY=value lines), else from the defaults below.
 
 PRNUX_CONFIG="${PRNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/premierenux/premierenux.conf}"
-PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_DISABLE_CUDA PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_THREAD_HINTS PRNUX_LOCALE_FIX PRNUX_START_PROJECT PRNUX_PRESENT_FIX PRNUX_SURFACE_FLUSH_MS"
+PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_DISABLE_CUDA PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_THREAD_HINTS PRNUX_LOCALE_FIX PRNUX_START_PROJECT PRNUX_PRESENT_FIX PRNUX_SURFACE_FLUSH_MS PRNUX_DISPLAY"
 if [ -f "$PRNUX_CONFIG" ]; then
     while IFS= read -r _line || [ -n "$_line" ]; do
         _line=${_line%$'\r'}
@@ -56,6 +56,26 @@ prnux_vulkan_mode() {
 
 prnux_dzn_icd() { echo "$DZN_PREFIX/share/vulkan/icd.d/dzn_icd.x86_64.json"; }
 
+# Prints the Wayland socket that Wine would connect to, when it is there.
+prnux_wayland_socket() {
+    local s=${WAYLAND_DISPLAY:-wayland-0}
+    case "$s" in /*) ;; *) s="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/$s" ;; esac
+    [ -S "$s" ] && printf '%s\n' "$s"
+}
+
+# Prints the display that Wine draws on: "x11" (Wine's X11 driver; Xwayland on a Wayland desktop) or "wayland" (Wine's
+# Wayland driver, with the drag and drop of wine-speed/). PRNUX_DISPLAY=auto (the default) takes x11 when an X server
+# is there, which every common Wayland desktop starts, and wayland when only a Wayland compositor is; x11 or wayland
+# picks one.
+prnux_display_mode() {
+    case "${PRNUX_DISPLAY:-auto}" in
+        x11 | wayland) echo "$PRNUX_DISPLAY" ;;
+        *)
+            if [ -n "${DISPLAY:-}" ] || [ -S /tmp/.X11-unix/X0 ] || ! prnux_wayland_socket > /dev/null; then echo x11
+            else echo wayland; fi ;;
+    esac
+}
+
 prnux_write_dzn_icd() {
     mkdir -p "$DZN_PREFIX/share/vulkan/icd.d"
     cat > "$(prnux_dzn_icd)" <<EOF
@@ -77,10 +97,15 @@ prnux_env() {
     # no Mono / Gecko prompts; no menu entries or file types from winemenubuilder, which would start Premiere without
     # this environment; PRNUX_DISABLE_CUDA=1 hides the CUDA bridge from Premiere
     local overrides="mscoree,mshtml=;winemenubuilder.exe=d"
-    # Wine's X11 driver (XWayland on a Wayland desktop) is the verified display path. Wine 11.17 takes its Wayland driver when
-    # a Wayland socket exists, also with WAYLAND_DISPLAY unset, so that driver is turned off.
-    [ -z "${DISPLAY:-}" ] && [ -S /tmp/.X11-unix/X0 ] && export DISPLAY=:0
-    if [ -n "${DISPLAY:-}" ]; then unset WAYLAND_DISPLAY; overrides="$overrides;winewayland.drv=d"; fi
+    # One display driver (prnux_display_mode). Wine 11.17 takes its Wayland driver when a Wayland socket exists, also with
+    # WAYLAND_DISPLAY unset, so the X11 path (Xwayland on a Wayland desktop) turns that driver off; the Wayland path
+    # turns the X11 driver off and leaves DISPLAY to the programs that Premiere starts.
+    if [ "$(prnux_display_mode)" = wayland ]; then
+        overrides="$overrides;winex11.drv=d"
+    else
+        [ -z "${DISPLAY:-}" ] && [ -S /tmp/.X11-unix/X0 ] && export DISPLAY=:0
+        if [ -n "${DISPLAY:-}" ]; then unset WAYLAND_DISPLAY; overrides="$overrides;winewayland.drv=d"; fi
+    fi
     if [ "${PRNUX_DISABLE_CUDA:-0}" = 1 ]; then
         overrides="$overrides;nvcuda,nvcuvid=d"
         case ",${DZN_DEBUG:-}," in *,nocudauuid,*) ;; *) export DZN_DEBUG="${DZN_DEBUG:+$DZN_DEBUG,}nocudauuid" ;; esac
@@ -235,8 +260,9 @@ prnux_family() {
 }
 
 # Shared libraries the Wine runner opens with dlopen at run time. Wine does not stop when one is missing, it switches the
-# feature off (without libXcomposite.so.1 OpenGL child windows stay black).
-PRNUX_WINE_SONAMES="libX11.so.6 libXext.so.6 libXi.so.6 libXrandr.so.2 libXrender.so.1 libXfixes.so.3 libXcursor.so.1 libXcomposite.so.1 libXinerama.so.1 libXxf86vm.so.1 libxkbcommon.so.0 libxkbregistry.so.0 libfreetype.so.6 libfontconfig.so.1 libgnutls.so.30 libEGL.so.1 libGL.so.1 libpulse.so.0 libasound.so.2"
+# feature off (without libXcomposite.so.1 OpenGL child windows stay black, without libwayland-egl.so.1 the Wayland
+# driver of PRNUX_DISPLAY=wayland does not load).
+PRNUX_WINE_SONAMES="libX11.so.6 libXext.so.6 libXi.so.6 libXrandr.so.2 libXrender.so.1 libXfixes.so.3 libXcursor.so.1 libXcomposite.so.1 libXinerama.so.1 libXxf86vm.so.1 libxkbcommon.so.0 libxkbregistry.so.0 libwayland-client.so.0 libwayland-egl.so.1 libfreetype.so.6 libfontconfig.so.1 libgnutls.so.30 libEGL.so.1 libGL.so.1 libpulse.so.0 libasound.so.2"
 # Shared libraries the prebuilt Mesa packages link.
 PRNUX_MESA_SONAMES="libdrm.so.2 libexpat.so.1 libzstd.so.1 libz.so.1 libxcb.so.1 libX11-xcb.so.1 libxcb-dri3.so.0 libxcb-present.so.0 libxcb-xfixes.so.0 libxcb-sync.so.1 libxcb-randr.so.0 libxcb-shm.so.0 libxcb-keysyms.so.1 libxshmfence.so.1 libwayland-client.so.0"
 
@@ -290,6 +316,7 @@ prnux_soname_pkg() {
         apt:libxcb-keysyms.so.1) echo libxcb-keysyms1 ;;
         apt:libxshmfence.so.1) echo libxshmfence1 ;;
         apt:libwayland-client.so.0) echo libwayland-client0 ;;
+        apt:libwayland-egl.so.1) echo libwayland-egl1 ;;
         pacman:libdrm.so.2) echo libdrm ;;
         pacman:libexpat.so.1) echo expat ;;
         pacman:libzstd.so.1) echo zstd ;;
@@ -298,7 +325,7 @@ prnux_soname_pkg() {
         pacman:libX11-xcb.so.1) echo libx11 ;;
         pacman:libxcb-keysyms.so.1) echo xcb-util-keysyms ;;
         pacman:libxshmfence.so.1) echo libxshmfence ;;
-        pacman:libwayland-client.so.0) echo wayland ;;
+        pacman:libwayland-client.so.0|pacman:libwayland-egl.so.1) echo wayland ;;
         pacman:libX11.so.6) echo libx11 ;;
         pacman:libXext.so.6) echo libxext ;;
         pacman:libXi.so.6) echo libxi ;;

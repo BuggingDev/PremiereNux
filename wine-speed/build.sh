@@ -7,17 +7,20 @@
 #   winmm.dll      with winmm-clock.patch
 #   winepulse.so   with winepulse-clock.patch; Linux code, compiled with glibc-compat.h so that it needs no newer glibc
 #                  than the runner's own libraries
+#   winewayland.so with winewayland-dnd.patch (drag and drop and files on the clipboard for Wine's Wayland driver);
+#                  Linux code, compiled as winepulse.so is
 # It downloads the Wine source (checked by SHA-256), and needs make, a C compiler, flex, bison, the development files of
-# libpulse (Debian and Ubuntu: libpulse-dev; Fedora: pulseaudio-libs-devel; Arch Linux: libpulse) and a compiler for
-# Windows code: the MinGW-w64 cross compiler (Arch Linux: mingw-w64-gcc; Debian and Ubuntu: gcc-mingw-w64-x86-64) or
-# clang with lld.
-#   build.sh [DIR]     (default: this folder; the three files are written there)
+# libpulse, Wayland, xkbcommon and EGL (Debian and Ubuntu: libpulse-dev libwayland-dev libxkbcommon-dev
+# libxkbregistry-dev libegl-dev; Fedora: pulseaudio-libs-devel wayland-devel libxkbcommon-devel mesa-libEGL-devel;
+# Arch Linux: libpulse wayland libxkbcommon libglvnd) and a compiler for Windows code: the MinGW-w64 cross compiler
+# (Arch Linux: mingw-w64-gcc; Debian and Ubuntu: gcc-mingw-w64-x86-64) or clang with lld.
+#   build.sh [DIR]     (default: this folder; the four files are written there)
 # WORK=DIR keeps the download there for the next run (a path without spaces; the source and the build are made there
 # too and removed at the end, unless they fail). Default: a temporary folder. JOBS=N sets the parallel jobs of make.
 # CHECK_EXE=FILE also builds check/gdipdiff.c into FILE, a Windows program for check/gdipdiff.sh; BENCH_EXE=FILE builds
 # check/gdipbench.c, for check/gdipbench.sh; AVCLOCK_EXE=FILE builds check/avclock.c, for check/avclock.sh.
-# The SHA-256 values that it prints belong into GDIPLUS_SHA, WINMM_SHA and WINEPULSE_SHA of ../install.sh when the
-# shipped files are replaced; they depend on the compilers.
+# The SHA-256 values that it prints belong into GDIPLUS_SHA, WINMM_SHA, WINEPULSE_SHA and WINEWAYLAND_SHA of
+# ../install.sh when the shipped files are replaced; they depend on the compilers.
 set -eu
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 OUT=${1:-$HERE}
@@ -42,6 +45,12 @@ if ! command -v x86_64-w64-mingw32-gcc > /dev/null 2>&1; then
 fi
 pkg-config --exists libpulse ||
     die "no development files of libpulse (Debian and Ubuntu: libpulse-dev; Fedora: pulseaudio-libs-devel; Arch Linux: libpulse)"
+for m in wayland-client wayland-egl xkbcommon xkbregistry egl; do
+    pkg-config --exists "$m" || die "no development files of $m (Debian and Ubuntu: libwayland-dev libxkbcommon-dev" \
+        "libxkbregistry-dev libegl-dev; Fedora: wayland-devel libxkbcommon-devel mesa-libEGL-devel; Arch Linux: wayland" \
+        "libxkbcommon libglvnd)"
+done
+command -v wayland-scanner > /dev/null 2>&1 || die "wayland-scanner not found (Debian and Ubuntu: libwayland-bin)"
 
 if [ -n "${WORK:-}" ]; then
     mkdir -p "$WORK"
@@ -67,7 +76,7 @@ bld="$run/build"
 mkdir -p "$src" "$bld"
 tar -xJf "$tarball" -C "$src" --strip-components=1
 for p in "$HERE"/staging/*.patch "$HERE/gdiplus-fast.patch" "$HERE/gdiplus-text.patch" "$HERE/gdiplus-flush.patch" \
-    "$HERE/winmm-clock.patch" "$HERE/winepulse-clock.patch"; do
+    "$HERE/winmm-clock.patch" "$HERE/winepulse-clock.patch" "$HERE/winewayland-dnd.patch"; do
     patch -d "$src" -p1 --quiet --forward < "$p" || die "$(basename "$p") does not apply"
 done
 
@@ -77,22 +86,26 @@ cd "$bld"
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1797379200}
 echo "configuring Wine (64-bit Windows code only; log: $bld/configure.log)"
 ../src/configure CC="$CC" CROSSCFLAGS=-O2 --enable-archs=x86_64 --disable-tests --without-x --without-freetype \
-    --without-wayland --without-vulkan --without-gstreamer --with-pulse --without-alsa --without-oss --without-cups \
+    --with-wayland --without-vulkan --without-gstreamer --with-pulse --without-alsa --without-oss --without-cups \
     --without-dbus --without-fontconfig --without-gnutls --without-gphoto --without-gssapi --without-krb5 \
     --without-netapi --without-opencl --without-pcap --without-pcsclite --without-sane --without-sdl --without-udev \
     --without-usb --without-v4l2 --without-xcomposite --without-capi --without-inotify --without-ffmpeg \
     > configure.log 2>&1 || { tail -n 20 configure.log >&2; die "configure failed"; }
 grep -q '^PULSE_LIBS = .*-lpulse' Makefile || die "configure did not find libpulse (see $bld/configure.log)"
+# the Wayland driver as the runner has it: with OpenGL (EGL), which configure leaves out without its files
+grep -q '^dlls/winewayland.drv/winewayland.so:' Makefile && grep -q '^#define HAVE_LIBWAYLAND_EGL 1' include/config.h &&
+    grep -q '^#define SONAME_LIBEGL ' include/config.h ||
+    die "configure left out the Wayland driver or its OpenGL (see the Wayland and EGL notes in $bld/configure.log)"
 echo "building gdiplus.dll, winmm.dll and the Wine tools they need (log: $bld/make.log)"
 make -j"${JOBS:-$(nproc)}" dlls/gdiplus/x86_64-windows/gdiplus.dll dlls/winmm/x86_64-windows/winmm.dll \
-    dlls/ntdll/ntdll.so > make.log 2>&1 || { tail -n 30 make.log >&2; die "make failed"; }
-# winepulse.so alone with older glibc symbols (glibc-compat.h), without C23's redirections (C17), and with
-# libpthread.so.0 among its libraries, as the runner's own has it: a glibc before 2.34 keeps these functions there.
-# Without debug information (-g0 after Wine's -gdwarf-4), whose build folder would change the build ID.
-echo "building winepulse.so (log: $bld/make.log)"
+    dlls/ntdll/ntdll.so dlls/win32u/win32u.so > make.log 2>&1 || { tail -n 30 make.log >&2; die "make failed"; }
+# winepulse.so and winewayland.so alone with older glibc symbols (glibc-compat.h), without C23's redirections (C17),
+# and with libpthread.so.0 among their libraries, as the runner's own have it: a glibc before 2.34 keeps these
+# functions there. Without debug information (-g0 after Wine's -gdwarf-4), whose build folder would change the build ID.
+echo "building winepulse.so and winewayland.so (log: $bld/make.log)"
 make -j"${JOBS:-$(nproc)}" CFLAGS="-O2 -g0 -std=gnu17 -include $HERE/glibc-compat.h" \
-    LDFLAGS="-Wl,--no-as-needed -l:libpthread.so.0" dlls/winepulse.drv/winepulse.so >> make.log 2>&1 ||
-    { tail -n 30 make.log >&2; die "make failed"; }
+    LDFLAGS="-Wl,--no-as-needed -l:libpthread.so.0" dlls/winepulse.drv/winepulse.so \
+    dlls/winewayland.drv/winewayland.so >> make.log 2>&1 || { tail -n 30 make.log >&2; die "make failed"; }
 
 strip_pe() {
     if command -v x86_64-w64-mingw32-strip > /dev/null 2>&1; then
@@ -103,16 +116,19 @@ strip_pe() {
 }
 strip_pe dlls/gdiplus/x86_64-windows/gdiplus.dll
 strip_pe dlls/winmm/x86_64-windows/winmm.dll
-if command -v strip > /dev/null 2>&1; then strip --strip-debug dlls/winepulse.drv/winepulse.so
-elif command -v llvm-strip > /dev/null 2>&1; then llvm-strip --strip-debug dlls/winepulse.drv/winepulse.so; fi
-if command -v objdump > /dev/null 2>&1; then
-    newest=$(objdump -T dlls/winepulse.drv/winepulse.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
-    case "$newest" in
-        GLIBC_2.[0-9] | GLIBC_2.[0-9].* | GLIBC_2.1[0-9] | GLIBC_2.1[0-9].* | GLIBC_2.2[0-5] | GLIBC_2.2[0-5].*) ;;
-        *) echo "warning: winepulse.so needs $newest, the runner's own libraries 2.25 at most: see glibc-compat.h" >&2 ;;
-    esac
-fi
-for f in gdiplus/x86_64-windows/gdiplus.dll winmm/x86_64-windows/winmm.dll winepulse.drv/winepulse.so; do
+for so in dlls/winepulse.drv/winepulse.so dlls/winewayland.drv/winewayland.so; do
+    if command -v strip > /dev/null 2>&1; then strip --strip-debug "$so"
+    elif command -v llvm-strip > /dev/null 2>&1; then llvm-strip --strip-debug "$so"; fi
+    if command -v objdump > /dev/null 2>&1; then
+        newest=$(objdump -T "$so" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
+        case "$newest" in
+            GLIBC_2.[0-9] | GLIBC_2.[0-9].* | GLIBC_2.1[0-9] | GLIBC_2.1[0-9].* | GLIBC_2.2[0-5] | GLIBC_2.2[0-5].*) ;;
+            *) echo "warning: ${so##*/} needs $newest, the runner's own libraries 2.25 at most: see glibc-compat.h" >&2 ;;
+        esac
+    fi
+done
+for f in gdiplus/x86_64-windows/gdiplus.dll winmm/x86_64-windows/winmm.dll winepulse.drv/winepulse.so \
+    winewayland.drv/winewayland.so; do
     cp -f "dlls/$f" "$OUT/${f##*/}.new"
     mv -f "$OUT/${f##*/}.new" "$OUT/${f##*/}"
 done
@@ -150,6 +166,6 @@ if [ -n "$CHECK_EXE$BENCH_EXE$AVCLOCK_EXE" ]; then
 fi
 cd "$w"
 [ -z "${WORK:-}" ] || rm -rf "$run"
-for f in gdiplus.dll winmm.dll winepulse.so; do
+for f in gdiplus.dll winmm.dll winepulse.so winewayland.so; do
     echo "built $OUT/$f ($(stat -c %s "$OUT/$f") bytes, sha256 $(sha256sum "$OUT/$f" | cut -c1-64))"
 done

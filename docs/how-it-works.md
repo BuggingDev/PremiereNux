@@ -6,7 +6,8 @@ What the installer puts in place, what the launcher does at each start of Premie
 - [Settings the launcher writes for Premiere](#settings-the-launcher-writes-for-premiere)
 - [The tr_TR locale](#the-tr_tr-locale)
 - [Leftover black popups](#leftover-black-popups)
-- [Dialogs after a file drop](#dialogs-after-a-file-drop)
+- [X11 or Wayland](#x11-or-wayland)
+- [Drag and drop](#drag-and-drop)
 - [Plug-ins and extensions](#plug-ins-and-extensions)
 - [Menu entries and project files](#menu-entries-and-project-files)
 - [The sound server](#the-sound-server)
@@ -19,7 +20,7 @@ What the installer puts in place, what the launcher does at each start of Premie
 | Step | Why |
 |---|---|
 | Wine TkG staging 11.17, DXVK 3.0.1, vkd3d-proton 3.0.1 (nvidia-libs 1.0.2 only with `--cuda`) | the NuxFX stack (it was tested with Wine 11.12; 11.17 is needed for Premiere Pro 2026: Wine 11.12's gdiplus replaces the family name of a private font by its full name, so 2026 stops with "FontFamilyNotFound Font: Adobe Clean"); every download is pinned by SHA-256 |
-| `wine-speed/`: Wine's `gdiplus.dll` with two speed patches, Wine keeping 64 unused fonts in place of 10 (`win32u.so`), and Wine's `winmm.dll` and `winepulse.so` with an even sound clock; that `gdiplus.dll` also hands what was drawn to the screen every 2 ms | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, and text is measured and drawn 4 to 10 times faster. The clock of the sound that Premiere plays (MME) moves on in steps of 1 ms in place of 10 ms steps that came 5 to 16 ms apart, its buffers go to the sound server at once and come back as soon as they have played, so Premiere's sound needs 20 ms of latency in place of 30, and Wine's sound threads get the priority they ask for. A frame that a display thread draws reaches the screen about 1.5 ms later, where it could wait 50 ms or never show (see [Speed and latency](performance.md)). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
+| `wine-speed/`: Wine's `gdiplus.dll` with two speed patches, Wine keeping 64 unused fonts in place of 10 (`win32u.so`), and Wine's `winmm.dll` and `winepulse.so` with an even sound clock; that `gdiplus.dll` also hands what was drawn to the screen every 2 ms; Wine's Wayland driver (`winewayland.so`) with drag and drop | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, and text is measured and drawn 4 to 10 times faster. The clock of the sound that Premiere plays (MME) moves on in steps of 1 ms in place of 10 ms steps that came 5 to 16 ms apart, its buffers go to the sound server at once and come back as soon as they have played, so Premiere's sound needs 20 ms of latency in place of 30, and Wine's sound threads get the priority they ask for. A frame that a display thread draws reaches the screen about 1.5 ms later, where it could wait 50 ms or never show (see [Speed and latency](performance.md)). Wine 11.17's Wayland driver takes no drops; the one of `wine-speed/` does (see [Drag and drop](#drag-and-drop)). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
 | The `ntsync` module, loaded now and at each boot (`/etc/modules-load.d/premierenux-ntsync.conf`), when the kernel has it and does not load it | Wine waits on events, mutexes and semaphores in the kernel through `/dev/ntsync`; without it each wait is a round trip to the wineserver (see [Waiting and scheduling](performance.md#waiting-and-scheduling)) |
 | A nice limit of -11 for the user (`/etc/security/limits.d/99-premierenux.conf`, from the next login), when the user may set no nice value below 0 | Wine gives a thread the nice value of its Windows priority only when it may lower nice values: then Premiere's playback and audio threads come before its background work (see [Waiting and scheduling](performance.md#waiting-and-scheduling)) |
 | On hosts that reach the GPU through Direct3D 12 (`/dev/dxg`): Mesa 25.2.8 dzn and OpenGL driver | prebuilt by NuxFX (Vulkan on Direct3D 12), with its patch 28 that Object Mask needs (the DirectML kernel of the tool crashed the Direct3D 12 driver of an NVIDIA GPU); a package of another build is replaced. Other hosts use their own Vulkan and OpenGL and skip this (`--no-dzn`) |
@@ -35,7 +36,7 @@ What the installer puts in place, what the launcher does at each start of Premie
 | Premiere Pro 2024, 2026 or 2027 | copied into the prefix |
 | Audio check | looks for a sound server that answers and tells you when there is none (see Notes) |
 | `python3`, python-xlib | the launcher's settings for Premiere 2026 and 2027, its window helper and its thread hints (see [below](#settings-the-launcher-writes-for-premiere)) |
-| `x11-drop/premierenux_drop.so`, built with the system's C compiler (`gcc`) | without it a dialog that Premiere opens for dropped files takes no input, and Premiere stops responding (see [Dialogs after a file drop](#dialogs-after-a-file-drop)) |
+| `x11-drop/premierenux_drop.so`, built with the system's C compiler (`gcc`) | without it a dialog that Premiere opens for dropped files takes no input, and Premiere stops responding, and a file list with LF line ends arrives as one empty path (see [Drag and drop](#drag-and-drop)) |
 | `vk-present/premierenux_present.so`, built with the system's C compiler | a window that DXVK or vkd3d-proton shows inside another one (a child window, as Premiere's monitors are on the DirectX display path) showed some frames late or never; the layer has the present return once the frame is there (see [Frames on time](performance.md#frames-on-time)) |
 | Menu entry with the `.prproj` type (`~/.local/share/mime/packages/premierenux.xml`), and a copy of it on the desktop (`--no-desktop-icon` leaves it out); Wine menu entries that name the setup prefix are removed | a double-clicked project opens through the launcher, not in the setup prefix. The desktop copy is executable, as KDE and most file managers want before they start a desktop file from there; for GNOME's desktop icons and Xfce it is also marked as trusted (with `gio`) |
 
@@ -87,17 +88,57 @@ interface and take its clicks. One that stays black for more than a second while
 window. `PRNUX_PANEL_FIX=0` turns this off. Both scripts need `python3`; the window helper also needs python-xlib (the
 installer adds both).
 
-## Dialogs after a file drop
+## X11 or Wayland
 
-Files dropped on Premiere from a file manager arrive through Wine's X11 driver, which calls Premiere's drop handler while
-it is still handling the drop message; until the handler returns, that thread reads no X events. A dialog that Premiere
-opens for the drop, such as *File Import Failure* for a format it cannot import (a WebM, for example) or *Import
-Project* for a dropped project, then takes no clicks or keys and does not answer the window manager's ping: KDE marks it
-"Not Responding" and offers to kill Premiere. The launcher loads `premierenux_drop.so` with `LD_PRELOAD` (the installer
-builds it from `x11-drop/` with the system's C compiler); for the length of the drop it lets that thread read X events
-again. Checked with 26.5.2 and drops on the Project panel sent the way a file manager sends them (XDND): the dialogs
-answer the ping within 5 ms instead of not at all, *File Import Failure* closes with OK or Enter, the choices of *Import
-Project* work, and dropped MP4 files import as before. `PRNUX_DROP_FIX=0` leaves the library out.
+Wine has two display drivers. The launcher uses the X11 one, which runs on Xwayland under a Wayland desktop (KDE
+Plasma, GNOME, Sway, Hyprland, ...): it is the one that Premiere was checked with, and the drop library, the present
+layer, the popup helper and the conversion on drop work with it alone. `PRNUX_DISPLAY=wayland` in the settings file
+takes Wine's Wayland driver instead, with no Xwayland in between, and `auto` (the default) takes it when there is no X
+server at all. The launcher writes the driver it took to `display.log` in the run's log folder, and `doctor.sh` shows it.
+
+With the Wayland driver, Wine needs `libwayland-client.so.0`, `libwayland-egl.so.1`, `libxkbcommon.so.0` and
+`libxkbregistry.so.0` (the installer adds the packages that are missing). Programs that Premiere starts still see
+`DISPLAY`. Premiere itself has not been checked on the Wayland driver yet; its drag and drop has, with test programs (see
+below). `PRNUX_DISPLAY=x11` goes back.
+
+## Drag and drop
+
+Every desktop's file managers drop files as a list of `file://` addresses (`text/uri-list`): on X11 through XDND, which
+Wine takes in its versions 3 to 5, and on Wayland through the compositor's data device. Under a Wayland desktop with
+Wine's X11 driver, the compositor passes the drops of Wayland programs on to Xwayland as XDND (checked with KWin).
+
+**On Wine's X11 driver** Wine calls Premiere's drop handler while it is still handling the drop message, and until the
+handler returns, that thread reads no X events. A dialog that Premiere opens for the drop, such as *File Import
+Failure* for a format it cannot import (a WebM, for example) or *Import Project* for a dropped project, then takes no
+clicks or keys and does not answer the window manager's ping: KDE marks it "Not Responding" and offers to kill
+Premiere. The launcher loads `premierenux_drop.so` with `LD_PRELOAD` (the installer builds it from `x11-drop/` with the
+system's C compiler); for the length of the drop it lets that thread read X events again. Checked with 26.5.2 and drops
+on the Project panel sent the way a file manager sends them (XDND): the dialogs answer the ping within 5 ms instead of
+not at all, *File Import Failure* closes with OK or Enter, the choices of *Import Project* work, and dropped MP4 files
+import as before. The library also mends file lists whose lines end in LF alone (the format asks for CR LF): Wine
+splits the list only at CR LF, so the files of such a drop arrived as one empty path. `PRNUX_DROP_FIX=0` leaves the
+library out.
+
+**On Wine's Wayland driver** (`PRNUX_DISPLAY=wayland`) Wine 11.17 ignores drops: its handlers of the data device are
+empty. The `winewayland.so` of `wine-speed/` (`winewayland-dnd.patch`) takes them and hands them on as the X11 driver
+does, so Premiere gets the same OLE drag and drop (`DragEnter`, `DragOver`, `Drop`) or `WM_DROPFILES`. It reads
+`text/uri-list`, KDE's `application/x-kde4-urilist` and plain text with `file://` lines; files on this machine
+(`file:///`, `file://localhost/`, `file://` with the host name), with `%` escapes, Turkish letters and spaces in their
+names; and it waits at most 3 s for the source, so a source that sends nothing does not hold up Premiere. A drop is a
+copy, and a dialog that Premiere opens for it takes input, as the driver reads Wayland events on a thread of its own.
+Files on the clipboard also pass both ways: files copied in a file manager paste in Premiere as files, and files that a
+Windows program copies paste in a file manager. It works with the data device of every version (1 to 3), on
+compositors with the wlr data-control protocol (Sway and other wlroots ones), where Wine's clipboard runs through that
+protocol, and without it (KWin 6.8), and loads with libwayland 1.20 and newer (Wine's own driver needs 1.23) and glibc
+2.17 and newer.
+
+Checked in KWin 6.8 sessions of their own, with a Wine test window as the target and GTK 4, GTK 3 (also through
+Xwayland) and Qt programs as the sources: three files with Turkish letters, spaces, `#`, `%` and `&` in their names
+arrived on each drop, in fast drags and in ones held still for 4 s; a drag that left the window or was let go outside
+it left nothing behind; a dialog opened for the drop closed with Enter; and files copied in either direction pasted.
+The same drops on Wine's own driver delivered nothing. The data device of versions 1 and 2, and the wlr data-control
+path, were checked with builds of the driver that bind them (KWin's `ext-data-control`, the same protocol, in place of
+the wlr one), and the libwayland of older versions by the symbols the driver needs, not by running it.
 
 ## Plug-ins and extensions
 
