@@ -239,6 +239,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_THREAD_HINTS=0` | 1 | leave out the priority hints for the threads that playback and clicks wait for |
 | `PRNUX_SURFACE_FLUSH_MS=N` | 2 | how often, in ms, `wine-speed/`'s gdiplus hands what was drawn to the screen; 0 turns it off |
 | `PRNUX_PRESENT_FIX=0` | 1 | leave out the Vulkan present layer |
+| `PRNUX_DARK_MENU=0` | 1 | leave Wine's menu colors as they are (the launcher gives the menu bar and drop-down menus Premiere's dark grey) |
 | `PRNUX_VULKAN=...` | `auto` | the Vulkan driver: `auto`, `dzn` (Vulkan on Direct3D 12) or `system` |
 | `PRNUX_DISPLAY=...` | `auto` | Wine's display driver: `x11` (on Xwayland under a Wayland desktop), or `wayland`; `auto` takes X11 unless there is no X server ([details](docs/how-it-works.md#x11-or-wayland)) |
 | `PRNUX_WINEDEBUG=...` | `-all` | Wine's debug channels, for example `+seh` |
@@ -318,6 +319,7 @@ drives and locale, graphics, waiting and scheduling, sound server, fonts, the la
 | "Premiere Pro already runs in this prefix" | close it, or start with `PRNUX_RESTART=1` |
 | A plug-in is missing | link it with `--ext-location` (see [Starting Premiere](#starting-premiere)) |
 | Parts of panels stay undrawn (Premiere 2024) | restore the window and maximize it again |
+| A white menu bar (File, Edit, Clip, ...) | the launcher makes it dark at the next start (`menu.log` in the run's log folder); it is a Windows menu that Wine draws in the prefix's system colors |
 | A blue or grey Windows title bar over Premiere | Wine's Wayland driver draws it (`display.log` says which driver ran): `install.sh` puts in the `winewayland.so` of `wine-speed/`, which has the compositor draw the frame, and `PRNUX_DISPLAY=x11` goes back to the X11 driver |
 | Dropped files do not arrive | `display.log` in the run's log folder names the display driver; Wine's Wayland driver takes drops only with the `winewayland.so` of `wine-speed/` (run `install.sh` without `--stock-wine`), and `PRNUX_DISPLAY=x11` goes back to the X11 one |
 

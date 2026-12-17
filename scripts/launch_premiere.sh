@@ -149,6 +149,17 @@ if [ "${#EXT_LOCATIONS[@]}" -gt 0 ]; then
     fi
 fi
 
+# Premiere's menu bar is a Windows menu that Wine draws in the prefix's system colors, a white band over the dark
+# interface: dark_menu.py gives the menus Premiere's dark grey and flat drop-downs (PRNUX_DARK_MENU=0 leaves the colors
+# as they are). regedit runs only when user.reg has other values.
+if [ "${PRNUX_DARK_MENU:-1}" = 1 ] && command -v python3 > /dev/null 2>&1; then
+    REGTMP=$(mktemp)
+    if python3 -I "$HERE/dark_menu.py" "$WINEPREFIX/user.reg" "$REGTMP"; then
+        wine regedit /s "$REGTMP" > "$LOGD/menu.log" 2>&1 && echo "menu: dark menu colors and flat menus set" >> "$LOGD/menu.log"
+    fi
+    rm -f "$REGTMP"
+fi
+
 # Sound: pick a server that answers before Wine opens its audio. Without one Premiere stops at a modal box.
 if [ "${PRNUX_AUDIO_CHECK:-1}" = 1 ]; then
     prnux_audio_setup
