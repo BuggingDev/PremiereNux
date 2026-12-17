@@ -6,7 +6,8 @@
 # Before the start premiere_settings.py writes the settings Premiere needs under Wine (PRNUX_PREMIERE_SETTINGS=0 leaves
 # them alone, PRNUX_SCR_DIALOG=1 keeps the System Compatibility Report at start). Beside Premiere premiere_panels.py
 # moves empty popup windows out of the way (PRNUX_PANEL_FIX=0 turns that off). Wine loads premierenux_drop.so, which lets a
-# dialog that Premiere opens for dropped files take clicks and keys (PRNUX_DROP_FIX=0 leaves it out). Premiere runs in a
+# dialog that Premiere opens for dropped files take clicks and keys, and the eyedroppers take colors from the screen on
+# Xwayland (PRNUX_DROP_FIX=0 leaves it out, PRNUX_SCREEN_READ=0 only the latter). Premiere runs in a
 # systemd scope of its own that comes first for CPU and disk time and keeps it in memory (PRNUX_PRIORITY=0 leaves it
 # out), and premiere_latency.py gives its interface, playback, display and audio threads a short time slice (PRNUX_THREAD_HINTS=0
 # leaves that out). PRNUX_AUDIO_LATENCY=MS asks the sound server for a buffer of MS milliseconds (as PULSE_LATENCY_MSEC
@@ -173,8 +174,9 @@ fi
 
 # Premiere's menu bar is a Windows menu that Wine draws in the prefix's system colors, a white band over the dark
 # interface, and a window that Premiere leaves for Windows to fill shows the white window color (a strip under the
-# Program monitor): dark_menu.py gives both Premiere's dark grey, and the menus flat drop-downs (PRNUX_DARK_MENU=0
-# leaves the colors as they are). regedit runs only when user.reg has other values.
+# Program monitor): dark_menu.py gives both Premiere's dark grey, and the menus flat drop-downs. Windows' own dialogs
+# (Import, message boxes) get a dark face, on which their light labels show (PRNUX_DARK_MENU=0 leaves the colors as
+# they are). regedit runs only when user.reg has other values.
 if [ "${PRNUX_DARK_MENU:-1}" = 1 ] && command -v python3 > /dev/null 2>&1; then
     REGTMP=$(mktemp)
     if python3 -I "$HERE/dark_menu.py" "$WINEPREFIX/user.reg" "$REGTMP"; then
@@ -222,7 +224,9 @@ mask_cache restore
 # Wine's X11 driver hands dropped files to Premiere while it handles the drop message, and until that returns the thread
 # reads no X events: a dialog opened for the drop ("File Import Failure") takes no input and Premiere stops responding.
 # premierenux_drop.so (x11-drop/ in the repository) lets the dialog read X events, and mends file lists with LF line
-# ends. The Wayland driver of wine-speed/ needs neither. ld.so splits LD_PRELOAD at spaces.
+# ends. The Wayland driver of wine-speed/ needs neither. On Xwayland the X11 driver reads the screen as black, so every
+# color that Premiere's eyedroppers took was black; the library has the read get the X windows on the screen
+# (PRNUX_SCREEN_READ=0 leaves that out). ld.so splits LD_PRELOAD at spaces.
 PRELOAD=${LD_PRELOAD:-}
 export PRNUX_STRIP_FIX="${PRNUX_STRIP_FIX:-1}"
 DROP_LIB="$PRNUX_HOME/lib/premierenux_drop.so"

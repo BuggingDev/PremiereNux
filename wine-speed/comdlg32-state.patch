@@ -1,0 +1,41 @@
+Controls that a program adds to the file dialog (IFileDialogCustomize) look as enabled or disabled as the program makes
+them (PremiereNux, wine-speed/). Applies to Wine 11.17 (staging/ changes filedlg.c of comdlg32, not this file).
+
+Premiere's Import dialog has two such controls, an "Image Sequence" check box and an "Import Folder" button, and
+disables the button while a file is selected. Wine gave a control its new state as a window style alone
+(SetWindowLongW), which does not draw it again: the button took no clicks but went on looking enabled. Wine's comdlg32
+tests of the file dialogs give the same results with comdlg32.dll of wine-speed/ as with the runner's own (filedlg 294
+and itemdlg 1315 tests, none failed).
+
+itemdlg.c
+  - IFileDialogCustomize_fnSetControlState: enables or disables the control with EnableWindow, and shows or hides it
+    with ShowWindow (SW_SHOWNA: without activating it), which draw it anew, as on Windows. A control that is disabled
+    while it has the focus loses it, as EnableWindow does on Windows. The state that GetControlState returns is kept
+    as before.
+
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -4132,19 +4132,10 @@
+ 
+     if(ctrl && ctrl->hwnd)
+     {
+-        LONG wndstyle = GetWindowLongW(ctrl->hwnd, GWL_STYLE);
+-
+-        if(dwState & CDCS_ENABLED)
+-            wndstyle &= ~(WS_DISABLED);
+-        else
+-            wndstyle |= WS_DISABLED;
+-
+-        if(dwState & CDCS_VISIBLE)
+-            wndstyle |= WS_VISIBLE;
+-        else
+-            wndstyle &= ~(WS_VISIBLE);
+-
+-        SetWindowLongW(ctrl->hwnd, GWL_STYLE, wndstyle);
++        /* EnableWindow and ShowWindow draw the control anew; a new window style alone left it as it was drawn, so
++         * a button that a program disables when a file is selected still looked enabled. */
++        EnableWindow(ctrl->hwnd, (dwState & CDCS_ENABLED) != 0);
++        ShowWindow(ctrl->hwnd, (dwState & CDCS_VISIBLE) ? SW_SHOWNA : SW_HIDE);
+ 
+         /* We save the state separately since at least one application
+          * relies on being able to hide a control. */

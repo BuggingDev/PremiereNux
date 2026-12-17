@@ -7,8 +7,15 @@ menus Premiere's dark grey (the colors Menu, MenuBar, MenuText and MenuHilight o
 turns on flat menus (bit 0x02 of byte 2 of UserPreferencesMask, SPI_SETFLATMENU), which have a thin grey frame in
 place of the raised edges. Window and WindowText follow: a window that Premiere leaves for Windows to fill takes the
 window color, white by default, and showed as a white strip of 7 pixels under the Program monitor's frame; it gets the
-grey of Premiere's panels (29 29 29), and the text of lists and text fields in Windows' own dialogs turns light. Buttons
-and dialog backgrounds stay as they are.
+grey of Premiere's panels (29 29 29), and the text of lists and text fields in Windows' own dialogs turns light.
+Windows' own dialogs (the Import and Save dialogs, message boxes) draw their labels, check boxes and message texts in
+WindowText on ButtonFace: that light grey on the light grey 245 of ButtonFace was all but invisible, such as the "Image
+Sequence" check box of Import, which looked disabled. ButtonFace becomes a dark grey (43 43 43), and GrayText, the
+text of disabled items, a lighter grey (128 128 128) that shows on it and on the dark menus. ButtonText depends on the
+visual style of the prefix (Wine's default, Light, or another msstyles file): with one, buttons and list headers are
+drawn on light faces of the style and ButtonText is black; without one (ThemeActive 0 or missing), Windows draws them
+on ButtonFace and ButtonText is the light grey of WindowText. A program without a manifest for the common controls 6
+gets buttons of the second kind in a prefix of the first: their black text shows little on the dark face.
 
     dark_menu.py USER_REG OUT_REG
 
@@ -24,7 +31,11 @@ COLORS = {
     "MenuHilight": "62 62 62",
     "Window": "29 29 29",
     "WindowText": "220 220 220",
+    "ButtonFace": "43 43 43",
+    "GrayText": "128 128 128",
 }
+# ButtonText with a visual style and without one
+BUTTON_TEXT = {True: "0 0 0", False: "220 220 220"}
 # Wine's default UserPreferencesMask (dlls/win32u/sysparams.c)
 DEFAULT_MASK = [0x10, 0x00, 0x00, 0x80, 0x12, 0x00, 0x00, 0x00]
 FLAT_BYTE, FLAT_BIT = 2, 0x02
@@ -39,6 +50,14 @@ def section(text, name):
 def value(lines, name):
     m = re.search(r'^"' + re.escape(name) + r'"=(.*)$', lines, re.M)
     return m.group(1) if m else None
+
+
+def themed(text):
+    """Whether Wine draws the controls with a visual style: a ThemeActive that does not start with 0, and a DllName
+    (UXTHEME_LoadTheme in dlls/uxtheme/system.c)."""
+    manager = section(text, "Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\ThemeManager")
+    active = value(manager, "ThemeActive")
+    return active is not None and not active.startswith('"0') and value(manager, "DllName") not in (None, '""')
 
 
 def main():
@@ -63,12 +82,13 @@ def main():
         except ValueError:
             pass
     flat = bool(mask[FLAT_BYTE] & FLAT_BIT)
-    same = flat and all(value(colors, k) == '"%s"' % v for k, v in COLORS.items())
+    want = dict(COLORS, ButtonText=BUTTON_TEXT[themed(text)])
+    same = flat and all(value(colors, k) == '"%s"' % v for k, v in want.items())
     if same:
         return 1
     mask[FLAT_BYTE] |= FLAT_BIT
     out = ["Windows Registry Editor Version 5.00", "", "[HKEY_CURRENT_USER\\Control Panel\\Colors]"]
-    out += ['"%s"="%s"' % kv for kv in COLORS.items()]
+    out += ['"%s"="%s"' % kv for kv in want.items()]
     out += ["", "[HKEY_CURRENT_USER\\Control Panel\\Desktop]",
             '"UserPreferencesMask"=hex:' + ",".join("%02x" % b for b in mask), ""]
     with open(sys.argv[2], "w", encoding="utf-8", newline="\r\n") as f:

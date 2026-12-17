@@ -11,7 +11,7 @@ The installer uses a shipped file when its SHA-256 is the one that `install.sh` 
 | JSON shim, `winrt-json/premierenux_json.dll` | `winrt-json/build.sh`; `winrt-json/test_json.c` is its self-test (`wine test_json.exe`) | the MinGW-w64 cross compiler |
 | Drop library, `x11-drop/premierenux_drop.so` | `x11-drop/build.sh` | a C compiler |
 | Present layer, `vk-present/premierenux_present.so` | `vk-present/build.sh [OUTPUT.so [MANIFEST_DIR]]`, which also writes the Vulkan loader's manifest | a C compiler |
-| `wine-speed/`: `gdiplus.dll`, `winmm.dll`, `winepulse.so`, `winewayland.so` | `wine-speed/build.sh` (downloads Wine's source); the same compiler gives the same bytes, and the script prints the hashes for `install.sh` | flex, bison, the development files of libpulse, wayland (with `wayland-scanner`), libxkbcommon and EGL, and the MinGW-w64 cross compiler or clang with lld |
+| `wine-speed/`: `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so` | `wine-speed/build.sh` (downloads Wine's source); the same compiler gives the same bytes, and the script prints the hashes for `install.sh` | flex, bison, the development files of libpulse, wayland (with `wayland-scanner`), libxkbcommon and EGL, and the MinGW-w64 cross compiler or clang with lld |
 
 The present layer works only with `PREMIERENUX_PRESENT=1` in the environment (the launcher sets it).
 `PREMIERENUX_PRESENT_DEBUG=1` prints each wait, and `PREMIERENUX_PRESENT_WAIT=all` or `off` makes it wait for every
@@ -34,13 +34,15 @@ and most need no Wine.
 | `playback_report.sh` | `scripts/playback_report.py` on a stand-in process: it finds the process by name, puts a busy thread's CPU time on that thread, and writes the whole report to its file, also when what it prints into closes early |
 | `thread_hints.sh` | the thread hints, on a stand-in process whose threads have Premiere's names |
 | `locale_fix.sh` | the locale that Premiere gets |
+| `dark_menu.sh` | the colors that the launcher gives the prefix (`scripts/dark_menu.py`), with a visual style and without one |
 | `audio_setup.sh` | the look-up of a sound server that answers |
 | `prepare_media.sh` | the editing copies and their key frames (needs FFmpeg with libx264) |
 | `media_mounts.sh`, `media_view.sh`, `media_drop.sh` | the media folders of a sandbox, the media view (needs FUSE 3), conversion on drop |
 | `mask_cache.sh` | the Object Mask cache |
 | `x11_drop.sh` | the drop library, against stand-ins for Wine's `win32u.so` and `libX11.so.6`, also the mending of file lists with LF line ends |
+| `screen_read.sh` | the drop library's reads of the screen, on a virtual X server (needs Xvfb and the headers of libX11): a copy of the root window gets the windows on it, the upper one where two overlap, and a window in a frame of 32 bits |
 | `vk_present.sh` | the present layer: its build, its exports, its manifest, and the Vulkan loader with and without its switch |
-| `wine_speed.sh [wine-11.17.tar.xz]` | `wine-speed/`: the pinned hashes, the installer's step, the patched gdiplus functions next to the original ones, that every patch applies, and the file lists of the Wayland driver's drops (`check/uricheck.c`) |
+| `wine_speed.sh [wine-11.17.tar.xz]` | `wine-speed/`: the pinned hashes, the installer's step, the patched gdiplus functions next to the original ones, that every patch applies (the one of the file dialog too), and the file lists of the Wayland driver's drops (`check/uricheck.c`) |
 
 `wine-speed/check/` has programs that run under Wine: `gdipdiff.sh` compares every result of the patched `gdiplus.dll`
 with the runner's own, `gdipbench.sh` times text and images as an interface draws them, and `avclock.sh` shows the

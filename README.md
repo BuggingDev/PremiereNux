@@ -175,7 +175,7 @@ one of these:
 | `--no-dzn` | no dzn and Mesa OpenGL (the default when `/dev/dxg` is missing) |
 | `--build-shim` | build the JSON shim from `winrt-json/` (needs MinGW-w64) |
 | `--build-wine-speed` | build the files of `wine-speed/` from Wine's source in place of the shipped ones |
-| `--stock-wine` | keep, or put back, the runner's own `gdiplus.dll`, `winmm.dll`, `winepulse.so`, `winewayland.so` and font cache |
+| `--stock-wine` | keep, or put back, the runner's own `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so` and font cache |
 | `--force` | redo parts that look finished |
 | `--dry-run` | show the plan and change nothing |
 
@@ -265,7 +265,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_PRESENT_FIX=0` | 1 | leave out the Vulkan present layer |
 | `PRNUX_CPU_WAKE_US=...` | 0 | while Premiere runs, keep the CPUs in idle states that wake up within this many microseconds (0: polling, the most power; 2: also C1E; `off`: leave them); needs write access to `/dev/cpu_dma_latency` ([details](docs/performance.md#waking-up-on-time-timer-slack-and-idle-states)) |
 | `PRNUX_TIMER_SLACK_NS=N` | 1 | timer slack of Premiere's processes in ns (the kernel's default is 50000); 0 leaves the kernel's |
-| `PRNUX_DARK_MENU=0` | 1 | leave Wine's colors as they are (the launcher gives the menu bar, drop-down menus and the window color Premiere's dark grey) |
+| `PRNUX_DARK_MENU=0` | 1 | leave Wine's colors as they are (the launcher gives the menu bar, drop-down menus and the window color Premiere's dark grey, and Windows' own dialogs, such as *Import*, a dark face) |
 | `PRNUX_VULKAN=...` | `auto` | the Vulkan driver: `auto`, `dzn` (Vulkan on Direct3D 12) or `system` |
 | `PRNUX_DISPLAY=...` | `auto` | Wine's display driver: `x11` (on Xwayland under a Wayland desktop), or `wayland`; `auto` takes X11 unless there is no X server ([details](docs/how-it-works.md#x11-or-wayland)) |
 | `PRNUX_WINEDEBUG=...` | `-all` | Wine's debug channels, for example `+seh` |
@@ -274,7 +274,8 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_PRIORITY=0` *(env)* | 1 | do not run Premiere in its own systemd scope, ahead of other applications for CPU and disk |
 | `PRNUX_PANEL_FIX=0` *(env)* | 1 | do not move popups that are left behind as black boxes |
 | `PRNUX_STRIP_FIX=0` | 1 | disable the Premiere 27 monitor seam correction in the X11 drop library (MIT-SHM) |
-| `PRNUX_DROP_FIX=0` *(env)* | 1 | leave out the drop library (a dialog after a file drop may freeze) |
+| `PRNUX_DROP_FIX=0` *(env)* | 1 | leave out the drop library (a dialog after a file drop may freeze, and the eyedroppers take black on Xwayland) |
+| `PRNUX_SCREEN_READ=0` *(env)* | 1 | leave Wine's reads of the screen as they are: on Xwayland every color that an eyedropper takes is then black |
 | `PRNUX_AUDIO_CHECK=0` *(env)* | 1 | do not look for a sound server that answers |
 | `PRNUX_PREMIERE_SETTINGS=0` *(env)* | 1 | leave Premiere's Debug Database and preferences alone |
 | `PRNUX_SCR_DIALOG=1` *(env)* | 0 | keep the *System Compatibility Report* at start |
@@ -322,7 +323,8 @@ The parts that do it:
 - `wine-speed/` replaces four files of the Wine runner for this: `gdiplus.dll` (faster drawing, and a thread that
   hands what was drawn to the screen every 1 ms with the launcher), `win32u.so` (64 fonts kept in place of 10), and `winmm.dll` with
   `winepulse.so` (an even sound clock). A fifth, `winewayland.so`, takes drops on Wine's Wayland driver and has the
-  compositor draw the window frames.
+  compositor draw the window frames, and a sixth, `comdlg32.dll`, shows the *Import Folder* button of *Import* disabled
+  when Premiere disables it.
 - `vk-present/` is a Vulkan layer that has a present to a child window return once its frame is drawn.
 - NTSync, a nice limit, thread hints and a systemd scope let the threads that a click or playback waits for run first.
 
@@ -350,6 +352,8 @@ drives and locale, graphics, waiting and scheduling, sound server, fonts, the la
 | A blue or grey Windows title bar over Premiere | Wine's Wayland driver draws it (`display.log` says which driver ran): `install.sh` puts in the `winewayland.so` of `wine-speed/`, which has the compositor draw the frame, and `PRNUX_DISPLAY=x11` goes back to the X11 driver |
 | Playback, J/L or scrubbing freezes | run `python3 scripts/playback_report.py` while it freezes, stop it with Ctrl+C, and add `~/premierenux-playback-report.txt` to the issue: it shows how long the window took to answer and how many frames the monitors showed, and what Premiere's threads, the disks, the RAM, the GPU's video decoder and its video memory were doing meanwhile |
 | Dropped files do not arrive | `display.log` in the run's log folder names the display driver; Wine's Wayland driver takes drops only with the `winewayland.so` of `wine-speed/` (run `install.sh` without `--stock-wine`), and `PRNUX_DISPLAY=x11` goes back to the X11 one |
+| Every color that an eyedropper takes is black (`#000000`) | the drop library reads the screen for it on Xwayland: `err.log` in the run's log folder says "a read of the screen got the X windows on it" after the first pick. Without that line, run `install.sh` again, which builds the library (it needs a C compiler), and check that `PRNUX_DROP_FIX` and `PRNUX_SCREEN_READ` are not 0. Windows of native Wayland programs stay black |
+| Numbered images (`shot_0001.png`, `shot_0002.png`, ...) import as separate stills | in *File > Import*, select the first one and check *Image Sequence* under the file list: they come in as one clip |
 
 Keep the `<project name> Masks` folder next to the `.prproj` file when you move a project that uses Object Mask.
 

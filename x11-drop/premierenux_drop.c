@@ -22,6 +22,9 @@
  * name of such a list, so the library wraps XGetWindowProperty and gives the driver CR LF lines. Only a whole
  * text/uri-list read in one call, with no CR in it, is changed.
  *
+ * On Xwayland it also has a read of the screen get the X windows on it (screen_read.h): Wine's X11 driver read the
+ * screen as black there, and so did Premiere's eyedroppers.
+ *
  * Checked with Wine 11.17 (staging-tkg). Wine's own calls pass through unchanged.
  */
 #define _GNU_SOURCE
@@ -256,3 +259,4 @@ EXPORT intptr_t NtUserMessageCall(void *hwnd, unsigned int msg, uintptr_t wparam
 }
 
 #include "monitor_strip.h"
+#include "screen_read.h"

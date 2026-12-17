@@ -22,10 +22,10 @@
 #     --no-desktop-icon      do not put a shortcut to Premiere on the desktop (the menu entry is made anyway)
 #     --no-dzn               do not install dzn and Mesa's OpenGL driver (default when /dev/dxg is missing)
 #     --build-shim           build the JSON shim from winrt-json/ instead of using the shipped one (needs mingw-w64)
-#     --build-wine-speed     build gdiplus.dll, winmm.dll, winepulse.so and winewayland.so from wine-speed/ in place of
-#                            the shipped ones (downloads Wine's source; also --build-gdiplus)
-#     --stock-wine           keep the runner's own gdiplus.dll, winmm.dll, winepulse.so, winewayland.so and font cache
-#                            (puts them back after wine-speed/)
+#     --build-wine-speed     build gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so and winewayland.so from
+#                            wine-speed/ in place of the shipped ones (downloads Wine's source; also --build-gdiplus)
+#     --stock-wine           keep the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so
+#                            and font cache (puts them back after wine-speed/)
 #     --force                redo parts that look finished
 #     --dry-run              show the plan and change nothing
 #     -h, --help             this text
@@ -84,13 +84,15 @@ GL_ASSET=nuxfx-mesa-gl-25.2.8-sc92933ff732a-x86_64.tar.zst
 GL_SHA=3f77277a007cedbb9403a1980d745f2b413486ddf7c48003dfd3dedc85be6b32
 # winrt-json/premierenux_json.dll as built from winrt-json/premierenux_json.c (build.sh prints the hash)
 SHIM_SHA=9beafdb145d4ff27de9624cef9dccf98fddc8a164f451a9c88ae7114723c84af
-# wine-speed/: gdiplus.dll, winmm.dll, winepulse.so, winewayland.so and win32u.so as the runner above has them, the
-# first four as wine-speed/build.sh builds them (it prints the hashes), and win32u.so after scripts/font_cache.py (64
-# unused fonts)
+# wine-speed/: gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so and win32u.so as the runner above has
+# them, the first five as wine-speed/build.sh builds them (it prints the hashes), and win32u.so after
+# scripts/font_cache.py (64 unused fonts)
 GDIPLUS_STOCK_SHA=24e93266ecd45c576931f6f363446f651f00b562019d17ab98323478068ab7bd
 GDIPLUS_SHA=533c188eaf4098480a77347f6b4a59efab74a5b75f4c5857d82c17b9d87a4664
 WINMM_STOCK_SHA=254b04685cf111a1640f34a38c98afacb7f6bf9ceb53485baec8f818c80dad11
 WINMM_SHA=3f9ed3fd321d6de1c3ee761c8f44b6472deea065321a0f76680775b1a7f1c877
+COMDLG32_STOCK_SHA=615dba168f358ecab5c2fb32996a0caed7dcb74216e1529d19bdc810c9b0f91e
+COMDLG32_SHA=9a2d6eb4084eae3d1aa69f957260bf476ed0a4324349a1e7667fa54477315aa9
 WINEPULSE_STOCK_SHA=d27baefb40e6f67207de3d5a1e24ffbd5d18191be4d8425c7a9ad0f85972d1d4
 WINEPULSE_SHA=6871e68e00390ed5776b8aabb8fb002b8f458a5e107e592a7ccb9d8487145208
 WINEWAYLAND_STOCK_SHA=09551d399652a500e968617ee463801ef6bd32b3795f1aa7316e568bbc583d7d
@@ -319,12 +321,12 @@ say "  Memory mappings   vm.max_map_count $MAPS$([ "$RAISE_MAPS" = 1 ] && echo "
 say "  NTSync            $(ntsync_plan)"
 say "  Thread priority   $(nice_plan)"
 say "  Wine runner       $WINE_VER (Wine TkG staging, checked by SHA-256)"
-say "  wine-speed/       $([ "$STOCK_WINE" = 1 ] && echo "off: the runner's own gdiplus.dll, winmm.dll, winepulse.so, winewayland.so and font cache (--stock-wine)" || echo "faster drawing and frames on time (gdiplus.dll, font cache of 64), an even sound clock (winmm.dll, winepulse.so), drops on Wine's Wayland driver (winewayland.so)$([ "$BUILD_SPEED" = 1 ] && echo ", built here")")"
+say "  wine-speed/       $([ "$STOCK_WINE" = 1 ] && echo "off: the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so and font cache (--stock-wine)" || echo "faster drawing and frames on time (gdiplus.dll, font cache of 64), an even sound clock (winmm.dll, winepulse.so), the file dialog's own controls in their state (comdlg32.dll), drops on Wine's Wayland driver (winewayland.so)$([ "$BUILD_SPEED" = 1 ] && echo ", built here")")"
 say "  dzn + OpenGL      $([ "$DZN" = 1 ] && echo "Mesa 25.2.8 prebuilt packages of NuxFX" || echo skipped)"
 say "  DXVK / vkd3d      3.0.1 / 3.0.1"
 say "  CUDA bridge       $([ "$CUDA" = 1 ] && echo "nvidia-libs 1.0.2" || echo "off (Premiere renders in software; --cuda for its CUDA renderer on an NVIDIA GPU)")"
 say "  WinRT JSON shim   winrt-json/ (Premiere needs IMap<HSTRING, IJsonValue> on JsonObject)"
-say "  Drop library      x11-drop/, built here (a dialog opened for dropped files takes no input without it)"
+say "  Drop library      x11-drop/, built here (a dialog opened for dropped files takes no input without it, and the eyedroppers take black on Xwayland)"
 say "  Present layer     vk-present/, built here (a frame that DXVK shows in a child window comes with its present)"
 say "  Desktop shortcut  $DESK_PLAN"
 [ "$PP_MAJOR" -ge 25 ] && say "  Object Mask       $([ -n "$ML_SRC" ] && echo "models from $ML_SRC ($(du -sh "$ML_SRC" 2> /dev/null | cut -f1))" || echo "models not found in the Windows files")"
@@ -475,14 +477,17 @@ step "Faster drawing, an even sound clock and drops on Wayland (wine-speed/)"
 # latency in place of 30), and give Wine's sound threads the priority they ask for (docs/performance.md). Wine's
 # Wayland driver takes no drops and draws every title bar itself, in the classic Windows look; winewayland.so of
 # wine-speed/ takes drops and files on the clipboard, and has the compositor draw the frames (PRNUX_DISPLAY=wayland,
-# docs/how-it-works.md). Only the installer's own runner changes, only files known by their
-# SHA-256, and the runner's own files stay in backups/runner-stock (--stock-wine puts them back).
+# docs/how-it-works.md). comdlg32.dll of wine-speed/ draws the controls that a program adds to the file dialog anew when
+# it enables or disables them: the Import Folder button of Premiere's Import dialog looked enabled while it was not.
+# Only the installer's own runner changes, only files known by their SHA-256, and the runner's own files stay in
+# backups/runner-stock (--stock-wine puts them back).
 RT_LIB="$PRNUX_HOME/runner/lib/wine"
 W32U="$RT_LIB/x86_64-unix/win32u.so"
 STOCK="$PRNUX_HOME/backups/runner-stock"
 # NAME, its folder in lib/wine, the SHA-256 of the runner's own and of wine-speed/'s
 SPEED_FILES="gdiplus.dll x86_64-windows $GDIPLUS_STOCK_SHA $GDIPLUS_SHA
 winmm.dll x86_64-windows $WINMM_STOCK_SHA $WINMM_SHA
+comdlg32.dll x86_64-windows $COMDLG32_STOCK_SHA $COMDLG32_SHA
 winepulse.so x86_64-unix $WINEPULSE_STOCK_SHA $WINEPULSE_SHA
 winewayland.so x86_64-unix $WINEWAYLAND_STOCK_SHA $WINEWAYLAND_SHA"
 sha_of() { sha256sum "$1" 2> /dev/null | cut -c1-64; }
@@ -499,7 +504,7 @@ elif [ "$STOCK_WINE" = 1 ]; then
     if [ "$(sha_of "$W32U")" != "$WIN32U_STOCK_SHA" ] && [ "$(sha_of "$STOCK/win32u.so")" = "$WIN32U_STOCK_SHA" ]; then
         run "putting the runner's own win32u.so back" put_file "$STOCK/win32u.so" "$W32U"
     fi
-    good "the runner keeps its own gdiplus.dll, winmm.dll, winepulse.so, winewayland.so and font cache (--stock-wine)"
+    good "the runner keeps its own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so and font cache (--stock-wine)"
 else
     mkdir -p "$STOCK"
     built=0
@@ -514,7 +519,7 @@ else
         elif [ "$BUILD_SPEED" = 1 ]; then
             if [ "$built" = 0 ]; then
                 mkdir -p "$DL/wine-speed"
-                run "building gdiplus.dll, winmm.dll, winepulse.so and winewayland.so from wine-speed/ (downloads Wine's source)" \
+                run "building gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so and winewayland.so from wine-speed/ (downloads Wine's source)" \
                     env WORK="$DL/wine-speed" bash "$HERE/wine-speed/build.sh" "$DL/wine-speed"
                 built=1
             fi
@@ -821,12 +826,13 @@ fi
 
 step "Drop library"
 # Wine's X11 driver hands dropped files to Premiere inside its handler of the drop message; a dialog that Premiere opens
-# there takes no input without this library (x11-drop/premierenux_drop.c). The launcher loads it with LD_PRELOAD.
+# there takes no input without this library (x11-drop/premierenux_drop.c). On Xwayland the driver reads the screen as
+# black, and so do Premiere's eyedroppers without it. The launcher loads it with LD_PRELOAD.
 DROP_LIB="$PRNUX_HOME/lib/premierenux_drop.so"
 if have cc || have gcc || have clang; then
     soft "building premierenux_drop.so" bash "$HERE/x11-drop/build.sh" "$DROP_LIB"
 else
-    note "no C compiler: a dialog that Premiere opens for dropped files will take no input ($(prnux_pkg_hint gcc))"
+    note "no C compiler: a dialog that Premiere opens for dropped files will take no input, and the eyedroppers take black on Xwayland ($(prnux_pkg_hint gcc))"
 fi
 case "$DROP_LIB" in *[[:space:]:]*) note "the launcher cannot load $DROP_LIB: LD_PRELOAD splits paths at spaces and colons" ;; esac
 

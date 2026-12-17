@@ -13,6 +13,7 @@ What the installer puts in place, what the launcher does at each start of Premie
 - [The sound server](#the-sound-server)
 - [CUDA](#cuda)
 - [Object Mask](#object-mask)
+- [Eyedroppers and Windows' dialogs](#eyedroppers-and-windows-dialogs)
 - [More notes](#more-notes)
 
 ## What the installer does
@@ -20,7 +21,7 @@ What the installer puts in place, what the launcher does at each start of Premie
 | Step | Why |
 |---|---|
 | Wine TkG staging 11.17, DXVK 3.0.1, vkd3d-proton 3.0.1 (nvidia-libs 1.0.2 only with `--cuda`) | the NuxFX stack (it was tested with Wine 11.12; 11.17 is needed for Premiere Pro 2026: Wine 11.12's gdiplus replaces the family name of a private font by its full name, so 2026 stops with "FontFamilyNotFound Font: Adobe Clean"); every download is pinned by SHA-256 |
-| `wine-speed/`: Wine's `gdiplus.dll` with three speed patches, Wine keeping 64 unused fonts in place of 10 (`win32u.so`), and Wine's `winmm.dll` and `winepulse.so` with an even sound clock; that `gdiplus.dll` also hands what was drawn to the screen every 2 ms; Wine's Wayland driver (`winewayland.so`) with drag and drop | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, text is measured and drawn 4 to 10 times faster, and images 2 to 20 times. The clock of the sound that Premiere plays (MME) moves on in steps of 1 ms in place of 10 ms steps that came 5 to 16 ms apart, its buffers go to the sound server at once and come back as soon as they have played, so Premiere's sound needs 20 ms of latency in place of 30, and Wine's sound threads get the priority they ask for. A frame that a display thread draws reaches the screen about 1.5 ms later, where it could wait 50 ms or never show (see [Speed and latency](performance.md)). Wine 11.17's Wayland driver takes no drops; the one of `wine-speed/` does (see [Drag and drop](#drag-and-drop)). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
+| `wine-speed/`: Wine's `gdiplus.dll` with three speed patches, Wine keeping 64 unused fonts in place of 10 (`win32u.so`), and Wine's `winmm.dll` and `winepulse.so` with an even sound clock; that `gdiplus.dll` also hands what was drawn to the screen every 2 ms; Wine's Wayland driver (`winewayland.so`) with drag and drop; Wine's `comdlg32.dll`, whose file dialog draws the controls that a program adds anew when the program enables or disables them | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, text is measured and drawn 4 to 10 times faster, and images 2 to 20 times. The clock of the sound that Premiere plays (MME) moves on in steps of 1 ms in place of 10 ms steps that came 5 to 16 ms apart, its buffers go to the sound server at once and come back as soon as they have played, so Premiere's sound needs 20 ms of latency in place of 30, and Wine's sound threads get the priority they ask for. A frame that a display thread draws reaches the screen about 1.5 ms later, where it could wait 50 ms or never show (see [Speed and latency](performance.md)). Wine 11.17's Wayland driver takes no drops; the one of `wine-speed/` does (see [Drag and drop](#drag-and-drop)). The *Import Folder* button of Premiere's *Import* dialog went on looking enabled while Premiere had disabled it (see [Eyedroppers and Windows' dialogs](#eyedroppers-and-windows-dialogs)). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
 | The `ntsync` module, loaded now and at each boot (`/etc/modules-load.d/premierenux-ntsync.conf`), when the kernel has it and does not load it | Wine waits on events, mutexes and semaphores in the kernel through `/dev/ntsync`; without it each wait is a round trip to the wineserver (see [Waiting and scheduling](performance.md#waiting-and-scheduling)) |
 | A nice limit of -11 for the user (`/etc/security/limits.d/99-premierenux.conf`, from the next login), when the user may set no nice value below 0 | Wine gives a thread the nice value of its Windows priority only when it may lower nice values: then Premiere's playback and audio threads come before its background work (see [Waiting and scheduling](performance.md#waiting-and-scheduling)) |
 | On hosts that reach the GPU through Direct3D 12 (`/dev/dxg`): Mesa 25.2.8 dzn and OpenGL driver | prebuilt by NuxFX (Vulkan on Direct3D 12), with its patch 28 that Object Mask needs (the DirectML kernel of the tool crashed the Direct3D 12 driver of an NVIDIA GPU); a package of another build is replaced. Other hosts use their own Vulkan and OpenGL and skip this (`--no-dzn`) |
@@ -36,7 +37,7 @@ What the installer puts in place, what the launcher does at each start of Premie
 | Premiere Pro 2024, 2026 or 2027 | copied into the prefix |
 | Audio check | looks for a sound server that answers and tells you when there is none (see Notes) |
 | `python3`, python-xlib | the launcher's settings for Premiere 2026 and 2027, its window helper and its thread hints (see [below](#settings-the-launcher-writes-for-premiere)) |
-| `x11-drop/premierenux_drop.so`, built with the system's C compiler (`gcc`) | without it a dialog that Premiere opens for dropped files takes no input, and Premiere stops responding, and a file list with LF line ends arrives as one empty path (see [Drag and drop](#drag-and-drop)) |
+| `x11-drop/premierenux_drop.so`, built with the system's C compiler (`gcc`) | without it a dialog that Premiere opens for dropped files takes no input, and Premiere stops responding, and a file list with LF line ends arrives as one empty path (see [Drag and drop](#drag-and-drop)); on Xwayland every color that Premiere's eyedroppers take is black (see [Eyedroppers and Windows' dialogs](#eyedroppers-and-windows-dialogs)) |
 | `vk-present/premierenux_present.so`, built with the system's C compiler | a window that DXVK or vkd3d-proton shows inside another one (a child window, as Premiere's monitors are on the DirectX display path) showed some frames late or never; the layer has the present return once the frame is there (see [Frames on time](performance.md#frames-on-time)) |
 | Menu entry with the `.prproj` type (`~/.local/share/mime/packages/premierenux.xml`), and a copy of it on the desktop (`--no-desktop-icon` leaves it out); Wine menu entries that name the setup prefix are removed | a double-clicked project opens through the launcher, not in the setup prefix. The desktop copy is executable, as KDE and most file managers want before they start a desktop file from there; for GNOME's desktop icons and Xfce it is also marked as trusted (with `gio`) |
 
@@ -217,6 +218,37 @@ Before launch it restores a missing Masks folder only when the saved project mat
 It leaves existing folders, including partial ones, alone. Subdirectories, symlinks and mixed folders are skipped.
 The cache under `$PRNUX_HOME/backups/object-masks` holds up to 512 MiB, dropping older entries first. Keep
 independent backups. Check `masks.log` in the launch log directory for recovery events.
+
+## Eyedroppers and Windows' dialogs
+
+Premiere's eyedroppers (in the *Color Picker*, and next to the colors of Effect Controls and the Properties panel) take
+the color under the mouse from the screen, through GDI. Wine's X11 driver reads the screen from the X root window
+(`XGetImage`). Under a Wayland desktop the X server is a rootless Xwayland, whose root window has no pixels: each X
+window is a Wayland surface of its own. There the read fails, the driver copies the root window into a pixmap instead
+and reads that, and gets black: every color that an eyedropper took was black (`#000000`), wherever it was clicked.
+`premierenux_drop.so` (`x11-drop/screen_read.h`) copies the X windows on the screen over that copy, from the bottom one
+to the top one, so the read gets what they show. Checked with Premiere 2027 under KWin: the eyedropper of the *Color
+Picker*, the *Key Color* of *Ultra Key* and the *Fill* of a text layer in the Properties panel take the color of the
+pixel under the mouse, to the last digit. Windows of native Wayland programs, which Xwayland does not see, still read
+as black. `PRNUX_SCREEN_READ=0` leaves this out; `err.log` says "a read of the screen got the X windows on it" once it
+works. The rest of the *Color Picker* (its field, its hue bar, the hex and RGB values) works without it.
+
+Windows' own dialogs, such as *Import* and the message boxes, draw their labels, check boxes and messages in the
+prefix's window text color on its button face color. The launcher gives the prefix a dark window color with light text
+(`scripts/dark_menu.py`), and Wine's face color is light grey: that text was all but invisible, and the *Image
+Sequence* check box of *Import* looked disabled. The face color becomes a dark grey (43 43 43), and the text of
+disabled items a grey that shows on it (128 128 128). With a visual style (Wine's default *Light*, or another
+`.msstyles` file), buttons and list headers keep their black text on the light faces of the style; in a prefix without
+one, Windows draws them on the dark face, and their text turns light too. A program without a manifest for the common
+controls 6 draws its buttons without the style even in a prefix with one: their black text shows little on the dark
+face. `PRNUX_DARK_MENU=0` leaves the colors alone. With *Image Sequence* checked, *Import* takes numbered files as one
+clip: 30 PNG files (`shot_0001.png` to `shot_0030.png`) came in as a clip of 30 frames, in their order.
+
+Premiere disables the *Import Folder* button of *Import* while a file is selected. Wine's file dialog gave the button
+its new state as a window style alone, which does not draw it again: it took no clicks but went on looking enabled.
+The `comdlg32.dll` of `wine-speed/` (`comdlg32-state.patch`) enables and disables such controls with `EnableWindow`, and
+shows and hides them with `ShowWindow`, which draw them anew; Wine's tests of the file dialogs give the same results
+with it as with the runner's own.
 
 ## More notes
 
