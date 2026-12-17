@@ -323,6 +323,7 @@ drives and locale, graphics, waiting and scheduling, sound server, fonts, the la
 | Parts of panels stay undrawn (Premiere 2024) | restore the window and maximize it again |
 | A white menu bar (File, Edit, Clip, ...), or a white strip under the Program monitor | the launcher makes it dark at the next start (`menu.log` in the run's log folder); it is a Windows menu that Wine draws in the prefix's system colors |
 | A blue or grey Windows title bar over Premiere | Wine's Wayland driver draws it (`display.log` says which driver ran): `install.sh` puts in the `winewayland.so` of `wine-speed/`, which has the compositor draw the frame, and `PRNUX_DISPLAY=x11` goes back to the X11 driver |
+| Playback, J/L or scrubbing freezes | run `python3 scripts/playback_report.py \| tee report.txt` while it freezes, stop it with Ctrl+C, and add `report.txt` to the issue: it shows how long the window took to answer, and what Premiere's threads, the disks, memory and the GPU's video decoder were doing meanwhile |
 | Dropped files do not arrive | `display.log` in the run's log folder names the display driver; Wine's Wayland driver takes drops only with the `winewayland.so` of `wine-speed/` (run `install.sh` without `--stock-wine`), and `PRNUX_DISPLAY=x11` goes back to the X11 one |
 
 Keep the `<project name> Masks` folder next to the `.prproj` file when you move a project that uses Object Mask.
