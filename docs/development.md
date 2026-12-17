@@ -31,7 +31,7 @@ and most need no Wine.
 | `start_project.sh` | the launcher up to the start of Wine, with a stand-in for Wine |
 | `display_mode.sh` | the display driver that the launcher takes (`PRNUX_DISPLAY`), and the helpers it loads with each |
 | `cpu_latency.sh` | the timer slack and the idle-state request that Premiere's processes get (`PRNUX_TIMER_SLACK_NS`, `PRNUX_CPU_WAKE_US`) |
-| `playback_report.sh` | `scripts/playback_report.py` on a stand-in process: it finds the process by name and puts a busy thread's CPU time on that thread |
+| `playback_report.sh` | `scripts/playback_report.py` on a stand-in process: it finds the process by name, puts a busy thread's CPU time on that thread, and writes the whole report to its file, also when what it prints into closes early |
 | `thread_hints.sh` | the thread hints, on a stand-in process whose threads have Premiere's names |
 | `locale_fix.sh` | the locale that Premiere gets |
 | `audio_setup.sh` | the look-up of a sound server that answers |
