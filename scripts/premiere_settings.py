@@ -57,7 +57,7 @@ GPU_UI = 'MZ.Prefs.UseGpuAcceleration'
 ANALYSIS = 'BE.Prefs.MediaIntelligence.AnalyzeImportedMediaForMISO'
 # Premiere's audio class under Wine is MME, whose own latency default is 200 ms. With Wine's own winmm.dll 30 ms played
 # without a gap (25 left one of 10 ms). wine-speed/'s winmm.dll hands each buffer on at once and gives it back as soon
-# as its winepulse.so has played it, and a test program had no gap with 10 ms queued (README, "The sound clock"): 20 ms
+# as its winepulse.so has played it, and a test program had no gap with 10 ms queued (docs/performance.md, sound): 20 ms
 # with them. Both are PremiereNux's own values and follow the runner's files (Premiere's 200 too); another latency
 # chosen in Premiere stays.
 AUDIO = 'App.Prefs.AudioHardwareSetup'

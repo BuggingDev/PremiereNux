@@ -1,0 +1,97 @@
+A thread that hands what GDI drew into the windows of a process to the X server every 2 ms, as Windows' compositor
+takes a window up at each refresh of the screen (PremiereNux, wine-speed/). Applies to Wine 11.17 after
+gdiplus-fast.patch (staging/ does not change this file).
+
+Wine copies a window surface to the X server when a thread of the process waits for messages (PeekMessage on an empty
+queue, GetMessage, MsgWaitForMultipleObjects), or when drawing goes on 50 ms after it started. A thread that only
+draws, as a video player's display thread does (Premiere has Display Thread and AsyncDisplaySurface), shows its frame
+only once the interface thread next waits. When that thread waits already, nothing wakes it; when it works for long,
+the frame waits up to 50 ms; and a frame that the next one replaces before either happens is never shown.
+
+Measured with a test program whose second thread fills a child window by GDI every 60 to 90 ms, 30 times, on Xwayland
+under KWin, from the drawing to the change of the pixel in the X server (not with Premiere):
+  - while the interface thread waits for messages: 15 of 30 frames shown (at once, by the 50 ms rule), the others
+    never; with this thread 30 of 30, after 1.3 ms (median; 3.2 ms at most);
+  - with an interface thread that is never idle (each message takes 30 ms and posts the next): 30 of 30, after 14 to
+    23 ms (median of two runs; 33 ms at most); with this thread after 1.5 ms (2.3 ms at most).
+With a period of 8 ms the median was 3.9 ms. The thread used about 3 ms of CPU time per second.
+
+gdiplus.c
+  - GdiplusStartup: the first call starts the thread (a program draws its interface after this call). The thread names
+    itself gdiplus_flush (Wine gives Linux the name of a thread that runs already) and takes the highest priority. It
+    calls PeekMessage, which makes Wine flush the surfaces of every window of the process when its queue is empty
+    (without a call to the wine server), then sleeps for the period. PRNUX_SURFACE_FLUSH_MS gives the period in
+    milliseconds (default 2, 0 leaves the thread out; another value keeps the default). The DLL stays loaded until
+    the process ends.
+
+--- a/dlls/gdiplus/gdiplus.c
++++ b/dlls/gdiplus/gdiplus.c
+@@ -24,6 +24,7 @@
+ #include "winerror.h"
+ #include "wine/debug.h"
+ #include "wingdi.h"
++#include "winuser.h"
+ 
+ #include "objbase.h"
+ 
+@@ -54,6 +55,52 @@
+     TRACE("%Id\n", token);
+ }
+ 
++/* Wine hands what GDI drew into a window to the X server when a thread of the process waits for messages, or when
++ * drawing goes on 50 ms after it started. A thread that only draws, as a video player's display thread does, shows a
++ * frame only once another thread waits, or with its next frame 50 ms on, or never when the next one replaces it first.
++ * Windows' compositor takes up the window at each refresh of the screen. This thread hands it on every few
++ * milliseconds: on its empty queue, PeekMessage makes Wine flush the window surfaces of the process.
++ * PRNUX_SURFACE_FLUSH_MS gives the period in milliseconds (default 2; 0 leaves the thread out). */
++static DWORD WINAPI surface_flush_proc(void *arg)
++{
++    DWORD period = PtrToUlong(arg);
++    MSG msg;
++
++    /* named by the thread itself: Wine gives Linux the name of a thread that runs already */
++    SetThreadDescription(GetCurrentThread(), L"gdiplus_flush");
++    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
++    for (;;)
++    {
++        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) ;
++        Sleep(period);
++    }
++    return 0;
++}
++
++static void start_surface_flush(void)
++{
++    static LONG started;
++    WCHAR value[16];
++    DWORD period = 2, len, i, n = 0;
++    HMODULE module;
++    HANDLE thread;
++
++    if (InterlockedExchange(&started, 1)) return;
++    /* a number from 0 to 1000; anything else keeps the default */
++    len = GetEnvironmentVariableW(L"PRNUX_SURFACE_FLUSH_MS", value, ARRAY_SIZE(value));
++    if (len && len < ARRAY_SIZE(value))
++    {
++        for (i = 0; i < len && value[i] >= '0' && value[i] <= '9' && n <= 1000; i++) n = n * 10 + value[i] - '0';
++        if (i == len && n <= 1000) period = n;
++    }
++    if (!period) return;
++    /* the thread runs in this DLL until the process ends */
++    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
++                            (const WCHAR *)surface_flush_proc, &module))
++        return;
++    if ((thread = CreateThread(NULL, 0, surface_flush_proc, ULongToPtr(period), 0, NULL))) CloseHandle(thread);
++}
++
+ /*****************************************************
+  *      DllMain
+  */
+@@ -106,6 +153,7 @@
+     }
+ 
+     *token = 0xdeadbeef;
++    start_surface_flush();
+ 
+     /* FIXME: DebugEventCallback ignored */
+ 

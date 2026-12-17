@@ -3,6 +3,7 @@
 # Checks wine-speed/ without Wine:
 #  - gdiplus-fast.patch: the functions it changes run next to the original ones of Wine 11.17 (with staging/) on random
 #    input, and every result must match (wine-speed/check/). Needs the Wine 11.17 source tarball and a C compiler.
+#    gdiplus-flush.patch applies after it and gdiplus-text.patch.
 #  - font_cache.py: on a copy of the runner's win32u.so, when the installed runner (or PRNUX_HOME's) has the one that
 #    install.sh knows.
 #  - winepulse-clock.patch and winmm-clock.patch (with staging/): they apply to Wine 11.17's files. Needs the tarball.
@@ -159,6 +160,11 @@ else
     cp -r "$t/a" "$t/b"
     patch -d "$t/b" -p1 --quiet < wine-speed/gdiplus-fast.patch
     patch -d "$t/b" -p1 --quiet < wine-speed/gdiplus-text.patch
+    if patch -d "$t/b" -p1 --quiet --forward < wine-speed/gdiplus-flush.patch > /dev/null; then
+        echo "wine_speed: gdiplus-flush.patch applies after gdiplus-fast.patch and gdiplus-text.patch"
+    else
+        echo "wine_speed: FAILED: wine-speed/gdiplus-flush.patch does not apply"; fail=1
+    fi
     A=$t/a/$G
     B=$t/b/$G
     python3 -I wine-speed/check/extract.py "$t/extracted.h" "$A/region.c:cmp_edges" "$A/region.c:grow_capacity_geometric" \

@@ -171,6 +171,25 @@ if [ "${PRNUX_DROP_FIX:-1}" = 1 ] && [ -f "$DROP_LIB" ]; then
     esac
 fi
 
+# A window that DXVK or vkd3d-proton shows inside another one (a child window, as Premiere's monitors are on the DirectX
+# display path) gets its Vulkan images through an X window off the screen: Wine copies each one right after the present,
+# and the X server sometimes draws the new image there only after that copy, so the frame shows with the next present,
+# or not at all. The Vulkan layer of vk-present/ has such a present return once the image is there
+# (docs/performance.md, "Frames on time"). The loader finds it in XDG_DATA_DIRS.
+PRESENT_SHARE="$PRNUX_HOME/share"
+if [ "${PRNUX_PRESENT_FIX:-1}" != 1 ]; then
+    echo "present: the layer is off (PRNUX_PRESENT_FIX=${PRNUX_PRESENT_FIX})" > "$LOGD/present.log"
+elif [ ! -f "$PRESENT_SHARE/vulkan/implicit_layer.d/premierenux_present.json" ]; then
+    echo "present: no layer in $PRESENT_SHARE (install.sh builds it with a C compiler)" > "$LOGD/present.log"
+else
+    case "$PRESENT_SHARE" in
+        *:*) echo "present: XDG_DATA_DIRS cannot hold the path $PRESENT_SHARE" > "$LOGD/present.log" ;;
+        *)
+            export XDG_DATA_DIRS="$PRESENT_SHARE:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" PREMIERENUX_PRESENT=1
+            echo "present: layer premierenux_present ($PRESENT_SHARE/vulkan/implicit_layer.d)" > "$LOGD/present.log" ;;
+    esac
+fi
+
 # Priority. KDE and GNOME run every application in a systemd scope of its own, and the kernel shares CPU time (disk time
 # too, with the BFQ scheduler) out among the scopes by weight (100 each), whatever the nice values inside them. Next to
 # a compiler that kept ten threads busy, Premiere then dropped 798 of 1222 frames while it read a clip from a hard disk;
@@ -197,7 +216,7 @@ if [ "${PRNUX_PRIORITY:-1}" = 1 ] && command -v systemd-run > /dev/null 2>&1; th
     fi
 fi
 # Wine waits on events, mutexes and semaphores in the kernel when it can open /dev/ntsync (Linux 6.14 and newer, module
-# ntsync), else each wait is a round trip to the wineserver (README, "Speed").
+# ntsync), else each wait is a round trip to the wineserver (docs/performance.md, "Waiting and scheduling").
 if [ -r /dev/ntsync ]; then echo "sync: ntsync (/dev/ntsync)" > "$LOGD/sync.log"
 else echo "sync: through the wineserver (no /dev/ntsync: sudo modprobe ntsync, or install.sh)" > "$LOGD/sync.log"; fi
 

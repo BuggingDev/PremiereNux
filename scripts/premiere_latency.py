@@ -9,10 +9,11 @@ Premiere (PRNUX_THREAD_HINTS=0 leaves it out).
 Premiere's main thread, the playback module (ML::PlayModuleT in /proc), Display Thread, AsyncDisplaySurface and
 AR::AudioPrefetch each get these hints, and so do the threads that take a frame to the screen: DXVK's (dxvk-cs runs the
 Direct3D 11 commands, dxvk-submit hands them to the GPU, dxvk-queue presents) and vkd3d-proton's (vkd3d_queue submits
-Direct3D 12 work, vkd3d_fence tells the program when the GPU is done). So do Wine's sound threads, by the names that
-wine-speed/'s winepulse.so and winmm.dll give them: audio_client_timer (one per stream: it moves the sound on by a
-period and wakes the program), audio_client_main (it talks to the sound server, and the timer waits for its answer) and
-winmm_devices (it hands the buffers of waveOut, which Premiere plays through, to the stream).
+Direct3D 12 work, vkd3d_fence tells the program when the GPU is done), and gdiplus_flush of wine-speed/'s gdiplus.dll
+(it hands what the monitors drew by GDI to the X server). So do Wine's sound threads, by the names that wine-speed/'s
+winepulse.so and winmm.dll give them: audio_client_timer (one per stream: it moves the sound on by a period and wakes
+the program), audio_client_main (it talks to the sound server, and the timer waits for its answer) and winmm_devices
+(it hands the buffers of waveOut, which Premiere plays through, to the stream).
   - a time slice of 0.5 ms in place of the kernel's default (1.6 ms on the test machine; chrt --other --sched-runtime,
     Linux 6.12 and newer): the scheduler (EEVDF) gives a thread with a shorter slice an earlier deadline, so it runs
     sooner after it wakes up, also when other threads keep the cores busy;
@@ -36,7 +37,7 @@ PLAYBACK = 'ML::PlayModuleT'
 THREADS = {'Display Thread': (-7, 768), PLAYBACK: (-6, 768), 'AR::AudioPrefet': (-6, 512),
            # the way of a frame to the screen; Adobe's DispatchQueue workers also do background work and get nothing
            'AsyncDisplaySur': (-7, 512), 'dxvk-cs': (-6, 768), 'dxvk-submit': (-7, 512), 'dxvk-queue': (-7, 512),
-           'vkd3d_queue': (-7, 512), 'vkd3d_fence': (-7, 512),
+           'vkd3d_queue': (-7, 512), 'vkd3d_fence': (-7, 512), 'gdiplus_flush': (-7, 512),
            # Wine's sound threads have the nice value of a time critical thread (-11 with the installer's limit) already
            'audio_client_ti': (-11, 512), 'audio_client_ma': (-11, 512), 'winmm_devices': (-11, 512)}
 MAIN = (-5, 640)

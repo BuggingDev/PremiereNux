@@ -3,9 +3,10 @@
 # Copyright (C) 2026 PremiereNux contributors
 # One-command installer: asks first (where the Windows files are), shows the plan, then installs without further input:
 # system packages, Wine runner (with the faster drawing and the even sound clock of wine-speed/), GPU driver parts, Wine
-# prefix, DXVK, vkd3d-proton, the JSON shim, the drop library and Premiere Pro 2024, 2026 or 2027. Safe to run again:
-# finished parts are skipped. Parts of the procedure (Wine runner, dzn, DXVK, vkd3d-proton, nvidia-libs, the package
-# tables) are those of NuxFX's installer (Copyright (C) 2026 NuxFX contributors, GPL-3.0-or-later).
+# prefix, DXVK, vkd3d-proton, the JSON shim, the drop library, the present layer and Premiere Pro 2024, 2026 or 2027.
+# Safe to run again: finished parts are skipped. Parts of the procedure (Wine runner, dzn, DXVK, vkd3d-proton,
+# nvidia-libs, the package tables) are those of NuxFX's installer (Copyright (C) 2026 NuxFX contributors,
+# GPL-3.0-or-later).
 #
 #   ./install.sh [options]
 #     -y, --yes              take every default (needs Windows files it can find, or --windows / --premiere-dir)
@@ -85,7 +86,7 @@ SHIM_SHA=9beafdb145d4ff27de9624cef9dccf98fddc8a164f451a9c88ae7114723c84af
 # wine-speed/: gdiplus.dll, winmm.dll, winepulse.so and win32u.so as the runner above has them, the first three as
 # wine-speed/build.sh builds them (it prints the hashes), and win32u.so after scripts/font_cache.py (64 unused fonts)
 GDIPLUS_STOCK_SHA=24e93266ecd45c576931f6f363446f651f00b562019d17ab98323478068ab7bd
-GDIPLUS_SHA=0aa007b818ce778fe3172525435e6a73887297508e256c54e018624a9864ce90
+GDIPLUS_SHA=9c992e165b2c2c3f4c34405dbb6043de6c175e01d0b29ff6cf4c9b79faeab473
 WINMM_STOCK_SHA=254b04685cf111a1640f34a38c98afacb7f6bf9ceb53485baec8f818c80dad11
 WINMM_SHA=3f9ed3fd321d6de1c3ee761c8f44b6472deea065321a0f76680775b1a7f1c877
 WINEPULSE_STOCK_SHA=d27baefb40e6f67207de3d5a1e24ffbd5d18191be4d8425c7a9ad0f85972d1d4
@@ -314,12 +315,13 @@ say "  Memory mappings   vm.max_map_count $MAPS$([ "$RAISE_MAPS" = 1 ] && echo "
 say "  NTSync            $(ntsync_plan)"
 say "  Thread priority   $(nice_plan)"
 say "  Wine runner       $WINE_VER (Wine TkG staging, checked by SHA-256)"
-say "  wine-speed/       $([ "$STOCK_WINE" = 1 ] && echo "off: the runner's own gdiplus.dll, winmm.dll, winepulse.so and font cache (--stock-wine)" || echo "faster drawing (gdiplus.dll, font cache of 64), an even sound clock (winmm.dll, winepulse.so)$([ "$BUILD_SPEED" = 1 ] && echo ", built here")")"
+say "  wine-speed/       $([ "$STOCK_WINE" = 1 ] && echo "off: the runner's own gdiplus.dll, winmm.dll, winepulse.so and font cache (--stock-wine)" || echo "faster drawing and frames on time (gdiplus.dll, font cache of 64), an even sound clock (winmm.dll, winepulse.so)$([ "$BUILD_SPEED" = 1 ] && echo ", built here")")"
 say "  dzn + OpenGL      $([ "$DZN" = 1 ] && echo "Mesa 25.2.8 prebuilt packages of NuxFX" || echo skipped)"
 say "  DXVK / vkd3d      3.0.1 / 3.0.1"
 say "  CUDA bridge       $([ "$CUDA" = 1 ] && echo "nvidia-libs 1.0.2" || echo "off (Premiere renders in software; --cuda for its CUDA renderer on an NVIDIA GPU)")"
 say "  WinRT JSON shim   winrt-json/ (Premiere needs IMap<HSTRING, IJsonValue> on JsonObject)"
 say "  Drop library      x11-drop/, built here (a dialog opened for dropped files takes no input without it)"
+say "  Present layer     vk-present/, built here (a frame that DXVK shows in a child window comes with its present)"
 say "  Desktop shortcut  $DESK_PLAN"
 [ "$PP_MAJOR" -ge 25 ] && say "  Object Mask       $([ -n "$ML_SRC" ] && echo "models from $ML_SRC ($(du -sh "$ML_SRC" 2> /dev/null | cut -f1))" || echo "models not found in the Windows files")"
 [ "$DRY" = 1 ] && { say; say "dry run: nothing changed"; exit 0; }
@@ -334,7 +336,7 @@ ask_yn "Start the installation?" y || { say "cancelled"; exit 1; }
 mkdir -p "$PRNUX_HOME/downloads" "$PRNUX_LOG_DIR"
 LOG="$PRNUX_LOG_DIR/install_$(date +%Y%m%d_%H%M%S).log"
 say "  log: $LOG"
-STEP=0; TOTAL=17
+STEP=0; TOTAL=18
 step() { STEP=$((STEP + 1)); head1 "[$STEP/$TOTAL] $*"; }
 
 # run DESCRIPTION CMD...: output goes to the log; on failure the tail is shown (stdin is closed, the log is capped)
@@ -462,10 +464,11 @@ fi
 step "Faster drawing and an even sound clock (wine-speed/)"
 # Premiere draws its interface through gdiplus, on one thread that also handles the input: Wine's gdiplus with the speed
 # patch of wine-speed/, and win32u.so keeping 64 unused fonts in place of 10, take away two thirds of that thread's
-# work during playback. winepulse.so and winmm.dll of wine-speed/ move the sound clock that a player times its video by
-# (waveOutGetPosition, IAudioClock) in steps of 1 ms in place of 10, hand Premiere's sound buffers on and back as they
-# play (the launcher then sets 20 ms of MME latency in place of 30), and give Wine's sound threads the priority they ask
-# for (README, "Speed"). Only the
+# work during playback. That gdiplus also hands what was drawn to the X server every 2 ms (a thread that Wine lacks,
+# where Windows' compositor does it), so a frame that a display thread draws shows at once. winepulse.so and winmm.dll
+# of wine-speed/ move the sound clock that a player times its video by (waveOutGetPosition, IAudioClock) in steps of
+# 1 ms in place of 10, hand Premiere's sound buffers on and back as they play (the launcher then sets 20 ms of MME
+# latency in place of 30), and give Wine's sound threads the priority they ask for (docs/performance.md). Only the
 # installer's own runner changes, only files known by their SHA-256, and the runner's own files stay in
 # backups/runner-stock (--stock-wine puts them back).
 RT_LIB="$PRNUX_HOME/runner/lib/wine"
@@ -814,6 +817,22 @@ else
     note "no C compiler: a dialog that Premiere opens for dropped files will take no input ($(prnux_pkg_hint gcc))"
 fi
 case "$DROP_LIB" in *[[:space:]:]*) note "the launcher cannot load $DROP_LIB: LD_PRELOAD splits paths at spaces and colons" ;; esac
+
+step "Present layer"
+# A window that DXVK or vkd3d-proton shows inside another one (a child window, as Premiere's monitors are on the DirectX
+# display path) gets its Vulkan images through an X window off the screen. Wine copies each one right after the
+# present, and the X server sometimes draws the new image there only after that copy: the frame then shows late or not
+# at all. The Vulkan layer of vk-present/ has such a present return once the image is drawn; the launcher turns it on.
+PRESENT_LIB="$PRNUX_HOME/lib/premierenux_present.so"
+if have cc || have gcc || have clang; then
+    soft "building premierenux_present.so" bash "$HERE/vk-present/build.sh" "$PRESENT_LIB" \
+        "$PRNUX_HOME/share/vulkan/implicit_layer.d"
+else
+    note "no C compiler: a frame that DXVK shows in a child window can come late, or not at all ($(prnux_pkg_hint gcc))"
+fi
+case "$PRNUX_HOME" in
+    *:*) note "the launcher cannot hand the present layer to Vulkan: XDG_DATA_DIRS splits paths at colons" ;;
+esac
 
 step "Audio"
 # Without a sound output Wine reports no device and Premiere stops at a modal box "No output device is available".
