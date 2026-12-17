@@ -7,8 +7,8 @@
 #   winmm.dll      with winmm-clock.patch
 #   winepulse.so   with winepulse-clock.patch; Linux code, compiled with glibc-compat.h so that it needs no newer glibc
 #                  than the runner's own libraries
-#   winewayland.so with winewayland-dnd.patch (drag and drop and files on the clipboard for Wine's Wayland driver);
-#                  Linux code, compiled as winepulse.so is
+#   winewayland.so with winewayland-dnd.patch (drag and drop and files on the clipboard for Wine's Wayland driver) and
+#                  winewayland-frame.patch (window frames from the compositor); Linux code, compiled as winepulse.so is
 # It downloads the Wine source (checked by SHA-256), and needs make, a C compiler, flex, bison, the development files of
 # libpulse, Wayland, xkbcommon and EGL (Debian and Ubuntu: libpulse-dev libwayland-dev libxkbcommon-dev
 # libxkbregistry-dev libegl-dev; Fedora: pulseaudio-libs-devel wayland-devel libxkbcommon-devel mesa-libEGL-devel;
@@ -76,7 +76,8 @@ bld="$run/build"
 mkdir -p "$src" "$bld"
 tar -xJf "$tarball" -C "$src" --strip-components=1
 for p in "$HERE"/staging/*.patch "$HERE/gdiplus-fast.patch" "$HERE/gdiplus-text.patch" "$HERE/gdiplus-flush.patch" \
-    "$HERE/winmm-clock.patch" "$HERE/winepulse-clock.patch" "$HERE/winewayland-dnd.patch"; do
+    "$HERE/winmm-clock.patch" "$HERE/winepulse-clock.patch" "$HERE/winewayland-dnd.patch" \
+    "$HERE/winewayland-frame.patch"; do
     patch -d "$src" -p1 --quiet --forward < "$p" || die "$(basename "$p") does not apply"
 done
 

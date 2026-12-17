@@ -79,7 +79,12 @@ printf 'code\0the source sent no data within %%u ms\n\0' > "$DRV"
 printf 'PRNUX_DISPLAY=wayland\n' > "$PRNUX_CONFIG"
 run "PRNUX_DISPLAY=wayland from the settings file, wine-speed/'s driver" DISPLAY=:7 WAYLAND_DISPLAY=wayland-test
 expect "the X11 driver is off" 'winex11.drv=d' "$RESULT"
-expect "display.log names the drag and drop of wine-speed/" 'with the drag and drop of wine-speed/$' "$LOGD/display.log"
+expect "display.log names an earlier driver of wine-speed/" 'drag and drop of wine-speed/; an earlier one' \
+    "$LOGD/display.log"
+printf 'code\0the source sent no data within %%u ms\n\0hwnd %%p style %%#x ex_style %%#x -> frame %%u\n\0' > "$DRV"
+run "PRNUX_DISPLAY=wayland from the settings file, wine-speed/'s driver with frames" DISPLAY=:7 WAYLAND_DISPLAY=wayland-test
+expect "display.log names the drag and drop and the frames of wine-speed/" \
+    'with the drag and drop and the window frames of wine-speed/$' "$LOGD/display.log"
 rm -f "$PRNUX_CONFIG"
 
 run "PRNUX_DISPLAY=wayland with the media worker asked for" WAYLAND_DISPLAY=wayland-test PRNUX_DISPLAY=wayland \

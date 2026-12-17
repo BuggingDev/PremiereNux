@@ -293,7 +293,8 @@ The parts that do it:
 
 - `wine-speed/` replaces four files of the Wine runner for this: `gdiplus.dll` (faster drawing, and a thread that
   hands what was drawn to the screen every 2 ms), `win32u.so` (64 fonts kept in place of 10), and `winmm.dll` with
-  `winepulse.so` (an even sound clock). A fifth, `winewayland.so`, takes drops on Wine's Wayland driver.
+  `winepulse.so` (an even sound clock). A fifth, `winewayland.so`, takes drops on Wine's Wayland driver and has the
+  compositor draw the window frames.
 - `vk-present/` is a Vulkan layer that has a present to a child window return once its frame is drawn.
 - NTSync, a nice limit, thread hints and a systemd scope let the threads that a click or playback waits for run first.
 
@@ -317,6 +318,7 @@ drives and locale, graphics, waiting and scheduling, sound server, fonts, the la
 | "Premiere Pro already runs in this prefix" | close it, or start with `PRNUX_RESTART=1` |
 | A plug-in is missing | link it with `--ext-location` (see [Starting Premiere](#starting-premiere)) |
 | Parts of panels stay undrawn (Premiere 2024) | restore the window and maximize it again |
+| A blue or grey Windows title bar over Premiere | Wine's Wayland driver draws it (`display.log` says which driver ran): `install.sh` puts in the `winewayland.so` of `wine-speed/`, which has the compositor draw the frame, and `PRNUX_DISPLAY=x11` goes back to the X11 driver |
 | Dropped files do not arrive | `display.log` in the run's log folder names the display driver; Wine's Wayland driver takes drops only with the `winewayland.so` of `wine-speed/` (run `install.sh` without `--stock-wine`), and `PRNUX_DISPLAY=x11` goes back to the X11 one |
 
 Keep the `<project name> Masks` folder next to the `.prproj` file when you move a project that uses Object Mask.

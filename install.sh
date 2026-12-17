@@ -94,7 +94,7 @@ WINMM_SHA=3f9ed3fd321d6de1c3ee761c8f44b6472deea065321a0f76680775b1a7f1c877
 WINEPULSE_STOCK_SHA=d27baefb40e6f67207de3d5a1e24ffbd5d18191be4d8425c7a9ad0f85972d1d4
 WINEPULSE_SHA=6871e68e00390ed5776b8aabb8fb002b8f458a5e107e592a7ccb9d8487145208
 WINEWAYLAND_STOCK_SHA=09551d399652a500e968617ee463801ef6bd32b3795f1aa7316e568bbc583d7d
-WINEWAYLAND_SHA=48383844e92cd6202653f41ef4c22a7a731e379fe599f7f80ebde10d2366b97c
+WINEWAYLAND_SHA=9411ca3a6b36a65077ab28821bcc8c9c85f70b293b66bab83f5cfe9e321aa98d
 WIN32U_STOCK_SHA=3938b040e1db56a760bddcb185083ea1912c2ad11a5f60a779081fb4b7f748f1
 WIN32U_FAST_SHA=c522bc34d50d77292340b832ad9a72adb77433d886165dcc174374b7a6092628
 
@@ -473,8 +473,9 @@ step "Faster drawing, an even sound clock and drops on Wayland (wine-speed/)"
 # of wine-speed/ move the sound clock that a player times its video by (waveOutGetPosition, IAudioClock) in steps of
 # 1 ms in place of 10, hand Premiere's sound buffers on and back as they play (the launcher then sets 20 ms of MME
 # latency in place of 30), and give Wine's sound threads the priority they ask for (docs/performance.md). Wine's
-# Wayland driver takes no drops; winewayland.so of wine-speed/ takes them, and files on the clipboard
-# (PRNUX_DISPLAY=wayland, docs/how-it-works.md). Only the installer's own runner changes, only files known by their
+# Wayland driver takes no drops and draws every title bar itself, in the classic Windows look; winewayland.so of
+# wine-speed/ takes drops and files on the clipboard, and has the compositor draw the frames (PRNUX_DISPLAY=wayland,
+# docs/how-it-works.md). Only the installer's own runner changes, only files known by their
 # SHA-256, and the runner's own files stay in backups/runner-stock (--stock-wine puts them back).
 RT_LIB="$PRNUX_HOME/runner/lib/wine"
 W32U="$RT_LIB/x86_64-unix/win32u.so"

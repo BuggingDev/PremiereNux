@@ -109,7 +109,13 @@ if [ "$DISPLAY_MODE" = wayland ]; then
     WL_SOCKET=$(prnux_wayland_socket) || WL_SOCKET="${WAYLAND_DISPLAY:-wayland-0}, not found"
     if LC_ALL=C grep -qaF 'the source sent no data within' "$WINE_BIN_DIR/../lib/wine/x86_64-unix/winewayland.so" \
             2> /dev/null; then
-        echo "display: Wayland ($WL_SOCKET), Wine's Wayland driver with the drag and drop of wine-speed/"
+        if LC_ALL=C grep -qaF -- '-> frame %u' "$WINE_BIN_DIR/../lib/wine/x86_64-unix/winewayland.so"; then
+            echo "display: Wayland ($WL_SOCKET), Wine's Wayland driver with the drag and drop and the window frames" \
+                "of wine-speed/"
+        else
+            echo "display: Wayland ($WL_SOCKET), Wine's Wayland driver with the drag and drop of wine-speed/; an" \
+                "earlier one, which draws its own title bars (install.sh puts the new one in)"
+        fi
     else
         echo "display: Wayland ($WL_SOCKET), Wine's Wayland driver; this runner's driver takes no drops" \
             "(install.sh puts the one of wine-speed/ in)"

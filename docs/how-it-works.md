@@ -101,6 +101,15 @@ With the Wayland driver, Wine needs `libwayland-client.so.0`, `libwayland-egl.so
 `DISPLAY`. Premiere itself has not been checked on the Wayland driver yet; its drag and drop has, with test programs (see
 below). `PRNUX_DISPLAY=x11` goes back.
 
+Wine 11.17's Wayland driver asks the compositor for no window frame and draws every title bar itself, in the classic
+Windows look (a blue or grey bar with Wine's own buttons). The `winewayland.so` of `wine-speed/`
+(`winewayland-frame.patch`) asks for the compositor's frame (`xdg-decoration`), as an X11 window manager gives it, and
+leaves out Wine's caption and borders: KWin draws its own title bar, and Hyprland, Sway and other tiling compositors
+draw what they draw for other windows. Tool windows and layered ones keep Wine's frame, as with the X11 driver, and so
+does every window under a compositor without `xdg-decoration` (GNOME's Mutter). Checked with test windows in a KWin 6.8
+session of its own: the window's surface holds its client area alone, KWin draws its title bar above it, and a
+maximized window fills the screen below that bar.
+
 ## Drag and drop
 
 Every desktop's file managers drop files as a list of `file://` addresses (`text/uri-list`): on X11 through XDND, which

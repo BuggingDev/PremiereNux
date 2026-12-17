@@ -7,8 +7,8 @@
 #  - font_cache.py: on a copy of the runner's win32u.so, when the installed runner (or PRNUX_HOME's) has the one that
 #    install.sh knows.
 #  - winepulse-clock.patch and winmm-clock.patch (with staging/): they apply to Wine 11.17's files. Needs the tarball.
-#  - winewayland-dnd.patch: it applies to Wine 11.17's files, and its file lists (text/uri-list and CF_HDROP) give
-#    what check/uricheck.c expects. Needs the tarball and a C compiler.
+#  - winewayland-dnd.patch and winewayland-frame.patch: they apply to Wine 11.17's files, and the file lists of the
+#    first (text/uri-list and CF_HDROP) give what check/uricheck.c expects. Needs the tarball and a C compiler.
 #  - gdiplus.dll, winmm.dll, winepulse.so, winewayland.so: the SHA-256 values that install.sh pins, and the strings in
 #    them by which doctor.sh and launch_premiere.sh know them in a runner.
 #  - the installer's wine-speed/ step, on copies of the runner's own files when they are here.
@@ -214,14 +214,16 @@ fi
 if [ -n "$TARBALL" ] && [ -f "$TARBALL" ] && command -v patch > /dev/null 2>&1; then
     WL=dlls/winewayland.drv
     mkdir -p "$t/d" "$t/u"
-    tar -xJf "$TARBALL" -C "$t/d" --strip-components=1 "wine-11.17/$WL/wayland.c" "wine-11.17/$WL/waylanddrv.h" \
-        "wine-11.17/$WL/wayland_data_device.c" "wine-11.17/$WL/window.c"
+    tar -xJf "$TARBALL" -C "$t/d" --strip-components=1 "wine-11.17/$WL"
     if ! patch -d "$t/d" -p1 --quiet --forward < wine-speed/winewayland-dnd.patch > /dev/null; then
         echo "wine_speed: FAILED: wine-speed/winewayland-dnd.patch does not apply"; fail=1
+    elif ! patch -d "$t/d" -p1 --quiet --forward < wine-speed/winewayland-frame.patch > /dev/null; then
+        echo "wine_speed: FAILED: wine-speed/winewayland-frame.patch does not apply after winewayland-dnd.patch"; fail=1
     elif ! command -v "$CC" > /dev/null 2>&1 || ! command -v python3 > /dev/null 2>&1; then
-        echo "wine_speed: winewayland-dnd.patch applies to Wine 11.17 (its file lists not checked: no C compiler or python3)"
+        echo "wine_speed: winewayland-dnd.patch and winewayland-frame.patch apply to Wine 11.17 (the file lists not" \
+             "checked: no C compiler or python3)"
     else
-        echo "wine_speed: winewayland-dnd.patch applies to Wine 11.17"
+        echo "wine_speed: winewayland-dnd.patch and winewayland-frame.patch apply to Wine 11.17"
         F=$t/d/$WL/wayland_data_device.c
         python3 -I wine-speed/check/extract.py "$t/u/extracted.h" "$F:hex_value" "$F:ascii_equal" "$F:uri_to_dos_path" \
             "$F:import_uri_list" "$F:export_hdrop"
