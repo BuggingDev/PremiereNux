@@ -26,6 +26,20 @@ set -u
 export DXVK_CONFIG="${DXVK_CONFIG:-dxgi.maxFrameLatency = 1; dxgi.syncInterval = 0; dxgi.hideNvidiaGpu = False}"
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/common.sh"
+# Timer slack: Linux lets a timer of an ordinary thread fire up to 50 us late, to group wake-ups. The launcher sets 1 ns
+# for itself (prctl PR_SET_TIMERSLACK) and runs again, and the wineserver, Premiere and every process they start inherit
+# it: a thread that sleeps 2 ms woke 54 us late at the median, 1 ns slack 4 us (docs/performance.md).
+# PRNUX_TIMER_SLACK_NS=0 leaves the kernel's default.
+case "${PRNUX_TIMER_SLACK_NS:-1}" in
+    0 | '' | *[!0-9]*) ;;
+    *)
+        if [ -z "${PRNUX_TIMER_SLACK_SET:-}" ] && command -v python3 > /dev/null 2>&1; then
+            export PRNUX_TIMER_SLACK_SET="${PRNUX_TIMER_SLACK_NS:-1}"
+            exec python3 -I -c 'import ctypes, os, sys
+ctypes.CDLL(None, use_errno=True).prctl(29, int(os.environ["PRNUX_TIMER_SLACK_SET"]), 0, 0, 0)
+os.execv(sys.argv[1], sys.argv[1:])' "$BASH" "${BASH_SOURCE[0]}" "$@"
+        fi ;;
+esac
 SECS=0
 POS=0
 EXT_LOCATIONS=()
@@ -150,12 +164,13 @@ if [ "${#EXT_LOCATIONS[@]}" -gt 0 ]; then
 fi
 
 # Premiere's menu bar is a Windows menu that Wine draws in the prefix's system colors, a white band over the dark
-# interface: dark_menu.py gives the menus Premiere's dark grey and flat drop-downs (PRNUX_DARK_MENU=0 leaves the colors
-# as they are). regedit runs only when user.reg has other values.
+# interface, and a window that Premiere leaves for Windows to fill shows the white window color (a strip under the
+# Program monitor): dark_menu.py gives both Premiere's dark grey, and the menus flat drop-downs (PRNUX_DARK_MENU=0
+# leaves the colors as they are). regedit runs only when user.reg has other values.
 if [ "${PRNUX_DARK_MENU:-1}" = 1 ] && command -v python3 > /dev/null 2>&1; then
     REGTMP=$(mktemp)
     if python3 -I "$HERE/dark_menu.py" "$WINEPREFIX/user.reg" "$REGTMP"; then
-        wine regedit /s "$REGTMP" > "$LOGD/menu.log" 2>&1 && echo "menu: dark menu colors and flat menus set" >> "$LOGD/menu.log"
+        wine regedit /s "$REGTMP" > "$LOGD/menu.log" 2>&1 && echo "menu: dark menu and window colors, flat menus set" >> "$LOGD/menu.log"
     fi
     rm -f "$REGTMP"
 fi
@@ -255,6 +270,22 @@ if [ "${PRNUX_PRIORITY:-1}" = 1 ] && command -v systemd-run > /dev/null 2>&1; th
             > "$LOGD/priority.log"
     fi
 fi
+# Deep idle states: while Premiere runs, cpu_latency.py keeps a request on /dev/cpu_dma_latency that holds every core in
+# the idle states that wake up within PRNUX_CPU_WAKE_US microseconds (default 0: polling alone, the shortest wake-up and
+# the most power; 2 also allows C1E on Intel; off leaves them). A thread that sleeps 2 ms woke 10 us late at the 99th
+# percentile with this and the timer slack, 100 to 650 us without (docs/performance.md).
+cpu_pid=
+if [ -n "${PRNUX_TIMER_SLACK_SET:-}" ]; then echo "cpu: timer slack ${PRNUX_TIMER_SLACK_SET} ns for Premiere's processes"
+else echo "cpu: the kernel's timer slack (PRNUX_TIMER_SLACK_NS=${PRNUX_TIMER_SLACK_NS:-1})"; fi > "$LOGD/cpu.log"
+case "${PRNUX_CPU_WAKE_US:-0}" in
+    '' | *[!0-9]*) echo "cpu: the CPUs keep their deep idle states (PRNUX_CPU_WAKE_US=${PRNUX_CPU_WAKE_US:-})" \
+                       >> "$LOGD/cpu.log" ;;
+    *)
+        if command -v python3 > /dev/null 2>&1; then
+            python3 -I "$HERE/cpu_latency.py" "${PRNUX_CPU_WAKE_US:-0}" "$$" >> "$LOGD/cpu.log" 2>&1 &
+            cpu_pid=$!
+        fi ;;
+esac
 # Wine waits on events, mutexes and semaphores in the kernel when it can open /dev/ntsync (Linux 6.14 and newer, module
 # ntsync), else each wait is a round trip to the wineserver (docs/performance.md, "Waiting and scheduling").
 if [ -r /dev/ntsync ]; then echo "sync: ntsync (/dev/ntsync)" > "$LOGD/sync.log"
@@ -306,6 +337,10 @@ else
         kill "$panel_pid" 2> /dev/null || true
         wait "$panel_pid" 2> /dev/null || true
     fi
+fi
+if [ -n "$cpu_pid" ]; then
+    kill "$cpu_pid" 2> /dev/null || true
+    wait "$cpu_pid" 2> /dev/null || true
 fi
 echo "rc=$rc" > "$LOGD/rc"
 "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1 || true

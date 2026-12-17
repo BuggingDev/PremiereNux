@@ -5,7 +5,10 @@
 a white or light grey band over Premiere's dark interface, and drop-down menus with white raised edges. This gives the
 menus Premiere's dark grey (the colors Menu, MenuBar, MenuText and MenuHilight of HKCU\\Control Panel\\Colors) and
 turns on flat menus (bit 0x02 of byte 2 of UserPreferencesMask, SPI_SETFLATMENU), which have a thin grey frame in
-place of the raised edges. Other colors (dialogs, buttons, text fields) stay as they are.
+place of the raised edges. Window and WindowText follow: a window that Premiere leaves for Windows to fill takes the
+window color, white by default, and showed as a white strip of 7 pixels under the Program monitor's frame; it gets the
+grey of Premiere's panels (29 29 29), and the text of lists and text fields in Windows' own dialogs turns light. Buttons
+and dialog backgrounds stay as they are.
 
     dark_menu.py USER_REG OUT_REG
 
@@ -19,6 +22,8 @@ COLORS = {
     "MenuBar": "30 30 30",
     "MenuText": "220 220 220",
     "MenuHilight": "62 62 62",
+    "Window": "29 29 29",
+    "WindowText": "220 220 220",
 }
 # Wine's default UserPreferencesMask (dlls/win32u/sysparams.c)
 DEFAULT_MASK = [0x10, 0x00, 0x00, 0x80, 0x12, 0x00, 0x00, 0x00]

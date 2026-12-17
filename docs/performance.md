@@ -309,6 +309,35 @@ helper gives its hints to the first `ML::PlayModuleT` only, and looks for a repl
 that the playback thread starts gets its nice value, time slice and minimum utilization from Linux anyway, so this only
 saves starting `chrt` and `uclampset` for every worker.
 
+## Waking up on time: timer slack and idle states
+
+Two delays come before any scheduler decision when a thread that slept wakes up for a click, a frame or a sound
+buffer:
+
+- **Timer slack.** Linux lets the timer of an ordinary thread fire up to 50 us late, to group wake-ups. The launcher
+  sets 1 ns for itself (`prctl(PR_SET_TIMERSLACK)`) and runs again, so the wineserver, Premiere and every process they
+  start inherit it. `PRNUX_TIMER_SLACK_NS` sets another value, 0 leaves the kernel's.
+- **Deep idle states.** A core that idles in C6 to C10 takes 220 to 680 us to wake up (Intel Core i5-12400F, as
+  `intel_idle` reports it). While Premiere runs, `scripts/cpu_latency.py` keeps a request on `/dev/cpu_dma_latency`
+  (Linux PM QoS) that holds every core in the idle states that wake up within `PRNUX_CPU_WAKE_US` microseconds:
+  0 (the default) leaves polling alone, which is the shortest wake-up and the highest power draw of an idle core; 2
+  also allows C1E; `off` leaves the idle states. The request ends with the launcher. The device needs write access:
+  CachyOS gives it to the group `audio`, Arch Linux's `realtime-privileges` to `realtime`; `cpu.log` in the run's log
+  folder says what was done, or what to do.
+
+A test program that sleeps 2 ms 1500 times, on an idle desktop, three runs each:
+
+| | Late by, median | 99th percentile | Longest |
+|---|---|---|---|
+| Kernel defaults | 54 us | 99 to 649 us | 293 to 1310 us |
+| 1 ns timer slack | 3.7 us | 46 to 50 us | 77 to 203 us |
+| Idle states within 2 us | 53 us | 60 to 62 us | 139 to 261 us |
+| 1 ns timer slack and polling idle (the launcher's default) | 2.7 to 2.9 us | 9.8 to 10.3 us | 26 to 130 us |
+
+With all 12 threads of the CPU busy, the same program woke 1383 us late at the 99th percentile as an ordinary thread
+and 7 us with the 0.5 ms time slice of the thread hints; a realtime policy (`SCHED_RR`) gave 6.9 us, no better, so the
+thread hints keep using none.
+
 ## Media analysis
 
 Premiere 2026 analyzes every imported clip for its media search (*Media analysis* in the Import view, with a visual and

@@ -1,0 +1,49 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Runs the launcher with a stand-in for Wine that reports its timer slack and the CPU latency request in force
+# (PRNUX_TIMER_SLACK_NS, PRNUX_CPU_WAKE_US, scripts/cpu_latency.py).
+set -eu
+cd "$(dirname "$0")/.."
+command -v python3 > /dev/null 2>&1 || { echo "cpu_latency: skipped (no python3)"; exit 0; }
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+export PRNUX_CONFIG="$tmp/config" PRNUX_HOME="$tmp/app" PP_DIR="$tmp/app/Premiere 2027"
+export WINEPREFIX="$tmp/prefix" WINE_BIN_DIR="$tmp/bin" PRNUX_LOG_DIR="$tmp/logs" RESULT="$tmp/result"
+export PRNUX_PRIORITY=0 PRNUX_AUDIO_CHECK=0 PRNUX_PANEL_FIX=0 PRNUX_THREAD_HINTS=0 PRNUX_PREMIERE_SETTINGS=0
+export PRNUX_VULKAN=system PRNUX_RESTART=1 PRNUX_DARK_MENU=0
+unset PRNUX_TIMER_SLACK_SET PRNUX_TIMER_SLACK_NS PRNUX_CPU_WAKE_US
+mkdir -p "$WINE_BIN_DIR" "$PP_DIR"
+touch "$PP_DIR/Adobe Premiere Pro.exe"
+ln -s /bin/false "$WINE_BIN_DIR/wineserver"
+cat > "$WINE_BIN_DIR/wine" <<'FAKE'
+#!/bin/bash
+sleep 1
+{
+    echo "slack=$(cat /proc/self/timerslack_ns)"
+    echo "dma=$(python3 -I -c 'import struct; print(struct.unpack("i", open("/dev/cpu_dma_latency", "rb").read(4))[0])' 2> /dev/null || echo unreadable)"
+} > "$RESULT"
+FAKE
+chmod +x "$WINE_BIN_DIR/wine"
+fail=0
+check() { if grep -q -- "$2" "$3"; then echo "ok   $1"; else echo "FAIL $1"; sed 's/^/     /' "$3"; fail=1; fi; }
+
+scripts/launch_premiere.sh > /dev/null 2>&1
+LOGD=$(cat "$PRNUX_LOG_DIR/LATEST")
+check "Premiere's processes get 1 ns of timer slack" '^slack=1$' "$RESULT"
+check "cpu.log names the timer slack" 'timer slack 1 ns' "$LOGD/cpu.log"
+if [ -w /dev/cpu_dma_latency ]; then
+    check "the CPUs stay out of deep idle states while Premiere runs" '^dma=0$' "$RESULT"
+    check "cpu.log says so" 'idle states that wake up in more than 0 us are off' "$LOGD/cpu.log"
+else
+    check "cpu.log says why the deep idle states stay" 'cpu_dma_latency' "$LOGD/cpu.log"
+fi
+sleep 3
+pgrep -f "cpu_latency.py 0 " > /dev/null && { echo "FAIL the request outlives the launcher"; fail=1; } || echo "ok   the request ends with the launcher"
+
+PRNUX_TIMER_SLACK_NS=0 PRNUX_CPU_WAKE_US=off scripts/launch_premiere.sh > /dev/null 2>&1
+LOGD=$(cat "$PRNUX_LOG_DIR/LATEST")
+check "PRNUX_TIMER_SLACK_NS=0 leaves the default" '^slack=50000$' "$RESULT"
+check "PRNUX_CPU_WAKE_US=off leaves the idle states" 'keep their deep idle states' "$LOGD/cpu.log"
+
+[ "$fail" = 0 ] && echo "cpu_latency: passed" || echo "cpu_latency: FAILED"
+exit "$fail"
