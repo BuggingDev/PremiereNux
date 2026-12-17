@@ -203,6 +203,9 @@ def link_windows_data(winroot, drive_c, media_core, user_dir):
                     names.append(os.path.splitext(e)[0].lower())
     except OSError:
         return True
+    # Sapphire can install directly under MediaCore without a BorisFX parent.
+    if 'sapphire plug-ins' in names:
+        names.append('borisfx')
     if any(n.startswith('borisfx') for n in names):
         names.append('genarts')  # Sapphire licenses
 
@@ -387,7 +390,7 @@ def register_plugins(drive_c, media_core):
             else:
                 print('Voukoder COM server not registered: %s' % r.stdout.strip(), file=sys.stderr)
                 ok = False
-    if any(e.lower().startswith('borisfx') for e in entries):
+    if any(e.lower().startswith('borisfx') or e.lower() == 'sapphire plug-ins' for e in entries):
         bf = os.path.join(drive_c, 'Program Files', 'BorisFX')
         if os.path.isdir(bf):
             for folder in sorted(os.listdir(bf)):

@@ -43,6 +43,10 @@ drop of 235 H.264 clips from a read-only NTFS folder with spaces and Turkish let
 The saved project reopened with the same 235 clips. An AV1 MP4 on a second disk imported as audio only on
 the same machine. A ProRes copy of that file included video and audio.
 
+In the X11 sandbox, the media worker checks up to three files at a time. It keeps the selection order
+and runs only one conversion at a time per output folder. Native media can finish probing while another
+process encodes a copy. When Wine accepts the original drop position, delivery proceeds immediately.
+
 ## Editing copies
 
 An MP4 file can contain AV1, VP9 or H.264 video. Some AV1 files opened with audio alone on the test machine.

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Local XDND media worker for a private Wine sandbox. No access outside the sandbox."""
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import queue
@@ -60,15 +61,19 @@ def target_info(d, target):
     return title.rstrip(' *'), g.width, g.height, origin.x, origin.y
 
 
-def deliver(d, target, point, files):
+def deliver(d, target, point, files, project):
     """Offer the prepared URIs to the same window and panel, as a copy only."""
     a = d.intern_atom
     selection = a('XdndSelection')
-    for _ in range(30):
+    deadline = time.monotonic() + 1.5
+    while time.monotonic() < deadline:
         if not d.get_selection_owner(selection):
             break
-        time.sleep(.05)
+        time.sleep(.01)
     else:
+        return False
+    # A drag can outlive preparation. Recheck after the source releases its selection.
+    if target_info(d, target) != project or d.get_input_focus().focus != target:
         return False
     w = d.screen().root.create_window(0, 0, 1, 1, 0, X.CopyFromParent, X.InputOutput, X.CopyFromParent)
     uri = a('text/uri-list')
@@ -112,13 +117,21 @@ def deliver(d, target, point, files):
                     return bool(e.data[1][1] & 1)
                 if e.client_type != a('XdndStatus') or sent:
                     continue
-                if count < 2:
-                    count += 1
-                    time.sleep(.04)
-                    send('XdndPosition', 0, ((x + count % 2) << 16) | y, 0, action)
-                elif e.data[1][1] & 1 and d.get_selection_owner(selection) == w:
+                # Wine can reject the first position while it fetches the URIs.
+                # A retry nudges the pointer one pixel. Always return to the original
+                # position before dropping so the timeline insertion point stays exact.
+                accepted = e.data[1][1] & 1
+                if d.get_selection_owner(selection) != w:
+                    send('XdndLeave')
+                    return False
+                if accepted and count != 1:
                     send('XdndDrop', 0, X.CurrentTime)
                     sent = True
+                elif count < 2:
+                    count += 1
+                    if not accepted:
+                        time.sleep(.01 if count == 1 else .04)
+                    send('XdndPosition', 0, ((x + count % 2) << 16) | y, 0, action)
                 else:
                     send('XdndLeave')
                     return False
@@ -129,32 +142,48 @@ def deliver(d, target, point, files):
         d.flush()
 
 
+def prepare_one(path):
+    try:
+        key = identity(path)
+        result = path if key in known else prepare(path, output)
+        return key, result
+    except Exception:
+        traceback.print_exc()
+        return None
+
+
+def prepare_batch(paths, pool):
+    ready = []
+    # map preserves the drop order. Keep index writes and status messages on the worker.
+    for path, item in zip(paths, pool.map(prepare_one, paths)):
+        if item is None:
+            status('failed')
+            continue
+        key, result = item
+        if result == path and key not in known:
+            try:
+                with index.open('a') as f:
+                    print(key, file=f)
+                known.add(key)
+            except OSError:
+                traceback.print_exc()
+        ready.append(result)
+    return ready
+
+
 def worker():
     d = display.Display()
     # Lower conversion priority without changing Premiere's scheduling.
     os.nice(8)
+    pool = ThreadPoolExecutor(max_workers=3)
     while True:
         wid, project, point, paths = jobs.get()
         try:
-            ready = []
-            for path in paths:
-                try:
-                    key = identity(path)
-                    result = path if key in known else prepare(path, output)
-                    if result == path and key not in known:
-                        known.add(key)
-                        with index.open('a') as f:
-                            print(key, file=f)
-                    ready.append(result)
-                except Exception:
-                    traceback.print_exc()
-                    status('failed')
+            ready = prepare_batch(paths, pool)
             if not ready:
                 continue
             target = d.create_resource_object('window', wid)
-            time.sleep(.08)
-            if (target_info(d, target) != project or d.get_input_focus().focus != target
-                    or not deliver(d, target, point, ready)):
+            if not deliver(d, target, point, ready, project):
                 status('ready')
             else:
                 status('delivered')

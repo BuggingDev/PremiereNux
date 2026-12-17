@@ -122,18 +122,31 @@ def prepare(src, out, force=False, seek=False):
     out.mkdir(parents=True, exist_ok=True)
     name = re.sub('[^a-zA-Z0-9_-]+', '_', src.stem).strip('_')[:48] or 'clip'
     stem = name + '-' + key + ('-forced' if force else '')
-    with (out / '.prepare.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+
+    def cached():
         for suffix in ('.mp4', '.mov', '.png'):
             for ready in (out / (stem + '-seek' + suffix), out / (stem + suffix)) if seek else (out / (stem + suffix),):
                 # a copy made before the copies had short key frame intervals is no copy for --seek
                 if (ready.is_file() and not ready.is_symlink() and ready.stat().st_size
                         and not (seek and suffix == '.mp4' and keyframe_gap(ready) > LONG_GOP)):
                     return ready
-        video, audio = probe(src)
-        seek = seek and not force and is_h264(video) and keyframe_gap(src) > LONG_GOP
-        if not force and not seek and not long_path and native(ext, video, audio):
-            return src
+
+    # Completed files appear by atomic rename. Native clips can be probed in parallel,
+    # even if an unrelated encode holds the output lock. Only one writer may encode.
+    ready = cached()
+    if ready:
+        return ready
+    video, audio = probe(src)
+    seek = seek and not force and is_h264(video) and keyframe_gap(src) > LONG_GOP
+    if identity(src) != key:
+        raise ValueError('Source changed during probe')
+    if not force and not seek and not long_path and native(ext, video, audio):
+        return src
+    with (out / '.prepare.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        ready = cached()
+        if ready:
+            return ready
         if seek:
             stem += '-seek'
         fmt = video.get('pix_fmt', '')

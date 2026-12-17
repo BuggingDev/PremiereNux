@@ -232,6 +232,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 
 | Setting | Default | What it does |
 |---|---|---|
+| `PRNUX_PREVIEW_DIVISOR=2` | keep current | set sequence playback and scrubbing previews at launch on Premiere 26+. Use 1 for full, 2 for half or 4 for quarter. Export resolution stays unchanged. |
 | `PRNUX_AUDIO_LATENCY=MS` | the server's | ask the sound server for a buffer of MS milliseconds (10, 20, 40) |
 | `PRNUX_START_PROJECT=PATH` | none | open this project in place of the Home screen |
 | `PRNUX_DISABLE_CUDA=1` | 1 without `--cuda` | hide the CUDA bridge: Premiere renders in software |
@@ -295,7 +296,7 @@ Under plain Wine, Premiere's interface thread was busy for nearly all of playbac
 The parts that do it:
 
 - `wine-speed/` replaces four files of the Wine runner for this: `gdiplus.dll` (faster drawing, and a thread that
-  hands what was drawn to the screen every 2 ms), `win32u.so` (64 fonts kept in place of 10), and `winmm.dll` with
+  hands what was drawn to the screen every 1 ms with the launcher), `win32u.so` (64 fonts kept in place of 10), and `winmm.dll` with
   `winepulse.so` (an even sound clock). A fifth, `winewayland.so`, takes drops on Wine's Wayland driver and has the
   compositor draw the window frames.
 - `vk-present/` is a Vulkan layer that has a present to a child window return once its frame is drawn.

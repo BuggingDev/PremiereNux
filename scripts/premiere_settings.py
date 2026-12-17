@@ -175,6 +175,13 @@ def preferences_file(path, full=True, mme=MME_STOCK):
         new = set_property(new, ANALYSIS, b'false')
         done.append(ANALYSIS + '=false')
     if full:
+        divisor = os.environ.get('PRNUX_PREVIEW_DIVISOR')
+        if divisor in ('1', '2', '4'):
+            for mode in ('Playback', 'Scrubbing'):
+                name = 'MZ.Sequence.' + mode + 'FractionalResolution'
+                old, new = new, set_property(new, name, divisor.encode())
+                if new != old:
+                    done.append(name + '=' + divisor)
         m = re.search(rb'<App\.Prefs\.AudioHardwareSetup>([^<]*)</App\.Prefs\.AudioHardwareSetup>', new)
         if m:
             raw = m.group(1).decode('utf-8').replace('&lt;', '<').replace('&gt;', '>').replace('&quot;', '"')

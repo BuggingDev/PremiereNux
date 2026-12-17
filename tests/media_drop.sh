@@ -63,4 +63,63 @@ int main(int argc, char **argv)
 C
 "${CC:-cc}" -Wall -Wextra -O2 -I x11-drop "$tmp/test.c" -o "$tmp/test"
 timeout 5 "$tmp/test" "$tmp/socket"
+
+# The Python worker uses Xlib, but a batch needs no live display.
+if python3 -I -c 'import Xlib' 2>/dev/null; then
+    PRNUX_HOME="$tmp" PRNUX_MEDIA_OUTPUT="$tmp" python3 -IB - <<'PY'
+import contextlib
+import io
+import sys
+import threading
+from pathlib import Path
+sys.path.insert(0, str(Path('scripts').absolute()))
+import media_drop as drop
+
+gate = threading.Barrier(2, timeout=3)
+events = []
+drop.status = events.append
+drop.identity = lambda path: path.name
+def prepare(path, out):
+    if path.name == 'bad':
+        raise ValueError('bad file')
+    if path.name == 'cached':
+        raise AssertionError('cache miss')
+    gate.wait()
+    return path if path.name == 'native' else out / 'converted.mov'
+
+drop.prepare = prepare
+drop.known.add('cached')
+paths = [drop.output / name for name in ('native', 'bad', 'converted', 'cached')]
+with drop.ThreadPoolExecutor(max_workers=3) as pool, contextlib.redirect_stderr(io.StringIO()):
+    assert drop.prepare_batch(paths, pool) == [paths[0], drop.output / 'converted.mov', paths[3]]
+assert events == ['failed']
+assert drop.index.read_text().splitlines() == ['native']
+assert drop.known == {'cached', 'native'}
+
+# A target that accepts immediately needs one position message. A target that
+# initially refuses gets the original coordinate again before the drop.
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+for replies, expected in [([1], [70]), ([0, 1, 1], [70, 71, 70]), ([0, 0, 0], [70, 71, 70])]:
+    d, target, source = Mock(), Mock(id=42), Mock(id=17)
+    target.__window__ = lambda: 42
+    atoms = {}
+    d.intern_atom.side_effect = lambda name: atoms.setdefault(name, len(atoms) + 1)
+    d.screen.return_value.root.create_window.return_value = source
+    d.get_selection_owner.side_effect = [None, source] + [source] * len(replies)
+    d.get_input_focus.return_value.focus = target
+    def event(name, flag):
+        return SimpleNamespace(type=drop.X.ClientMessage, client_type=d.intern_atom(name), data=(32, [42, flag]))
+    d.next_event.side_effect = [event('XdndStatus', r) for r in replies] + [event('XdndFinished', 1)]
+    with patch.object(drop, 'target_info', return_value='test'), patch.object(drop.time, 'sleep') as sleep:
+        assert drop.deliver(d, target, (70, 20), paths, 'test') == bool(replies[-1])
+        if replies == [1]:
+            sleep.assert_not_called()
+    messages = [c.args[0] for c in target.send_event.call_args_list]
+    assert [m.data[1][2] >> 16 for m in messages if m.client_type == atoms['XdndPosition']] == expected
+    assert messages[-1].client_type == atoms['XdndDrop' if replies[-1] else 'XdndLeave']
+    assert not drop.replaying
+    source.destroy.assert_called_once()
+PY
+fi
 echo 'media_drop: passed'

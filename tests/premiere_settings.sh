@@ -140,6 +140,17 @@ rm "$p27"
 [[ $(run_mme 27.0 20) == *"MME output at 20 ms"* ]]
 prefs="$p27" check_prefs false 20
 
+# Opt in to lower preview resolution. Keep user settings on ordinary launches.
+for divisor in 2 4 1; do
+    PRNUX_PREVIEW_DIVISOR=$divisor run_mme 27.0 20 > /dev/null
+    for mode in Playback Scrubbing; do
+        grep -Fq "<MZ.Sequence.${mode}FractionalResolution>$divisor<" "$p27"
+    done
+    [[ -z $(PRNUX_PREVIEW_DIVISOR=$divisor run_mme 27.0 20) ]]
+    [[ -z $(PRNUX_PREVIEW_DIVISOR=3 run_mme 27.0 20) ]]
+    [[ -z $(run_mme 27.0 20) ]]
+done
+
 # An older Premiere (24.0): only a start-up report state that Premiere wrote changes; with an unknown version that file
 # changes in every folder
 old="$u/AppData/Roaming/Adobe/Premiere Pro/24.0"

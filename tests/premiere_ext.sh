@@ -119,4 +119,16 @@ PATH="$tmp/bin:$PATH" FAKE_WINE_LOG="$tmp/fake.wine.log" \
     python3 scripts/premiere_ext.py --register "$u2" "$win" > /dev/null
 [[ ! -s "$tmp/fake.wine.log" ]]
 
+# The 2026.5 layout has no vendor folder under MediaCore.
+mv "$wmc/BorisFX/Sapphire Plug-ins" "$wmc/"
+rmdir "$wmc/BorisFX"
+drive3="$tmp/prefix3/drive_c"
+mkdir -p "$drive3/users/me"
+: > "$tmp/fake.wine.log"
+PATH="$tmp/bin:$PATH" FAKE_WINE_LOG="$tmp/fake.wine.log" \
+    python3 scripts/premiere_ext.py --register "$drive3/users/me" "$win" > /dev/null
+[[ -L "$drive3/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore/Sapphire Plug-ins/S_Distort.aex" ]]
+[[ -L "$drive3/Program Files/BorisFX" && -L "$drive3/ProgramData/BorisFX" ]]
+grep -Fq 'Sapphire AE\2024.51' "$tmp/fake.wine.log"
+
 echo "Premiere extensions tests passed"

@@ -54,4 +54,10 @@ sought=$(prepare --seek "$long")
 echo broken > "$tmp/broken.mp4"
 if prepare "$tmp/broken.mp4" 2>/dev/null; then exit 1; fi
 [ -z "$(find "$out" -name '.converting-*' -print -quit)" ]
+
+# Another process encoding in this output directory must not block a native probe.
+(
+    flock -x 9
+    [[ $(timeout 5 python3 -I scripts/prepare_media.py "$out" "$src" 9>&-) == "$src" ]]
+) 9>"$out/.prepare.lock"
 echo 'prepare_media: passed'
