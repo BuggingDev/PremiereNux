@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Runs the launcher with a stand-in for Wine that reports its timer slack and the CPU latency request in force
-# (PRNUX_TIMER_SLACK_NS, PRNUX_CPU_WAKE_US, scripts/cpu_latency.py).
+# Runs the launcher with a stand-in for Wine that reports its timer slack, the CPU latency request in force and the
+# flush period of gdiplus (PRNUX_TIMER_SLACK_NS, PRNUX_CPU_WAKE_US, scripts/cpu_latency.py, PRNUX_SURFACE_FLUSH_MS).
 set -eu
 cd "$(dirname "$0")/.."
 command -v python3 > /dev/null 2>&1 || { echo "cpu_latency: skipped (no python3)"; exit 0; }
@@ -20,6 +20,7 @@ cat > "$WINE_BIN_DIR/wine" <<'FAKE'
 sleep 1
 {
     echo "slack=$(cat /proc/self/timerslack_ns)"
+    echo "flush=${PRNUX_SURFACE_FLUSH_MS:-}"
     echo "dma=$(python3 -I -c 'import struct; print(struct.unpack("i", open("/dev/cpu_dma_latency", "rb").read(4))[0])' 2> /dev/null || echo unreadable)"
 } > "$RESULT"
 FAKE
@@ -31,6 +32,7 @@ scripts/launch_premiere.sh > /dev/null 2>&1
 LOGD=$(cat "$PRNUX_LOG_DIR/LATEST")
 check "Premiere's processes get 1 ns of timer slack" '^slack=1$' "$RESULT"
 check "cpu.log names the timer slack" 'timer slack 1 ns' "$LOGD/cpu.log"
+check "gdiplus hands drawings on every 1 ms" '^flush=1$' "$RESULT"
 if [ -w /dev/cpu_dma_latency ]; then
     check "the CPUs stay out of deep idle states while Premiere runs" '^dma=0$' "$RESULT"
     check "cpu.log says so" 'idle states that wake up in more than 0 us are off' "$LOGD/cpu.log"
@@ -43,6 +45,8 @@ pgrep -f "cpu_latency.py 0 " > /dev/null && { echo "FAIL the request outlives th
 PRNUX_TIMER_SLACK_NS=0 PRNUX_CPU_WAKE_US=off scripts/launch_premiere.sh > /dev/null 2>&1
 LOGD=$(cat "$PRNUX_LOG_DIR/LATEST")
 check "PRNUX_TIMER_SLACK_NS=0 leaves the default" '^slack=50000$' "$RESULT"
+PRNUX_SURFACE_FLUSH_MS=4 scripts/launch_premiere.sh > /dev/null 2>&1
+check "PRNUX_SURFACE_FLUSH_MS stays the user's" '^flush=4$' "$RESULT"
 check "PRNUX_CPU_WAKE_US=off leaves the idle states" 'keep their deep idle states' "$LOGD/cpu.log"
 
 [ "$fail" = 0 ] && echo "cpu_latency: passed" || echo "cpu_latency: FAILED"

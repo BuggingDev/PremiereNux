@@ -237,7 +237,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_DISABLE_CUDA=1` | 1 without `--cuda` | hide the CUDA bridge: Premiere renders in software |
 | `PRNUX_LOCALE_FIX=0` | 1 | keep a Turkish (`tr_TR`) locale for Premiere (see [Troubleshooting](#troubleshooting)) |
 | `PRNUX_THREAD_HINTS=0` | 1 | leave out the priority hints for the threads that playback and clicks wait for |
-| `PRNUX_SURFACE_FLUSH_MS=N` | 2 | how often, in ms, `wine-speed/`'s gdiplus hands what was drawn to the screen; 0 turns it off |
+| `PRNUX_SURFACE_FLUSH_MS=N` | 1 | how often, in ms, `wine-speed/`'s gdiplus hands what was drawn to the screen; 0 turns it off |
 | `PRNUX_PRESENT_FIX=0` | 1 | leave out the Vulkan present layer |
 | `PRNUX_CPU_WAKE_US=...` | 0 | while Premiere runs, keep the CPUs in idle states that wake up within this many microseconds (0: polling, the most power; 2: also C1E; `off`: leave them); needs write access to `/dev/cpu_dma_latency` ([details](docs/performance.md#waking-up-on-time-timer-slack-and-idle-states)) |
 | `PRNUX_TIMER_SLACK_NS=N` | 1 | timer slack of Premiere's processes in ns (the kernel's default is 50000); 0 leaves the kernel's |

@@ -119,6 +119,15 @@ interface. A test program whose second thread fills a child window by GDI every 
 | is never idle (each message takes 30 ms and posts the next) | 30 of 30, after 14–23 ms (median of two runs; 33 ms at most) | 30 of 30, after 1.5 ms (2.3 ms at most) |
 
 With a period of 8 ms the median was 3.9 ms. The thread used about 3 ms of CPU time per second.
+
+The launcher sets a period of 1 ms (the DLL's own default is 2). The same test with an idle interface thread, in a
+private KWin 6.8 session on Xwayland, four runs each:
+
+| Period | Frames shown | Median | Longest | CPU time of the thread |
+|---|---|---|---|---|
+| 2 ms | 30 of 30 | 1.30 to 1.72 ms | 4.2 to 6.5 ms | 1.7 to 3.3 ms per second |
+| 1 ms | 30 of 30 | 0.79 to 0.99 ms | 2.0 to 3.6 ms | 3.3 to 5.0 ms per second |
+
 `PRNUX_SURFACE_FLUSH_MS=N` sets the period in milliseconds, and 0 leaves the thread out. The launcher's thread hints
 include it.
 
