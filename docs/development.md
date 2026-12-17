@@ -43,9 +43,9 @@ and most need no Wine.
 | `wine_speed.sh [wine-11.17.tar.xz]` | `wine-speed/`: the pinned hashes, the installer's step, the patched gdiplus functions next to the original ones, that every patch applies, and the file lists of the Wayland driver's drops (`check/uricheck.c`) |
 
 `wine-speed/check/` has programs that run under Wine: `gdipdiff.sh` compares every result of the patched `gdiplus.dll`
-with the runner's own, `gdipbench.sh` times text as an interface draws it, and `avclock.sh` shows the sound clock and
-where a tone broke up (`ARGS="mme 3 10 10; mme 2 5 10"` tries several queues). `scripts/font_cache.py --show` tells how
-many unused fonts a `win32u.so` keeps.
+with the runner's own, `gdipbench.sh` times text and images as an interface draws them, and `avclock.sh` shows the
+sound clock and where a tone broke up (`ARGS="mme 3 10 10; mme 2 5 10"` tries several queues).
+`scripts/font_cache.py --show` tells how many unused fonts a `win32u.so` keeps.
 
 ## Logs and debugging
 

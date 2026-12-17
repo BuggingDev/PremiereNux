@@ -3,7 +3,7 @@
 # Builds the files of wine-speed/ from the source of Wine 11.17, with the patches of wine-staging 11.17 that the TkG
 # staging runner has for them (staging/: gdiplus-Performance-Improvements, winepulse-PulseAudio_Support,
 # winepulse-aux_channels and winmm-mciSendCommandA):
-#   gdiplus.dll    with gdiplus-fast.patch, gdiplus-text.patch and gdiplus-flush.patch
+#   gdiplus.dll    with gdiplus-fast.patch, gdiplus-text.patch, gdiplus-flush.patch and gdiplus-draw.patch
 #   winmm.dll      with winmm-clock.patch
 #   winepulse.so   with winepulse-clock.patch; Linux code, compiled with glibc-compat.h so that it needs no newer glibc
 #                  than the runner's own libraries
@@ -76,7 +76,7 @@ bld="$run/build"
 mkdir -p "$src" "$bld"
 tar -xJf "$tarball" -C "$src" --strip-components=1
 for p in "$HERE"/staging/*.patch "$HERE/gdiplus-fast.patch" "$HERE/gdiplus-text.patch" "$HERE/gdiplus-flush.patch" \
-    "$HERE/winmm-clock.patch" "$HERE/winepulse-clock.patch" "$HERE/winewayland-dnd.patch" \
+    "$HERE/gdiplus-draw.patch" "$HERE/winmm-clock.patch" "$HERE/winepulse-clock.patch" "$HERE/winewayland-dnd.patch" \
     "$HERE/winewayland-frame.patch"; do
     patch -d "$src" -p1 --quiet --forward < "$p" || die "$(basename "$p") does not apply"
 done

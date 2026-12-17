@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
- * Checks gdiplus-fast.patch and gdiplus-text.patch under Wine: calls the GDI+ functions that they change with random
- * input (bitmaps of each 32-bit format, memory DCs with random state, a hidden window, metafiles, four threads at once)
- * and prints every result: return values, bounds, regions and pixels as hashes, the state of the DCs. Run with the
- * original and the patched gdiplus.dll, both print the same. wine-speed/build.sh builds it (CHECK_EXE=...),
- * gdipdiff.sh runs it.
- *   gdipdiff [ITERATIONS [SEED]]      (GDIPDIFF_VERBOSE=1 also prints each clip step) */
+ * Checks the gdiplus patches of wine-speed/ under Wine: calls the GDI+ functions that they change with random input
+ * (bitmaps of each 32-bit format, memory DCs of several pixel formats with random state, images of several formats
+ * drawn on them, a hidden window, metafiles, four threads at once) and prints every result: return values, bounds,
+ * regions and pixels as hashes, the state of the DCs. Run with the original and the patched gdiplus.dll, both print
+ * the same. wine-speed/build.sh builds it (CHECK_EXE=...), gdipdiff.sh runs it.
+ *   gdipdiff [ITERATIONS [SEED]]      (GDIPDIFF_VERBOSE=1 also prints each clip step; GDIPDIFF_STEPS=1 a hash of the
+ *                                      pixels drawn on after each step of drawing, to find the first that differs) */
 #include <stdarg.h>
 #include <stdio.h>
 #include <math.h>
@@ -451,10 +452,13 @@ static void print_graphics_state(GpGraphics *g)
 
 struct target
 {
-    int kind; /* 0: a memory DC with a DIB, 1: a bitmap */
+    /* 0: a memory DC with a 32-bit DIB, 1: a bitmap, 2: a memory DC with a device-dependent bitmap, 3: a memory DC
+     * with a DIB of 32 bits with masks, 24 or 16 bits */
+    int kind;
     HDC hdc;
     HBITMAP dib, old_bitmap;
     DWORD *bits;
+    int stride;
     GpBitmap *bitmap;
     PixelFormat format;
     HFONT font;
@@ -467,19 +471,54 @@ static void target_create(struct target *t, int kind, PixelFormat format)
     memset(t, 0, sizeof(*t));
     t->kind = kind;
     t->format = format;
-    if (kind == 0)
+    if (kind != 1)
     {
-        BITMAPINFO info;
+        struct
+        {
+            BITMAPINFOHEADER header;
+            DWORD masks[3];
+        } info;
 
         memset(&info, 0, sizeof(info));
-        info.bmiHeader.biSize = sizeof(info.bmiHeader);
-        info.bmiHeader.biWidth = W;
-        info.bmiHeader.biHeight = -H;
-        info.bmiHeader.biPlanes = 1;
-        info.bmiHeader.biBitCount = 32;
-        info.bmiHeader.biCompression = BI_RGB;
+        info.header.biSize = sizeof(info.header);
+        info.header.biWidth = W;
+        info.header.biHeight = -H;
+        info.header.biPlanes = 1;
+        info.header.biBitCount = 32;
+        info.header.biCompression = BI_RGB;
+        if (kind == 3)
+        {
+            switch (rnd() % 4)
+            {
+            case 0: case 1:
+                info.header.biCompression = BI_BITFIELDS;
+                info.masks[0] = rnd() & 1 ? 0xff0000 : 0xff;
+                info.masks[1] = 0xff00;
+                info.masks[2] = info.masks[0] == 0xff ? 0xff0000 : 0xff;
+                break;
+            case 2:
+                info.header.biBitCount = 24;
+                break;
+            default:
+                info.header.biBitCount = 16;
+                break;
+            }
+        }
         t->hdc = CreateCompatibleDC(0);
-        t->dib = CreateDIBSection(t->hdc, &info, DIB_RGB_COLORS, (void **)&t->bits, NULL, 0);
+        if (kind == 2)
+        {
+            HDC screen = GetDC(0);
+
+            t->dib = CreateCompatibleBitmap(screen, W, H);
+            ReleaseDC(0, screen);
+            t->stride = W * 4;
+        }
+        else
+        {
+            t->dib = CreateDIBSection(t->hdc, (BITMAPINFO *)&info, DIB_RGB_COLORS, (void **)&t->bits, NULL, 0);
+            t->stride = (W * info.header.biBitCount + 31) / 32 * 4;
+        }
+        p(" dc %d %d %lx\n", info.header.biBitCount, (int)info.header.biCompression, info.masks[0]);
         t->old_bitmap = SelectObject(t->hdc, t->dib);
         t->font = CreateFontW(-13, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, L"Tahoma");
         t->brush = CreateSolidBrush(RGB(10, 200, 30));
@@ -491,7 +530,7 @@ static void target_create(struct target *t, int kind, PixelFormat format)
 
 static void target_destroy(struct target *t)
 {
-    if (t->kind == 0)
+    if (t->kind != 1)
     {
         SelectObject(t->hdc, t->old_bitmap);
         DeleteObject(t->dib);
@@ -512,6 +551,35 @@ static void target_pixels(struct target *t, int fill)
     int i, pattern = rint_(0, 3);
     DWORD c1 = rcolor(), c2 = rcolor();
 
+    if (t->kind != 1 && t->kind != 0)
+    {
+        /* the bytes of the DIB or the bitmap */
+        BYTE *rows = malloc(t->stride * H);
+
+        GdiFlush();
+        if (fill)
+        {
+            for (i = 0; i < t->stride * H; i++)
+            {
+                DWORD c = pattern == 0 ? c1 : pattern == 1 ? ((i / 28) % 2 ? c1 : c2) : pattern == 2 ? rcolor() : 0;
+                rows[i] = c >> (8 * (i % 4));
+            }
+            if (t->kind == 2)
+                SetBitmapBits(t->dib, t->stride * H, rows);
+            else
+                memcpy(t->bits, rows, t->stride * H);
+        }
+        else
+        {
+            if (t->kind == 2)
+                GetBitmapBits(t->dib, t->stride * H, rows);
+            else
+                memcpy(rows, t->bits, t->stride * H);
+            p(" px %llx\n", fnv(rows, t->stride * H));
+        }
+        free(rows);
+        return;
+    }
     if (t->kind == 0)
     {
         GdiFlush();
@@ -774,6 +842,42 @@ static GpStringFormat *random_format(void)
     return format;
 }
 
+/* the target that the thread draws on */
+static __declspec(thread) struct target *cur_target;
+
+/* GDIPDIFF_STEPS=1: the hash of the pixels of the DC or the bitmap drawn on, without taking random numbers */
+static void step_hash(const char *tag)
+{
+    static __declspec(thread) BYTE rows[W * H * 4];
+    struct target *t = cur_target;
+
+    if (!t || !getenv("GDIPDIFF_STEPS"))
+        return;
+    if (t->kind == 1)
+    {
+        BitmapData data;
+        GpRect rect = {0, 0, W, H};
+        int y;
+
+        if (GdipBitmapLockBits(t->bitmap, &rect, ImageLockModeRead, t->format, &data) != Ok)
+        {
+            p(" [%s locked]", tag);
+            return;
+        }
+        for (y = 0; y < H; y++)
+            memcpy(rows + y * W * 4, (BYTE *)data.Scan0 + y * data.Stride, W * 4);
+        GdipBitmapUnlockBits(t->bitmap, &data);
+        p(" [%s %llx]", tag, fnv(rows, W * H * 4));
+        return;
+    }
+    GdiFlush();
+    if (t->kind == 2)
+        GetBitmapBits(t->dib, t->stride * H, rows);
+    else
+        memcpy(rows, t->bits, t->stride * H);
+    p(" [%s %llx]", tag, fnv(rows, t->stride * H));
+}
+
 static void test_text(GpGraphics *g)
 {
     GpFont *font;
@@ -793,12 +897,30 @@ static void test_text(GpGraphics *g)
                                  FontStyleStrikeout};
     static const Unit units[] = {UnitPixel, UnitPoint, UnitWorld, UnitPixel};
 
-    GdipCreateFont(families[rnd() % family_count], rcoord(5, 30) + 1.0f, styles[rnd() % 5], units[rnd() % 4], &font);
+    INT style;
+
+    /* On a DC that GDI draws text on, Wine's own gdiplus.dll hands ExtTextOutW one advance less than the glyphs of a
+     * driver string, so that the length of an underline or a strikeout comes from the memory after them, and differs
+     * from run to run (gdiplus-fast.patch gives the last advance). */
+    style = styles[rnd() % 5];
+    if (cur_target && cur_target->kind >= 2 && (style & (FontStyleUnderline | FontStyleStrikeout)))
+        style = FontStyleRegular;
+    GdipCreateFont(families[rnd() % family_count], rcoord(5, 30) + 1.0f, style, units[rnd() % 4], &font);
     GdipCreateSolidFill(rcolor(), (GpSolidFill **)&brush);
     layout.X = rcoord(-10, W);
     layout.Y = rcoord(-10, H);
     layout.Width = rnd() % 5 ? rsize() : 0.0f;
     layout.Height = rnd() % 5 ? rsize() : 0.0f;
+    /* With a line alignment other than near, Wine's own gdiplus.dll measures the string first and takes its height
+     * from bounds that GdipMeasureString leaves as they are when the rectangle is too narrow for its margins: from
+     * the memory of the stack, which differs from run to run (gdiplus-draw.patch sets them to 0). */
+    {
+        StringAlignment line_align = StringAlignmentNear;
+
+        GdipGetStringFormatLineAlign(format, &line_align);
+        if (line_align != StringAlignmentNear && layout.Width > 0.0f && layout.Width < 64.0f)
+            layout.Width += 64.0f;
+    }
 
     memset(&bounds, 0, sizeof(bounds));
     p("ms %d", GdipMeasureString(g, string, length, font, &layout, rnd() & 1 ? format : NULL, &bounds, &fitted, &lines));
@@ -819,6 +941,7 @@ static void test_text(GpGraphics *g)
     }
 
     p(" ds %d", GdipDrawString(g, string, length, font, &layout, rnd() & 1 ? format : NULL, brush));
+    step_hash("ds");
 
     glyph_count = rint_(1, 12);
     flags = rint_(0, 3) & (DriverStringOptionsCmapLookup | DriverStringOptionsRealizedAdvance);
@@ -834,6 +957,7 @@ static void test_text(GpGraphics *g)
         GdipRotateMatrix(matrix, rcoord(-90, 90), MatrixOrderAppend);
     }
     p(" dds %d", GdipDrawDriverString(g, glyphs, glyph_count, font, brush, positions, flags, matrix));
+    step_hash("dds");
     memset(&bounds, 0, sizeof(bounds));
     p(" mds %d", GdipMeasureDriverString(g, glyphs, glyph_count, font, positions, flags, matrix, &bounds));
     p(" %a %a %a %a\n", bounds.X, bounds.Y, bounds.Width, bounds.Height);
@@ -875,6 +999,195 @@ static void test_image(GpGraphics *g)
     if (attributes)
         GdipDisposeImageAttributes(attributes);
     GdipDisposeImage((GpImage *)bitmap);
+}
+
+/* An image as the interface of an application draws them: of some format, opaque, transparent (0), mostly
+ * transparent, with a transparent border, of random pixels, or with premultiplied pixels of alpha 0 and some colour */
+static GpBitmap *random_image(int *width, int *height, BYTE **buffer, int panel)
+{
+    static const PixelFormat formats[] = {PixelFormat32bppRGB, PixelFormat24bppRGB, PixelFormat16bppRGB555,
+        PixelFormat16bppRGB565, PixelFormat16bppARGB1555, PixelFormat8bppIndexed, PixelFormat4bppIndexed,
+        PixelFormat1bppIndexed, PixelFormat48bppRGB, PixelFormat64bppARGB};
+    PixelFormat format;
+    int w, h, pattern, x, y, stride;
+    GpRect rect = {0, 0, 0, 0};
+    BitmapData data;
+    GpBitmap *bitmap;
+    DWORD *bits;
+
+    if (panel)
+    {
+        /* a panel of an interface: premultiplied, and as large as gdiplus-draw.patch looks into */
+        format = PixelFormat32bppPARGB;
+        w = rint_(48, 120);
+        h = rint_(43, 90);
+    }
+    else
+    {
+        /* mostly the formats of an interface, large enough for what gdiplus-draw.patch does with them */
+        format = rnd() % 3 ? (rnd() % 3 ? PixelFormat32bppPARGB : PixelFormat32bppARGB) :
+                 formats[rnd() % ARRAY_SIZE(formats)];
+        w = rnd() % 3 ? rint_(48, 120) : rint_(1, 48);
+        h = rnd() % 3 ? rint_(43, 90) : rint_(1, 43);
+    }
+    /* a panel has a transparent border more often than not */
+    pattern = panel && rnd() % 2 ? (rnd() & 1 ? 3 : 7) : (int)(rnd() % 8);
+    rect.Width = w;
+    rect.Height = h;
+    *width = w;
+    *height = h;
+    *buffer = NULL;
+    if (!(rnd() % 8) && format == PixelFormat32bppPARGB)
+    {
+        /* rows from the bottom up */
+        stride = w * 4;
+        *buffer = calloc(h, stride);
+        GdipCreateBitmapFromScan0(w, h, -stride, format, *buffer + (h - 1) * stride, &bitmap);
+    }
+    else
+        GdipCreateBitmapFromScan0(w, h, 0, format, NULL, &bitmap);
+    if (!bitmap)
+        return NULL;
+    if (GdipBitmapLockBits(bitmap, &rect, ImageLockModeWrite, pattern == 5 ? PixelFormat32bppPARGB :
+                           PixelFormat32bppARGB, &data) != Ok)
+    {
+        p(" lock failed");
+        return bitmap;
+    }
+    for (y = 0; y < h; y++)
+    {
+        bits = (DWORD *)((BYTE *)data.Scan0 + y * data.Stride);
+        for (x = 0; x < w; x++)
+        {
+            switch (pattern)
+            {
+            case 0: bits[x] = 0xff000000 | (rnd() & 0xffffff); break;
+            case 1: bits[x] = 0; break;
+            case 2: bits[x] = rnd() % 16 ? 0 : rcolor(); break;
+            case 3:
+                bits[x] = x < w / 4 || x >= w - w / 5 || y < h / 3 || y >= h - 2 ? 0 : 0xff000000 | (rnd() & 0xffffff);
+                break;
+            case 4: bits[x] = rcolor(); break;
+            case 5: bits[x] = rnd() % 8 ? 0 : rnd() & 1 ? rnd() & 0xffffff : 0xff000000 | (rnd() & 0xffffff); break;
+            case 6:
+            {
+                /* nearly opaque: a few pixels of alpha 254, 192 or 128 */
+                static const DWORD alphas[] = {0xfe000000, 0xc0000000, 0x80000000};
+                bits[x] = (rnd() % 24 ? 0xff000000 : alphas[rnd() % 3]) | (rnd() & 0xffffff);
+                break;
+            }
+            default:
+                /* an opaque block with a few such pixels, in a transparent border */
+                bits[x] = x < w / 5 || x >= w - w / 4 || y < h / 4 || y >= h - 3 ? 0 :
+                          (rnd() % 40 ? 0xff000000 : 0x80000000) | (rnd() & 0xffffff);
+                break;
+            }
+        }
+    }
+    GdipBitmapUnlockBits(bitmap, &data);
+    p(" img %x %d %d %d", format, w, h, pattern);
+    return bitmap;
+}
+
+static void test_images(GpGraphics *g, struct target *t)
+{
+    int i, n = rint_(2, 6), mirrored = 0, plain = 0;
+
+    if (t->hdc && !(rnd() % 6))
+    {
+        SetLayout(t->hdc, LAYOUT_RTL);
+        mirrored = 1;
+    }
+    p("images %d", mirrored);
+    /* half the time on a DC that GDI draws on, its pixels as they are: images that are not stretched are drawn by GDI,
+     * as on the windows and memory DCs of an interface */
+    if (t->kind >= 2 && rnd() % 2)
+    {
+        GdipResetWorldTransform(g);
+        GdipSetPageUnit(g, UnitPixel);
+        GdipSetPageScale(g, 1.0f);
+        GdipSetCompositingMode(g, CompositingModeSourceOver);
+        p(" plain");
+        plain = 1;
+    }
+    for (i = 0; i < n; i++)
+    {
+        int w, h, sx, sy, sw, sh;
+        BYTE *buffer;
+        GpBitmap *image = random_image(&w, &h, &buffer, plain && rnd() % 4);
+        GpImageAttributes *attributes = NULL;
+        BitmapData data;
+        GpRect rect = {0, 0, 1, 1};
+        int locked = 0;
+
+        if (!image)
+            continue;
+        if (!(rnd() % 10))
+        {
+            GdipCreateImageAttributes(&attributes);
+            GdipSetImageAttributesColorKeys(attributes, ColorAdjustTypeDefault, TRUE, 0xff000000, 0xff808080);
+        }
+        if (!(rnd() % 12))
+            locked = GdipBitmapLockBits(image, &rect, ImageLockModeRead, PixelFormat32bppARGB, &data) == Ok;
+        sx = rint_(0, w - 1);
+        sy = rint_(0, h - 1);
+        sw = rint_(1, w - sx);
+        sh = rint_(1, h - sy);
+        switch (rnd() % 10)
+        {
+        case 0: case 7: case 8:
+            p(" whole %d", GdipDrawImageRectRectI(g, (GpImage *)image, rint_(-20, W), rint_(-20, H), w, h, 0, 0, w, h,
+              UnitPixel, attributes, NULL, NULL));
+            break;
+        case 1: case 9:
+            p(" part %d", GdipDrawImageRectRectI(g, (GpImage *)image, rint_(-20, W), rint_(-20, H), sw, sh, sx, sy, sw,
+              sh, UnitPixel, attributes, NULL, NULL));
+            break;
+        case 2:
+        {
+            /* a fractional source and place, the same size */
+            REAL fx = sx + (rnd() % 4) / 4.0f, fy = sy + (rnd() % 4) / 4.0f;
+            REAL fw = (REAL)sw - (fx - sx), fh = (REAL)sh - (fy - sy);
+
+            if (fw <= 0.0f || fh <= 0.0f)
+                fw = fh = 1.0f;
+            p(" frac %d", GdipDrawImageRectRect(g, (GpImage *)image, rcoord(-20, W), rcoord(-20, H), fw, fh, fx, fy,
+              fw, fh, UnitPixel, attributes, NULL, NULL));
+            break;
+        }
+        case 3:
+            p(" stretch %d", GdipDrawImageRectRect(g, (GpImage *)image, rcoord(-20, W), rcoord(-20, H),
+              sw + rint_(-2, 3), sh + rint_(-2, 3), sx, sy, sw, sh, UnitPixel, attributes, NULL, NULL));
+            break;
+        case 4:
+            p(" at %d", GdipDrawImage(g, (GpImage *)image, rcoord(-20, W), rcoord(-20, H)));
+            break;
+        case 5:
+            p(" pr %d", GdipDrawImagePointRectI(g, (GpImage *)image, rint_(-20, W), rint_(-20, H), sx, sy, sw, sh,
+              UnitPixel));
+            break;
+        default:
+            /* twice, larger first: the second reuses what the first drew with */
+            p(" two %d", GdipDrawImageRectRectI(g, (GpImage *)image, rint_(-20, W), rint_(-20, H), w, h, 0, 0, w, h,
+              UnitPixel, attributes, NULL, NULL));
+            p(" %d", GdipDrawImageRectRectI(g, (GpImage *)image, rint_(-20, W), rint_(-20, H), sw, sh, sx, sy, sw, sh,
+              UnitPixel, attributes, NULL, NULL));
+            break;
+        }
+        step_hash("image");
+        if (t->kind == 1 && !(rnd() % 8))
+            p(" self %d", GdipDrawImageRectRectI(g, (GpImage *)t->bitmap, rint_(-20, W), rint_(-20, H), 30, 20, 0, 0,
+              30, 20, UnitPixel, NULL, NULL, NULL));
+        if (locked)
+            GdipBitmapUnlockBits(image, &data);
+        if (attributes)
+            GdipDisposeImageAttributes(attributes);
+        GdipDisposeImage((GpImage *)image);
+        free(buffer);
+    }
+    p("\n");
+    if (mirrored)
+        SetLayout(t->hdc, 0);
 }
 
 static void test_containers(GpGraphics *g)
@@ -921,7 +1234,7 @@ static void run_target(struct target *t, int iteration)
 
     p("it %d kind %d fmt %x\n", iteration, t->kind, t->format);
     target_pixels(t, 1);
-    if (t->kind == 0)
+    if (t->kind != 1)
     {
         random_dc_state(t);
         s = GdipCreateFromHDC(t->hdc, &g);
@@ -931,17 +1244,24 @@ static void run_target(struct target *t, int iteration)
     p("g %d\n", s);
     if (s != Ok)
         return;
+    cur_target = t;
     random_graphics_state(g);
+    step_hash("state");
     test_visibility(g);
     test_region_rect(g);
+    step_hash("visibility");
     test_fills(g);
+    step_hash("fills");
     test_text(g);
     test_image(g);
+    step_hash("image");
+    test_images(g, t);
     test_containers(g);
     if (!(rnd() % 8))
         p("clear %d\n", GdipGraphicsClear(g, rcolor()));
     GdipDeleteGraphics(g);
-    if (t->kind == 0)
+    cur_target = NULL;
+    if (t->kind != 1)
         print_dc_state(t);
     target_pixels(t, 0);
 }
@@ -1002,7 +1322,7 @@ static void run_targets(int iterations)
 
     for (i = 0; i < iterations; i++)
     {
-        int kind = i % 3 == 0 ? 0 : 1;
+        int kind = i % 3 == 0 ? 0 : i % 3 == 1 ? 1 : 2 + (int)(rnd() & 1);
 
         target_create(&t, kind, formats[rnd() % 4]);
         if (kind == 1 && t.format == PixelFormat24bppRGB)

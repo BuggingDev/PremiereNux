@@ -1,9 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Checks wine-speed/ without Wine:
-#  - gdiplus-fast.patch: the functions it changes run next to the original ones of Wine 11.17 (with staging/) on random
-#    input, and every result must match (wine-speed/check/). Needs the Wine 11.17 source tarball and a C compiler.
-#    gdiplus-flush.patch applies after it and gdiplus-text.patch.
+#  - gdiplus-fast.patch, gdiplus-text.patch and gdiplus-draw.patch: the region and pixel functions they change run next
+#    to the original ones of Wine 11.17 (with staging/) on random input, and every result must match
+#    (wine-speed/check/). Needs the Wine 11.17 source tarball and a C compiler. gdiplus-flush.patch applies after
+#    gdiplus-fast.patch and gdiplus-text.patch, and gdiplus-draw.patch after the three.
 #  - font_cache.py: on a copy of the runner's win32u.so, when the installed runner (or PRNUX_HOME's) has the one that
 #    install.sh knows.
 #  - winepulse-clock.patch and winmm-clock.patch (with staging/): they apply to Wine 11.17's files. Needs the tarball.
@@ -172,6 +173,11 @@ else
     else
         echo "wine_speed: FAILED: wine-speed/gdiplus-flush.patch does not apply"; fail=1
     fi
+    if patch -d "$t/b" -p1 --quiet --forward < wine-speed/gdiplus-draw.patch > /dev/null; then
+        echo "wine_speed: gdiplus-draw.patch applies after gdiplus-flush.patch"
+    else
+        echo "wine_speed: FAILED: wine-speed/gdiplus-draw.patch does not apply"; fail=1
+    fi
     A=$t/a/$G
     B=$t/b/$G
     python3 -I wine-speed/check/extract.py "$t/extracted.h" "$A/region.c:cmp_edges" "$A/region.c:grow_capacity_geometric" \
@@ -183,6 +189,7 @@ else
         "$A/region.c:rect_to_spans" "$B/region.c:flat_path_to_rect" \
         "$A/gdiplus_private.h:color_over" "$A/gdiplus_private.h:color_over_fgpremult" \
         "$B/graphics.c:is_32bpp_blend_format" "$B/graphics.c:get_32bpp_pixel" "$B/graphics.c:make_32bpp_pixel" \
+        "$B/graphics.c:blend_32bpp_pixel" \
         "$A/graphics.c:alpha_blend_bmp_pixels:old_alpha_blend_bmp_pixels" \
         "$B/graphics.c:alpha_blend_bmp_pixels:new_alpha_blend_bmp_pixels" \
         "$A/graphics.c:bitmap_scanline_span_fill:old_bitmap_scanline_span_fill" \

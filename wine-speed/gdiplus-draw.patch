@@ -1,0 +1,852 @@
+Faster drawing of images in Wine's gdiplus (PremiereNux, wine-speed/). Applies to Wine 11.17 with staging/,
+gdiplus-fast.patch, gdiplus-text.patch and gdiplus-flush.patch. Every result stays the same, but for one fix
+(GdipMeasureCharacterRanges and GdipDrawString). check/gdipdiff.sh compares them under Wine with the original DLL: its
+image part draws images of 12 pixel formats (mostly premultiplied panels, many with a transparent border) whole, in
+parts, at fractions of a pixel, stretched, turned and onto themselves, on bitmaps and on DCs of 16, 24 and 32 bits;
+tests/wine_speed.sh runs the changed blend function next to the original one.
+
+In Adobe Premiere Pro 2027, 20 s of playing with L and J, stepping with the arrow keys and jumping with Home and End
+drew about 20000 images: after gdiplus-fast.patch and gdiplus-text.patch they took 704 and 709 ms of the interface
+thread (two runs), with this patch 243 and 247 ms. check/gdipbench.sh, median of 5 runs, in microseconds per draw
+before and after: an opaque panel of 961x117 on a memory DC 423 and 41.5, a mostly transparent strip of 902x58 199
+and 70.5, a transparent one 202 and 8.4, an icon of 42x24 13.5 and 5.8, a strip of 961x35 on a bitmap 41.1 and 20.3,
+a 640x360 thumbnail drawn smaller 366 and 72.7; GdipDrawString on a memory DC 17.7 and 11.2.
+
+graphics.c
+  - GdipDrawImagePointsRect, an image that GDI draws (on a DC, neither stretched nor with image attributes): only the
+    part of the image that is drawn is converted, into a scratch surface (a memory DC with a 32-bit DIB section, of
+    which up to four are kept), in place of a new DIB section of the whole image for each draw. A premultiplied image
+    on a display DC of 32 bits is looked at first: only the rectangle of its pixels that are not transparent is
+    converted and drawn, nothing when all are, and that rectangle is copied (StretchBlt) when all its pixels are
+    opaque, which AlphaBlend gives the same way there.
+  - GdipDrawImagePointsRect, an image that gdiplus draws itself (on a bitmap, stretched, or with image attributes):
+    premultiplied pixels that are drawn as they are are read in place, without a copy (not from a locked bitmap, nor
+    from the one drawn on); with clamping (the default), only the part of the image that the pixels drawn sample is
+    converted (shrink_sample_area), where the whole image was: Premiere's thumbnails cut a part out of a large frame.
+  - alpha_blend_hdc_pixels: through a scratch surface, in place of a new DIB section for each call.
+  - alpha_blend_pixels_hrgn: a clip that is one rectangle at most is applied without a GDI region (get_clip_rect).
+  - alpha_blend_bmp_pixels: the transparent pixels at both ends of each row are skipped four at a time, and a pixel
+    that is not premultiplied over an opaque one is blended with one division for each channel.
+  - SOFTWARE_GdipDrawDriverString: a solid brush is filled in with the coverage of the glyphs, in one pass.
+  - GdipMeasureCharacterRanges and GdipDrawString (fix): with a line alignment other than near, they place the lines
+    by the height of the string that GdipMeasureString gives, and GdipMeasureString leaves the bounds as they are when
+    the rectangle is too narrow for its margins: the height came from the stack. It is 0 now.
+region.c
+  - get_region_rect: the rectangle that get_region_hrgn would make of a region, when the region is one at most.
+
+--- a/dlls/gdiplus/gdiplus_private.h
++++ b/dlls/gdiplus/gdiplus_private.h
+@@ -166,6 +166,7 @@
+ extern GpStatus get_region_hrgn(struct region_element *element, const RECT *bounds, HRGN *hrgn);
+ extern GpStatus region_rect_visible(region_element *element, const RECT *rect, BOOL *res);
+ extern GpStatus get_region_hrgn_cached(struct region_element *element, const RECT *bounds, HRGN *hrgn);
++extern BOOL get_region_rect(const region_element *element, const RECT *bounds, RECT *rect, BOOL *infinite);
+ extern BOOL get_transformed_region_bounds(const region_element *element, GpMatrix *matrix, GpGraphics *graphics,
+     GpRectF *rect);
+ 
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -461,6 +461,26 @@
+     return stat;
+ }
+ 
++/* The region of get_clip_hrgn as a rectangle, without a GDI region, when it is one at most: see get_region_rect */
++static BOOL get_clip_rect(GpGraphics *graphics, RECT *rect, BOOL *infinite)
++{
++    GpMatrix transform;
++    GpRectF bounds;
++    RECT gdi_bounds;
++    BOOL identity;
++
++    if (graphics->gdi_clip || get_graphics_device_bounds(graphics, &bounds) != Ok)
++        return FALSE;
++    gdi_bounds.left = floorf(bounds.X);
++    gdi_bounds.top = floorf(bounds.Y);
++    gdi_bounds.right = ceilf(bounds.X + bounds.Width);
++    gdi_bounds.bottom = ceilf(bounds.Y + bounds.Height);
++    if (get_graphics_transform(graphics, WineCoordinateSpaceGdiDevice, CoordinateSpaceDevice, &transform) != Ok ||
++        GdipIsMatrixIdentity(&transform, &identity) != Ok || !identity)
++        return FALSE;
++    return get_region_rect(&graphics->clip->node, &gdi_bounds, rect, infinite);
++}
++
+ static GpStatus get_clip_hrgn(GpGraphics *graphics, HRGN *hrgn)
+ {
+     GpRegion *rgn;
+@@ -561,6 +581,39 @@
+     return ((DWORD)a << 24) | (r << 16) | (g << 8) | b;
+ }
+ 
++/* One pixel of alpha_blend_bmp_pixels into a 32-bit bitmap */
++static inline void blend_32bpp_pixel(PixelFormat format, CompositingMode comp_mode, PixelFormat fmt, DWORD *pixel,
++    ARGB src_color)
++{
++    if ((src_color >> 24) == 255)
++        *pixel = format == PixelFormat32bppRGB ? src_color & 0xffffff : src_color;
++    else if (comp_mode == CompositingModeSourceCopy)
++        *pixel = make_32bpp_pixel(format, (src_color & 0xff000000) ? src_color : 0);
++    else if (src_color & 0xff000000)
++    {
++        ARGB dst_color;
++
++        /* Opaque panels keep alpha 255. For straight-alpha inputs
++         * all three normalizations then have a constant divisor. */
++        if (!(fmt & PixelFormatPAlpha) &&
++            (format == PixelFormat32bppRGB || (*pixel >> 24) == 255))
++        {
++            DWORD a = src_color >> 24, inv = 255 - a, bg = *pixel;
++            DWORD red = (((bg >> 16) & 255) * inv + ((src_color >> 16) & 255) * a) / 255;
++            DWORD green = (((bg >> 8) & 255) * inv + ((src_color >> 8) & 255) * a) / 255;
++            DWORD blue = ((bg & 255) * inv + (src_color & 255) * a) / 255;
++            *pixel = (format == PixelFormat32bppRGB ? 0 : 0xff000000) | (red << 16) | (green << 8) | blue;
++            return;
++        }
++        dst_color = get_32bpp_pixel(format, *pixel);
++
++        if (fmt & PixelFormatPAlpha)
++            *pixel = make_32bpp_pixel(format, color_over_fgpremult(dst_color, src_color));
++        else
++            *pixel = make_32bpp_pixel(format, color_over(dst_color, src_color));
++    }
++}
++
+ /* Draw ARGB data to the given graphics object */
+ static GpStatus alpha_blend_bmp_pixels(GpGraphics *graphics, INT dst_x, INT dst_y,
+     const BYTE *src, INT src_width, INT src_height, INT src_stride, const PixelFormat fmt)
+@@ -584,25 +637,21 @@
+             const ARGB *src_row = (const ARGB *)(src + src_stride * y);
+             DWORD *dst_row = (DWORD *)(dst_bitmap->bits + dst_bitmap->stride * (y + dst_y));
+ 
+-            for (x = x0; x < x1; x++)
+-            {
+-                ARGB src_color = src_row[x];
+-                DWORD *pixel = &dst_row[x + dst_x];
++            INT first = x0, last = x1;
+ 
+-                if ((src_color >> 24) == 255)
+-                    *pixel = format == PixelFormat32bppRGB ? src_color & 0xffffff : src_color;
+-                else if (comp_mode == CompositingModeSourceCopy)
+-                    *pixel = make_32bpp_pixel(format, (src_color & 0xff000000) ? src_color : 0);
+-                else if (src_color & 0xff000000)
+-                {
+-                    ARGB dst_color = get_32bpp_pixel(format, *pixel);
+-
+-                    if (fmt & PixelFormatPAlpha)
+-                        *pixel = make_32bpp_pixel(format, color_over_fgpremult(dst_color, src_color));
+-                    else
+-                        *pixel = make_32bpp_pixel(format, color_over(dst_color, src_color));
+-                }
++            /* Transparent pixels change nothing: those at both ends of the row, which an interface's images have
++             * most, are left out four at a time. */
++            if (comp_mode != CompositingModeSourceCopy)
++            {
++                while (first + 4 <= last && !((src_row[first] | src_row[first + 1] | src_row[first + 2] |
++                                                src_row[first + 3]) & 0xff000000))
++                    first += 4;
++                while (last - 4 >= first && !((src_row[last - 1] | src_row[last - 2] | src_row[last - 3] |
++                                               src_row[last - 4]) & 0xff000000))
++                    last -= 4;
+             }
++            for (x = first; x < last; x++)
++                blend_32bpp_pixel(format, comp_mode, fmt, &dst_row[x + dst_x], src_row[x]);
+         }
+ 
+         return Ok;
+@@ -660,55 +709,213 @@
+     }
+ }
+ 
++/* Scratch surfaces for drawing pixels through GDI: a memory DC with a top-down 32-bit DIB section. Creating them,
++ * and the page faults of new memory, cost more than drawing an icon, and a panel of Adobe Premiere Pro paid them on
++ * each draw. Each caller borrows a private one at least as large as it needs, including during recursive drawing.
++ * GDI reads only the rectangle that it is given, so that a larger surface draws the same. Up to four stay, none of
++ * more than 16 MiB. */
++#define SCRATCH_KEEP 4
++#define SCRATCH_KEEP_PIXELS (4096 * 1024)
++struct scratch
++{
++    HDC dc;
++    HBITMAP bitmap;
++    BYTE *bits;
++    INT width, height;
++};
++
++static struct scratch scratches[SCRATCH_KEEP];
++static unsigned int scratch_count;
++static SRWLOCK scratch_lock = SRWLOCK_INIT;
++
++static inline LONGLONG scratch_pixels(const struct scratch *s)
++{
++    return (LONGLONG)s->width * s->height;
++}
++
++static void scratch_delete(struct scratch *s)
++{
++    if (s->dc) DeleteDC(s->dc);
++    if (s->bitmap) DeleteObject(s->bitmap);
++    s->dc = NULL;
++    s->bitmap = NULL;
++}
++
++static BOOL scratch_acquire(INT width, INT height, struct scratch *s)
++{
++    BITMAPINFO bmi = {{sizeof(BITMAPINFOHEADER)}};
++    unsigned int i, best = SCRATCH_KEEP;
++
++    if (width <= 0 || height <= 0 || width > INT_MAX / 4 / height)
++        return FALSE;
++    AcquireSRWLockExclusive(&scratch_lock);
++    for (i = 0; i < scratch_count; i++)
++        if (scratches[i].width >= width && scratches[i].height >= height &&
++            (best == SCRATCH_KEEP || scratch_pixels(&scratches[i]) < scratch_pixels(&scratches[best])))
++            best = i;
++    if (best < SCRATCH_KEEP)
++    {
++        *s = scratches[best];
++        scratches[best] = scratches[--scratch_count];
++    }
++    ReleaseSRWLockExclusive(&scratch_lock);
++    if (best < SCRATCH_KEEP)
++        return TRUE;
++
++    /* rounded up, so that the sizes nearby fit too */
++    s->width = max(512, (width + 63) & ~63);
++    s->height = max(64, (height + 15) & ~15);
++    if ((LONGLONG)s->width * s->height > INT_MAX / 4)
++    {
++        s->width = width;
++        s->height = height;
++    }
++    bmi.bmiHeader.biWidth = s->width;
++    bmi.bmiHeader.biHeight = -s->height;
++    bmi.bmiHeader.biPlanes = 1;
++    bmi.bmiHeader.biBitCount = 32;
++    bmi.bmiHeader.biCompression = BI_RGB;
++    s->bitmap = NULL;
++    s->bits = NULL;
++    if (!(s->dc = CreateCompatibleDC(NULL)))
++        return FALSE;
++    s->bitmap = CreateDIBSection(s->dc, &bmi, DIB_RGB_COLORS, (void **)&s->bits, NULL, 0);
++    if (!s->bitmap || !s->bits || !SelectObject(s->dc, s->bitmap))
++    {
++        scratch_delete(s);
++        return FALSE;
++    }
++    return TRUE;
++}
++
++static void scratch_release(struct scratch *s)
++{
++    unsigned int i, smallest = 0;
++
++    if (scratch_pixels(s) <= SCRATCH_KEEP_PIXELS)
++    {
++        AcquireSRWLockExclusive(&scratch_lock);
++        if (scratch_count < SCRATCH_KEEP)
++        {
++            scratches[scratch_count++] = *s;
++            s->dc = NULL;
++            s->bitmap = NULL;
++        }
++        else
++        {
++            /* keep the larger ones */
++            for (i = 1; i < scratch_count; i++)
++                if (scratch_pixels(&scratches[i]) < scratch_pixels(&scratches[smallest]))
++                    smallest = i;
++            if (scratch_pixels(&scratches[smallest]) < scratch_pixels(s))
++            {
++                struct scratch old = scratches[smallest];
++
++                scratches[smallest] = *s;
++                *s = old;
++            }
++        }
++        ReleaseSRWLockExclusive(&scratch_lock);
++    }
++    scratch_delete(s);
++}
++
+ static GpStatus alpha_blend_hdc_pixels(GpGraphics *graphics, INT dst_x, INT dst_y,
+     const BYTE *src, INT src_width, INT src_height, INT src_stride, PixelFormat fmt)
+ {
+-    HDC hdc;
+-    HBITMAP hbitmap;
+-    BITMAPINFOHEADER bih;
+-    BYTE *temp_bits;
++    struct scratch scratch;
++    INT stride, y;
+ 
+-    hdc = CreateCompatibleDC(0);
++    /* as a DIB section that could not be made */
++    if (!scratch_acquire(src_width, src_height, &scratch))
++        return Ok;
++    stride = 4 * scratch.width;
+ 
+-    bih.biSize = sizeof(BITMAPINFOHEADER);
+-    bih.biWidth = src_width;
+-    bih.biHeight = -src_height;
+-    bih.biPlanes = 1;
+-    bih.biBitCount = 32;
+-    bih.biCompression = BI_RGB;
+-    bih.biSizeImage = 0;
+-    bih.biXPelsPerMeter = 0;
+-    bih.biYPelsPerMeter = 0;
+-    bih.biClrUsed = 0;
+-    bih.biClrImportant = 0;
+-
+-    hbitmap = CreateDIBSection(hdc, (BITMAPINFO*)&bih, DIB_RGB_COLORS,
+-        (void**)&temp_bits, NULL, 0);
+-
+-    if(!hbitmap || !temp_bits)
+-        goto done;
+-
+-    if (graphics->hdc &&
+-         GetDeviceCaps(graphics->hdc, TECHNOLOGY) == DT_RASPRINTER &&
+-         GetDeviceCaps(graphics->hdc, SHADEBLENDCAPS) == SB_NONE)
+-        blend_32bppARGB(src_width, src_height, temp_bits,
+-                        4 * src_width, src, src_stride);
++    if (graphics->hdc && GetDeviceCaps(graphics->hdc, TECHNOLOGY) == DT_RASPRINTER &&
++        GetDeviceCaps(graphics->hdc, SHADEBLENDCAPS) == SB_NONE)
++        blend_32bppARGB(src_width, src_height, scratch.bits, stride, src, src_stride);
+     else if (fmt & PixelFormatPAlpha)
+-        memcpy(temp_bits, src, src_width * src_height * 4);
++        for (y = 0; y < src_height; ++y)
++            memcpy(scratch.bits + y * stride, src + y * src_stride, src_width * 4);
+     else
+-        convert_32bppARGB_to_32bppPARGB(src_width, src_height, temp_bits,
+-                                        4 * src_width, src, src_stride);
++        convert_32bppARGB_to_32bppPARGB(src_width, src_height, scratch.bits, stride, src, src_stride);
+ 
+-    SelectObject(hdc, hbitmap);
+     gdi_alpha_blend(graphics, dst_x, dst_y, src_width, src_height,
+-                    hdc, 0, 0, src_width, src_height);
++                    scratch.dc, 0, 0, src_width, src_height);
+ 
+-    DeleteObject(hbitmap);
++    scratch_release(&scratch);
++    return Ok;
++}
+ 
+-done:
+-    DeleteDC(hdc);
++/* A display DC of 32-bit pixels with the usual masks, without mirroring: a window's, or a memory DC's with such a
++ * bitmap. AlphaBlend leaves its pixels as they are under a source pixel of 0, and copies one of alpha 255. */
++static BOOL is_8888_dc(HDC hdc)
++{
++    DWORD type = GetObjectType(hdc);
++    DIBSECTION dib;
++    HGDIOBJ bitmap;
++    INT size;
+ 
+-    return Ok;
++    if ((type != OBJ_DC && type != OBJ_MEMDC) || GetLayout(hdc) ||
++        GetDeviceCaps(hdc, TECHNOLOGY) != DT_RASDISPLAY || GetDeviceCaps(hdc, BITSPIXEL) != 32)
++        return FALSE;
++    if (type == OBJ_DC)
++        return TRUE;
++    if (!(bitmap = GetCurrentObject(hdc, OBJ_BITMAP)))
++        return FALSE;
++    size = GetObjectW(bitmap, sizeof(dib), &dib);
++    if (size == sizeof(dib))
++        return dib.dsBm.bmBitsPixel == 32 && (dib.dsBmih.biCompression == BI_RGB ||
++               (dib.dsBmih.biCompression == BI_BITFIELDS && dib.dsBitfields[0] == 0xff0000 &&
++                dib.dsBitfields[1] == 0xff00 && dib.dsBitfields[2] == 0xff));
++    return size == sizeof(BITMAP) && dib.dsBm.bmBitsPixel == 32;
++}
++
++/* Whether the rows of two bitmaps share memory, as bitmaps made on the same buffer do */
++static BOOL bitmaps_overlap(const GpBitmap *a, const GpBitmap *b)
++{
++    INT a_last = a->stride * (a->height - 1), b_last = b->stride * (b->height - 1);
++    const BYTE *a_begin = a->bits + min(a_last, 0), *a_end = a->bits + max(a_last, 0) + abs(a->stride);
++    const BYTE *b_begin = b->bits + min(b_last, 0), *b_end = b->bits + max(b_last, 0) + abs(b->stride);
++
++    return a_begin < b_end && b_begin < a_end;
++}
++
++/* The rectangle of the premultiplied pixels that are not 0, empty when all are; TRUE when all in it are opaque */
++static BOOL find_pargb_part(const BYTE *bits, INT stride, INT width, INT height, RECT *part)
++{
++    INT x, y, left = width, right = 0, top = -1, bottom = 0;
++    DWORD all = ~0u;
++
++    for (y = 0; y < height; y++)
++    {
++        const DWORD *row = (const DWORD *)(bits + y * stride);
++        INT first = 0, last = width;
++
++        /* four pixels at a time where they are 0 */
++        while (first + 4 <= width && !(row[first] | row[first + 1] | row[first + 2] | row[first + 3])) first += 4;
++        while (first < width && !row[first]) first++;
++        if (first == width) continue;
++        while (last - 4 > first && !(row[last - 1] | row[last - 2] | row[last - 3] | row[last - 4])) last -= 4;
++        while (!row[last - 1]) last--;
++        if (top < 0) top = y;
++        bottom = y + 1;
++        if (first < left) left = first;
++        if (last > right) right = last;
++    }
++    if (top < 0)
++    {
++        SetRectEmpty(part);
++        return FALSE;
++    }
++    SetRect(part, left, top, right, bottom);
++    for (y = top; y < bottom && all >= 0xff000000; y++)
++    {
++        const DWORD *row = (const DWORD *)(bits + y * stride);
++
++        for (x = left; x < right; x++) all &= row[x];
++    }
++    return all >= 0xff000000;
+ }
+ 
+ static GpStatus alpha_blend_pixels_hrgn(GpGraphics *graphics, INT dst_x, INT dst_y,
+@@ -724,6 +931,24 @@
+         RECT *rects;
+         HRGN hrgn, visible_rgn;
+ 
++        /* A clip that is one rectangle at most needs no GDI region: the area to blend is the one that GetRgnBox
++         * gives below. The bitmap loops clip to the bitmap edges themselves. */
++        if (!hregion && src_width > 0 && src_height > 0)
++        {
++            RECT clip, box;
++            BOOL infinite = !graphics->gdi_clip && graphics->clip->node.type == RegionDataInfiniteRect;
++
++            if (infinite || get_clip_rect(graphics, &clip, &infinite))
++            {
++                SetRect(&box, dst_x, dst_y, dst_x + src_width, dst_y + src_height);
++                if (!infinite && !IntersectRect(&box, &box, &clip))
++                    return Ok;
++                return alpha_blend_bmp_pixels(graphics, box.left, box.top,
++                    src + (box.left - dst_x) * 4 + (box.top - dst_y) * src_stride,
++                    box.right - box.left, box.bottom - box.top, src_stride, fmt);
++            }
++        }
++
+         hrgn = CreateRectRgn(dst_x, dst_y, dst_x + src_width, dst_y + src_height);
+         if (!hrgn)
+             return OutOfMemory;
+@@ -1215,6 +1440,69 @@
+     rect->Height = bottom - top + 1;
+ }
+ 
++/* With clamping, the pixels of the source that the pixels of dst_area sample: around the points that the drawing loop
++ * of GdipDrawImagePointsRect computes for them, within two pixels whatever the interpolation, the error of its float
++ * sums added. A program that shows a part of a large image, as the thumbnails of Adobe Premiere Pro that a panel cuts,
++ * then has only that part converted, not the whole image. */
++static void shrink_sample_area(const GpPointF *ptf, REAL srcx, REAL srcy, REAL srcwidth, REAL srcheight,
++    const RECT *dst_area, PixelFormat format, GpRect *src_area)
++{
++    GpMatrix dst_to_src;
++    REAL m11, m12, m21, m22, mdx, mdy;
++    double x, y, min_x = 0.0, max_x = 0.0, min_y = 0.0, max_y = 0.0, big, margin;
++    double left, top, right, bottom;
++    int i;
++
++    /* as the drawing loop computes it */
++    m11 = (ptf[1].X - ptf[0].X) / srcwidth;
++    m12 = (ptf[1].Y - ptf[0].Y) / srcwidth;
++    m21 = (ptf[2].X - ptf[0].X) / srcheight;
++    m22 = (ptf[2].Y - ptf[0].Y) / srcheight;
++    mdx = ptf[0].X - m11 * srcx - m21 * srcy;
++    mdy = ptf[0].Y - m12 * srcx - m22 * srcy;
++    GdipSetMatrixElements(&dst_to_src, m11, m12, m21, m22, mdx, mdy);
++    if (GdipInvertMatrix(&dst_to_src) != Ok)
++        return;
++
++    for (i = 0; i < 4; i++)
++    {
++        INT dx = (i & 1) ? dst_area->right - 1 : dst_area->left, dy = (i & 2) ? dst_area->bottom - 1 : dst_area->top;
++
++        x = dst_to_src.matrix[4] + dx * (double)dst_to_src.matrix[0] + dy * (double)dst_to_src.matrix[2];
++        y = dst_to_src.matrix[5] + dx * (double)dst_to_src.matrix[1] + dy * (double)dst_to_src.matrix[3];
++        if (!i || x < min_x) min_x = x;
++        if (!i || x > max_x) max_x = x;
++        if (!i || y < min_y) min_y = y;
++        if (!i || y > max_y) max_y = y;
++    }
++    if (!(min_x == min_x && max_x == max_x && min_y == min_y && max_y == max_y))
++        return;
++    /* a float sum is off by half a unit in the last place at most for each step, of a row and of a column, here 2^-24
++     * of the largest value; four times that */
++    big = max(max(fabs(min_x), fabs(max_x)), max(fabs(min_y), fabs(max_y)));
++    margin = 2.0 + 4.0 * ((double)(dst_area->right - dst_area->left) + (dst_area->bottom - dst_area->top) + 2.0) *
++             (big + 1.0) / 16777216.0;
++
++    left = max(floor(min_x - margin), (double)src_area->X);
++    top = max(floor(min_y - margin), (double)src_area->Y);
++    right = min(ceil(max_x + margin) + 1.0, (double)src_area->X + src_area->Width);
++    bottom = min(ceil(max_y + margin) + 1.0, (double)src_area->Y + src_area->Height);
++    /* GdipBitmapLockBits copies the rows of a format of less than 8 bits per pixel from the byte that holds their
++     * first pixel, from its first bit: the first pixel keeps its place in that byte, to give the same pixels. */
++    if (PIXELFORMATBPP(format) < 8)
++    {
++        INT per_byte = 8 / PIXELFORMATBPP(format);
++
++        left = src_area->X + floor((left - src_area->X) / per_byte) * per_byte;
++    }
++    if (left >= right || top >= bottom)
++        return;
++    src_area->X = left;
++    src_area->Y = top;
++    src_area->Width = right - left;
++    src_area->Height = bottom - top;
++}
++
+ static ARGB sample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT width,
+     UINT height, INT x, INT y, GDIPCONST GpImageAttributes *attributes)
+ {
+@@ -2806,6 +3094,7 @@
+ 
+ void free_font_dcs(void)
+ {
++    while (scratch_count) scratch_delete(&scratches[--scratch_count]);
+     while (font_dc_count) destroy_font_dc(&font_dcs[--font_dc_count]);
+ }
+ 
+@@ -3646,7 +3935,7 @@
+             GpRectF graphics_bounds;
+             GpRect src_area;
+             int i, x, y, src_stride, dst_stride, dst_width, dst_height;
+-            LPBYTE src_data, dst_data, dst_dyn_data=NULL;
++            LPBYTE src_data, src_copy, dst_data, dst_dyn_data=NULL;
+             BitmapData lockeddata;
+             InterpolationMode interpolation = graphics->interpolation;
+             PixelOffsetMode offset_mode = graphics->pixeloffset;
+@@ -3681,6 +3970,8 @@
+             {
+                 get_bitmap_sample_size(interpolation, imageAttributes->wrap,
+                     bitmap, srcx, srcy, srcwidth, srcheight, &src_area);
++                if (imageAttributes->wrap == WrapModeClamp)
++                    shrink_sample_area(ptf, srcx, srcy, srcwidth, srcheight, &dst_area, bitmap->format, &src_area);
+             }
+             else
+             {
+@@ -3697,7 +3988,34 @@
+                 src_area.Width > INT_MAX / src_area.Height)
+                 return InvalidParameter;
+ 
+-            src_data = calloc(src_area.Width * src_area.Height, sizeof(ARGB));
++            /* Premultiplied pixels drawn as they are need no copy: the bits of the bitmap are read in place, unless
++             * they are locked, or are those that are drawn on. */
++            src_copy = NULL;
++            if (!do_resampling && bitmap->format == PixelFormat32bppPARGB && imageAttributes == &defaultImageAttributes &&
++                bitmap->bits && src_area.X >= 0 && src_area.Y >= 0 &&
++                src_area.X + src_area.Width <= bitmap->width && src_area.Y + src_area.Height <= bitmap->height &&
++                (!graphics->image || (graphics->image->type == ImageTypeBitmap && ((GpBitmap *)graphics->image)->bits &&
++                                      !bitmaps_overlap(bitmap, (GpBitmap *)graphics->image))) &&
++                image_lock(&bitmap->image))
++            {
++                BOOL locked = bitmap->lockmode != 0;
++
++                image_unlock(&bitmap->image);
++                if (!locked)
++                {
++                    src_data = bitmap->bits + bitmap->stride * src_area.Y + sizeof(ARGB) * src_area.X;
++                    src_stride = bitmap->stride;
++                    lockeddata.PixelFormat = PixelFormat32bppPARGB;
++                }
++                else
++                    src_data = NULL;
++            }
++            else
++                src_data = NULL;
++
++            if (!src_data)
++            {
++            src_data = src_copy = calloc(src_area.Width * src_area.Height, sizeof(ARGB));
+             if (!src_data)
+                 return OutOfMemory;
+             src_stride = sizeof(ARGB) * src_area.Width;
+@@ -3722,13 +4040,14 @@
+ 
+             if (stat != Ok)
+             {
+-                free(src_data);
++                free(src_copy);
+                 return stat;
+             }
+ 
+             apply_image_attributes(imageAttributes, src_data,
+                 src_area.Width, src_area.Height,
+                 src_stride, ColorAdjustTypeBitmap, lockeddata.PixelFormat);
++            }
+ 
+             if (do_resampling)
+             {
+@@ -3750,7 +4069,7 @@
+                 stat = GdipInvertMatrix(&dst_to_src);
+                 if (stat != Ok)
+                 {
+-                    free(src_data);
++                    free(src_copy);
+                     return stat;
+                 }
+ 
+@@ -3766,13 +4085,13 @@
+                 if (dst_width <= 0 || dst_height <= 0 ||
+                     dst_width > INT_MAX / dst_height)
+                 {
+-                    free(src_data);
++                    free(src_copy);
+                     return InvalidParameter;
+                 }
+                 dst_data = dst_dyn_data = calloc(dst_width * dst_height, sizeof(ARGB));
+                 if (!dst_data)
+                 {
+-                    free(src_data);
++                    free(src_copy);
+                     return OutOfMemory;
+                 }
+                 dst_color = (ARGB*)(dst_data);
+@@ -3818,7 +4137,7 @@
+ 
+             gdi_transform_release(graphics);
+ 
+-            free(src_data);
++            free(src_copy);
+ 
+             free(dst_dyn_data);
+ 
+@@ -3826,16 +4145,20 @@
+         }
+         else
+         {
+-            HDC src_hdc, dst_hdc;
+-            HBITMAP hbitmap, old_hbm=NULL;
++            HDC src_hdc = NULL, dst_hdc;
++            HBITMAP hbitmap = NULL, old_hbm=NULL;
+             HRGN hrgn;
+             INT save_state;
+             BITMAPINFOHEADER bih;
+             BYTE *temp_bits;
+             PixelFormat dst_format;
+             INT dib_stride;
+-
+-            src_hdc = CreateCompatibleDC(0);
++            struct scratch scratch = {0};
++            INT src_x = srcx, src_y = srcy, src_width = srcwidth, src_height = srcheight;
++            INT dst_width = pti[1].x - pti[0].x, dst_height = pti[2].y - pti[0].y;
++            INT bpp = PIXELFORMATBPP(bitmap->format), y;
++            BOOL has_part = FALSE, opaque = FALSE, skip = FALSE;
++            RECT part;
+ 
+             if (bitmap->format == PixelFormat16bppRGB555 ||
+                 bitmap->format == PixelFormat24bppRGB)
+@@ -3845,6 +4168,52 @@
+             else
+                 dst_format = PixelFormat32bppRGB;
+ 
++            gdi_dc_acquire(graphics, &dst_hdc);
++
++            /* GDI reads only the source rectangle of a draw that it does not stretch: that part alone is converted,
++             * into a scratch surface. Premultiplied pixels drawn on a DC of 32 bits are looked at first: only the
++             * rectangle of those that are not transparent (0) is converted and blended, nothing when all are, and it
++             * is copied when all its pixels are opaque, which is the same and much quicker. */
++            SetRect(&part, 0, 0, src_width, src_height);
++            if (PIXELFORMATBPP(dst_format) == 32 && bpp >= 8 && !(bpp % 8) && bitmap->bits &&
++                src_width > 0 && src_height > 0 && dst_width == src_width && dst_height == src_height)
++            {
++                const BYTE *src_bits = bitmap->bits + bitmap->stride * src_y + bpp / 8 * src_x;
++                INT part_width, part_height;
++
++                if (bitmap->format == PixelFormat32bppPARGB && dst_format == PixelFormat32bppPARGB &&
++                    (LONGLONG)src_width * src_height >= 2048 && graphics->compmode != CompositingModeSourceCopy &&
++                    is_8888_dc(dst_hdc))
++                {
++                    opaque = find_pargb_part(src_bits, bitmap->stride, src_width, src_height, &part);
++                    has_part = TRUE;
++                }
++                part_width = part.right - part.left;
++                part_height = part.bottom - part.top;
++                if (IsRectEmpty(&part))
++                    skip = TRUE;
++                else if (scratch_acquire(part_width, part_height, &scratch))
++                {
++                    if (convert_pixels(part_width, part_height, 4 * scratch.width, scratch.bits, dst_format,
++                            bitmap->image.palette, bitmap->stride,
++                            src_bits + bitmap->stride * part.top + bpp / 8 * part.left, bitmap->format,
++                            bitmap->image.palette) != Ok)
++                        /* black, as a new DIB section */
++                        for (y = 0; y < part_height; y++)
++                            memset(scratch.bits + 4 * scratch.width * y, 0, 4 * part_width);
++                    src_hdc = scratch.dc;
++                }
++                else
++                {
++                    has_part = opaque = FALSE;
++                    SetRect(&part, 0, 0, src_width, src_height);
++                }
++            }
++
++            if (!skip && !scratch.dc)
++            {
++            src_hdc = CreateCompatibleDC(0);
++
+             bih.biSize = sizeof(BITMAPINFOHEADER);
+             bih.biWidth = bitmap->width;
+             bih.biHeight = -bitmap->height;
+@@ -3868,9 +4237,11 @@
+                 bitmap->image.palette);
+ 
+             old_hbm = SelectObject(src_hdc, hbitmap);
++            }
+ 
+-            gdi_dc_acquire(graphics, &dst_hdc);
+-
++            /* nothing to draw when all pixels are transparent */
++            if (!skip)
++            {
+             save_state = SaveDC(dst_hdc);
+ 
+             stat = get_clip_hrgn(graphics, &hrgn);
+@@ -3883,26 +4254,42 @@
+ 
+             gdi_transform_acquire_saved(graphics, dst_hdc);
+ 
+-            if (bitmap->image.flags & ImageFlagsHasAlpha)
++            if (scratch.dc)
++            {
++                INT left = pti[0].x + part.left, top = pti[0].y + part.top;
++                INT width = part.right - part.left, height = part.bottom - part.top;
++
++                if (has_part ? opaque : !(bitmap->image.flags & ImageFlagsHasAlpha))
++                    StretchBlt(dst_hdc, left, top, width, height, src_hdc, 0, 0, width, height, SRCCOPY);
++                else
++                    gdi_alpha_blend(graphics, left, top, width, height, src_hdc, 0, 0, width, height);
++            }
++            else if (bitmap->image.flags & ImageFlagsHasAlpha)
+             {
+-                gdi_alpha_blend(graphics, pti[0].x, pti[0].y, pti[1].x - pti[0].x, pti[2].y - pti[0].y,
+-                                src_hdc, srcx, srcy, srcwidth, srcheight);
++                gdi_alpha_blend(graphics, pti[0].x, pti[0].y, dst_width, dst_height,
++                                src_hdc, src_x, src_y, src_width, src_height);
+             }
+             else
+             {
+-                StretchBlt(dst_hdc, pti[0].x, pti[0].y, pti[1].x-pti[0].x, pti[2].y-pti[0].y,
+-                    src_hdc, srcx, srcy, srcwidth, srcheight, SRCCOPY);
++                StretchBlt(dst_hdc, pti[0].x, pti[0].y, dst_width, dst_height,
++                    src_hdc, src_x, src_y, src_width, src_height, SRCCOPY);
+             }
+ 
+             gdi_transform_release_saved(graphics);
+ 
+             RestoreDC(dst_hdc, save_state);
++            }
+ 
+             gdi_dc_release(graphics, dst_hdc);
+ 
+-            SelectObject(src_hdc, old_hbm);
+-            DeleteDC(src_hdc);
+-            DeleteObject(hbitmap);
++            if (scratch.dc)
++                scratch_release(&scratch);
++            else if (src_hdc)
++            {
++                SelectObject(src_hdc, old_hbm);
++                DeleteDC(src_hdc);
++                DeleteObject(hbitmap);
++            }
+         }
+     }
+     else if (image->type == ImageTypeMetafile && ((GpMetafile*)image)->hemf)
+@@ -6620,7 +7007,8 @@
+ 
+     if (stringFormat->line_align != StringAlignmentNear)
+     {
+-        RectF bounds, in_rect = *layoutRect;
++        /* GdipMeasureString leaves the bounds as they are when the rectangle is too narrow for the margins */
++        RectF bounds = {0}, in_rect = *layoutRect;
+         in_rect.Height = 0.0f; /* avoid height clipping */
+         GdipMeasureString(graphics, string, length, font, &in_rect, stringFormat, &bounds, NULL, NULL);
+ 
+@@ -6981,7 +7369,8 @@
+         /* Should be no need to explicitly test for StringAlignmentNear as
+          * that is default behavior if no alignment is passed. */
+         if(format->line_align != StringAlignmentNear){
+-            RectF bounds, in_rect = *rect;
++            /* GdipMeasureString leaves the bounds as they are when the rectangle is too narrow for the margins */
++            RectF bounds = {0}, in_rect = *rect;
+             in_rect.Height = 0.0; /* avoid height clipping */
+             GdipMeasureString(graphics, string, length, font, &in_rect, format, &bounds, 0, 0);
+ 
+@@ -8891,24 +9280,36 @@
+     pixel_area.Height = max_y - min_y;
+     pixel_data_stride = pixel_area.Width * 4;
+ 
+-    stat = brush_fill_pixels(graphics, (GpBrush*)brush, (DWORD*)pixel_data, &pixel_area, pixel_area.Width);
+-    if (stat != Ok)
++    if (brush->bt == BrushTypeSolidColor)
+     {
+-        free(text_mask);
+-        free(pixel_data);
+-        return stat;
++        /* Fuse the brush fill and mask pass. The coverage range is 0..64. */
++        DWORD color = ((const GpSolidFill *)brush)->color;
++        DWORD *out = (DWORD *)pixel_data;
++        size_t i, count = (size_t)pixel_area.Width * pixel_area.Height;
++        for (i = 0; i < count; ++i)
++            out[i] = (color & 0xffffff) | (((color >> 24) * text_mask[i] >> 6) << 24);
+     }
+-
+-    /* multiply the brush data by the mask */
+-    for (y=0; y<pixel_area.Height; y++)
++    else
+     {
+-        BYTE *text_val = text_mask + text_mask_stride * y;
+-        BYTE *pixel_val = pixel_data + pixel_data_stride * y + 3;
+-        for (x=0; x<pixel_area.Width; x++)
+-        {
+-            *pixel_val = (*pixel_val) * (*text_val) / 64;
+-            text_val++;
+-            pixel_val+=4;
++        stat = brush_fill_pixels(graphics, (GpBrush*)brush, (DWORD*)pixel_data, &pixel_area, pixel_area.Width);
++        if (stat != Ok)
++        {
++            free(text_mask);
++            free(pixel_data);
++            return stat;
++        }
++
++        /* multiply the brush data by the mask */
++        for (y=0; y<pixel_area.Height; y++)
++        {
++            BYTE *text_val = text_mask + text_mask_stride * y;
++            BYTE *pixel_val = pixel_data + pixel_data_stride * y + 3;
++            for (x=0; x<pixel_area.Width; x++)
++            {
++                *pixel_val = (*pixel_val) * (*text_val) / 64;
++                text_val++;
++                pixel_val+=4;
++            }
+         }
+     }
+ 
+--- a/dlls/gdiplus/region.c
++++ b/dlls/gdiplus/region.c
+@@ -1650,6 +1650,22 @@
+     }
+ }
+ 
++/* The region that get_region_hrgn makes of an element, without making it, when that is a rectangle at most: *rect
++ * (empty for an empty region), and *infinite for an infinite one (a NULL HRGN). Returns FALSE for other elements. */
++BOOL get_region_rect(const region_element *element, const RECT *bounds, RECT *rect, BOOL *infinite)
++{
++    struct rect_region rgn;
++
++    if (!get_rect_region(element, bounds, &rgn))
++        return FALSE;
++    *infinite = rgn.type == RECT_REGION_INFINITE;
++    if (rgn.type == RECT_REGION_RECT)
++        *rect = rgn.rect;
++    else
++        SetRectEmpty(rect);
++    return TRUE;
++}
++
+ /* The last gdi32 regions that get_region_hrgn made of paths, by the element and bounds they were made of. Adobe
+  * Premiere Pro clips to paths of a few rectangles and asks GdipIsVisibleRect before most things it draws: making
+  * the same region again each time took a tenth of its interface thread. */

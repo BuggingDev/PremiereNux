@@ -12,9 +12,9 @@ Wine (https://www.winehq.org), LGPL-2.1-or-later:
   wine-speed/gdiplus.dll, winmm.dll and winepulse.so are Wine 11.17's dlls/gdiplus, dlls/winmm and
   dlls/winepulse.drv (Copyright (C) the Wine project) with wine-staging's patches in wine-speed/staging/ (by Dmitry
   Timoshkov, Sebastian Lackner, Michael Müller and Mohamad Al-Jaf) and the patches of wine-speed/ (gdiplus-fast,
-  gdiplus-text, winmm-clock and winepulse-clock); wine-speed/check/gdipcheck.c copies parts of gdiplus. The source is
-  the Wine 11.17 tarball that wine-speed/build.sh downloads (checked by SHA-256) and the patches in wine-speed/;
-  build.sh rebuilds the three files (LICENSE-LGPL-2.1.txt).
+  gdiplus-text, gdiplus-flush, gdiplus-draw, winmm-clock and winepulse-clock); wine-speed/check/gdipcheck.c copies
+  parts of gdiplus. The source is the Wine 11.17 tarball that wine-speed/build.sh downloads (checked by SHA-256) and
+  the patches in wine-speed/; build.sh rebuilds the three files (LICENSE-LGPL-2.1.txt).
 
 Downloaded at install time (checked by SHA-256, not part of this repository):
   Wine TkG staging builds by Kron4ek (https://github.com/Kron4ek/Wine-Builds), Wine: LGPL-2.1-or-later

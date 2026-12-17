@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
- * Checks gdiplus-fast.patch: the functions it changes are copied out of the original and the patched Wine 11.17
- * sources (extracted.h, made by extract.py; tests/wine_speed.sh does it all) and run side by side on the same random
- * input. Parts of Wine 11.17's gdiplus are copied here as stand-ins (GdipBitmapGetPixel, GdipBitmapSetPixel).
+ * Checks gdiplus-fast.patch, and the blend into bitmaps that gdiplus-text.patch and gdiplus-draw.patch change: the
+ * functions are copied out of the original and the patched Wine 11.17 sources (extracted.h, made by extract.py;
+ * tests/wine_speed.sh does it all) and run side by side on the same random input. Parts of Wine 11.17's gdiplus are
+ * copied here as stand-ins (GdipBitmapGetPixel, GdipBitmapSetPixel).
  *   gdipcheck [REGIONS [PIXEL_ROUNDS [TIMING [RECTANGLES]]]]      (exit status 0 when every result matches) */
 #include <assert.h>
 #include <math.h>
@@ -510,11 +511,16 @@ static int check_pixels(int rounds)
 
         if (format == PixelFormat24bppRGB) ba.stride = bb.stride = BW * 3;
         for (i = 0; i < BW * 4 * BH; i++) a[i] = rnd();
+        /* opaque destinations, as an interface's panels are */
+        if ((r / 48) % 2 && format != PixelFormat24bppRGB)
+            for (i = 0; i < BW * BH; i++) a[4 * i + 3] = 255;
         memcpy(b, a, BW * 4 * BH);
         for (i = 0; i < 64 * 64; i++)
         {
-            /* fully transparent, opaque and partly transparent sources, premultiplied ones valid for PARGB */
-            uint32_t c = rnd(), al = (rnd() % 3 == 0) ? 0 : (rnd() % 3 == 0) ? 255 : (c >> 24);
+            /* fully transparent, opaque and partly transparent sources, premultiplied ones valid for PARGB; every
+             * third group of rounds mostly transparent, in runs */
+            uint32_t c = rnd(), al = ((r / 16) % 3 == 1 && (i / 5 + r) % 7) ? 0 :
+                                     (rnd() % 3 == 0) ? 0 : (rnd() % 3 == 0) ? 255 : (c >> 24);
             if (fmt == PixelFormat32bppPARGB)
             {
                 uint32_t rr = ((c >> 16) & 0xff) * al / 255, gg = ((c >> 8) & 0xff) * al / 255, bb2 = (c & 0xff) * al / 255;

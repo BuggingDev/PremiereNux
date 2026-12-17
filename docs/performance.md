@@ -69,6 +69,45 @@ scroll waited for it. For that, `wine-speed/` changes two things in the runner (
   `wine-speed/check/gdipdiff.sh` checks the text patch too: its text part measures and draws labels of 31 to 129
   characters in two sizes in turn, then in 18 other sizes and in the first two again, and compares every result and
   pixel with the runner's own DLL; `tests/wine_speed.sh` runs the changed blend function next to the original one.
+
+  `wine-speed/gdiplus-draw.patch` does the same for images, which Premiere draws its panels, buttons, tracks and the
+  thumbnails of clips with:
+  - an image that GDI draws on a DC (a window, or a memory DC as Premiere's panels have) is converted only where it is
+    drawn, into one of four kept scratch surfaces, in place of a new DIB section the size of the whole image for each
+    draw;
+  - of a premultiplied image on a 32-bit display DC, only the rectangle of the pixels that are not transparent is
+    converted and drawn, nothing when all are transparent, and that rectangle is copied when all its pixels are opaque
+    (AlphaBlend gives the same pixels there);
+  - an image that gdiplus draws itself (on a bitmap, or scaled) is read in place when its pixels are drawn as they are,
+    and a scaled one converts only the part that it shows, where a thumbnail cut out of a 640x360 frame converted the
+    whole frame;
+  - transparent pixels at the ends of each row are skipped, and a clip that is one rectangle needs no GDI region.
+
+  One fix: with a line alignment other than near, `GdipMeasureCharacterRanges` and `GdipDrawString` placed the lines
+  by a height that came from the stack when the layout rectangle was too narrow for its margins; it is 0 now.
+
+  `gdipbench.sh` times images too, with the sizes and the share of transparent pixels of Premiere's own: an opaque
+  panel of 961x117, a mostly transparent strip of 902x58 and an empty one, and an icon of 42x24 on a memory DC with a
+  bitmap of the screen's format, as on a window; a mostly transparent strip of 961x35 on a 32-bit bitmap; a 640x360
+  thumbnail drawn smaller into a cell that shows a part of it. Median of 5 runs, every DLL drawing the same pixels:
+
+  | Microseconds per draw | runner's own gdiplus | with gdiplus-fast and gdiplus-text | and gdiplus-draw.patch |
+  |---|---|---|---|
+  | Opaque panel, 961x117 | 404 | 423 | 41.5 |
+  | Mostly transparent strip, 902x58 | 191 | 199 | 70.5 |
+  | Transparent strip, 902x58 | 190 | 202 | 8.4 |
+  | Icon, 42x24 | 13.3 | 13.5 | 5.8 |
+  | Strip on a bitmap, 961x35 | 66.9 | 41.1 | 20.3 |
+  | Thumbnail, 640x360 drawn smaller | 379 | 366 | 72.7 |
+
+  `GdipDrawString` on a memory DC with a DIB section went from 17.7 to 11.2 µs too: its pixels reach the DC through a
+  kept scratch surface. In Premiere Pro 2027, the same 20 s of playing with L and J, stepping with the arrow keys and
+  jumping with Home and End drew about 20000 images; with gdiplus-fast and gdiplus-text they took 704 and 709 ms of the
+  interface thread (two runs), with gdiplus-draw.patch 243 and 247 ms. The 961x117 panel on the window took 107 to
+  112 µs in place of 293 to 311, the 902x58 strips 29 in place of 105, the 961x35 strip on a bitmap 23 in place of 46
+  to 54, and the timeline's thumbnails 112 to 125 in place of 382 to 462. A screenshot of Premiere after the same
+  steps is equal to the pixel; in some runs the frame in the program monitor and the thumbnail of a clip on the
+  timeline were not, and those differ between two runs with the new DLL as well.
 - **win32u.so** keeps 64 unused fonts in place of 10 (`scripts/font_cache.py`). Premiere's interface uses 16 sizes and
   widths of Tahoma at a time, so with 10 Wine freed fonts and loaded them again more than 2000 times a second during
   playback. Each load opened the font file in FreeType and ran its hinting program.

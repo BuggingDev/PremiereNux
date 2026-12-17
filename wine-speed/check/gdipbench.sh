@@ -1,9 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# Times text with several gdiplus.dll builds under Wine: runs gdipbench.exe (gdipbench.c, built by ../build.sh with
-# BENCH_EXE=...) RUNS times with each DLL in turn, and prints the median microseconds per call of each. Every DLL must
-# draw the same pixels (the hash that gdipbench.exe prints). As gdipdiff.sh does, it puts each DLL into the system32
-# folder of a new Wine prefix in TMPDIR, without changing the runner, and uses Wine's null display driver.
+# Times text and images with several gdiplus.dll builds under Wine: runs gdipbench.exe (gdipbench.c, built by
+# ../build.sh with BENCH_EXE=...) RUNS times with each DLL in turn, and prints the median microseconds per call of each.
+# Every DLL must draw the same pixels (the hash that gdipbench.exe prints). As gdipdiff.sh does, it puts each DLL into
+# the system32 folder of a new Wine prefix in TMPDIR, without changing the runner, and uses Wine's null display driver.
+# The wine server stops after each run: one that stays keeps the image of the DLL it mapped first.
 #   gdipbench.sh GDIPBENCH_EXE RUNNER_DIR DLL [DLL...]     (RUNS=5 runs of ROUNDS=200 rounds each)
 # Exit status 0 when every DLL ran and drew the same. Needs python3.
 set -eu
@@ -35,8 +36,6 @@ WINEDLLOVERRIDES="mscoree,mshtml=" wine reg add 'HKCU\Software\Wine\Drivers' /v 
 sys32="$t/pfx/drive_c/windows/system32"
 [ -d "$sys32" ] || { echo "gdipbench: FAILED: no Wine prefix was made" >&2; exit 1; }
 cp "$EXE" "$t/pfx/drive_c/gdipbench.exe"
-# one wineserver for all runs, so that no run times its start
-"$RUNNER/bin/wineserver" -p
 
 # a copy without the mark of Wine's own DLLs, which Wine loads from system32 as a Windows DLL (gdiplus=n)
 place() { # DLL
@@ -62,20 +61,30 @@ for run in $(seq "$RUNS"); do
             exit 1
         fi
         printf '%s %s %s\n' "$n" "$run" "$(tr -d '\r' < "$t/out")" >> "$t/results"
+        "$RUNNER/bin/wineserver" -k 2> /dev/null || true
+        "$RUNNER/bin/wineserver" -w
     done
 done
 python3 -I - "$t/results" "$@" << 'PY'
 import statistics, sys
 names = sys.argv[2:]
+text = ('measure', 'draw_bitmap', 'draw_hdc')
+images = ('panel', 'sparse', 'empty', 'icon', 'strip', 'thumb')
 runs, hashes = {}, set()
 for line in open(sys.argv[1]):
     f = line.split()
-    runs.setdefault(int(f[0]), []).append((float(f[3]), float(f[5]), float(f[7])))
-    hashes.add(f[11])
-print('microseconds per call, median of %d runs:   measure   draw on bitmap   draw on DC' % len(runs[1]))
-for n, name in enumerate(names, 1):
-    m = [statistics.median(r[i] for r in runs[n]) for i in range(3)]
-    print('  %-40s %8.2f %16.2f %12.2f' % (name[-40:], m[0], m[1], m[2]))
+    values = dict(zip(f[2::2], f[3::2]))
+    runs.setdefault(int(f[0]), []).append(values)
+    hashes.add(values['hash'])
+def table(title, keys, labels):
+    print(title % len(runs[1]))
+    print('  %-30s' % '' + ''.join(' %8s' % label for label in labels))
+    for n, name in enumerate(names, 1):
+        m = [statistics.median(float(r[k]) for r in runs[n]) for k in keys]
+        print('  %-30s' % name[-30:] + ''.join(' %8.2f' % v for v in m))
+table('text, microseconds per call, median of %d runs (GdipMeasureString, GdipDrawString on a bitmap and on a DC):',
+      text, ('measure', 'bitmap', 'DC'))
+table('images, microseconds per draw, median of %d runs:', images, images)
 if len(hashes) != 1:
     print('gdipbench: FAILED: the DLLs drew different pixels')
     sys.exit(1)
