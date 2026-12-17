@@ -1,0 +1,53 @@
+# Development
+
+Rebuilding the binary parts, running the tests, and finding the logs. Back to the [README](../README.md).
+
+## Building the binary parts
+
+The installer uses a shipped file when its SHA-256 is the one that `install.sh` pins, and builds the others.
+
+| Part | Build it with | Needs |
+|---|---|---|
+| JSON shim, `winrt-json/premierenux_json.dll` | `winrt-json/build.sh`; `winrt-json/test_json.c` is its self-test (`wine test_json.exe`) | the MinGW-w64 cross compiler |
+| Drop library, `x11-drop/premierenux_drop.so` | `x11-drop/build.sh` | a C compiler |
+| Present layer, `vk-present/premierenux_present.so` | `vk-present/build.sh [OUTPUT.so [MANIFEST_DIR]]`, which also writes the Vulkan loader's manifest | a C compiler |
+| `wine-speed/`: `gdiplus.dll`, `winmm.dll`, `winepulse.so` | `wine-speed/build.sh` (downloads Wine's source); the same compiler gives the same bytes, and the script prints the hashes for `install.sh` | flex, bison, libpulse's development files, and the MinGW-w64 cross compiler or clang with lld |
+
+The present layer works only with `PREMIERENUX_PRESENT=1` in the environment (the launcher sets it).
+`PREMIERENUX_PRESENT_DEBUG=1` prints each wait, and `PREMIERENUX_PRESENT_WAIT=all` or `off` makes it wait for every
+present, or for none.
+
+## Tests
+
+Each script in `tests/` runs on its own (`bash tests/NAME.sh`) and says what it skipped. None of them needs Premiere,
+and most need no Wine.
+
+| Test | What it checks |
+|---|---|
+| `premiere_settings.sh` | the settings that the launcher writes for Premiere 2024 to 2027 |
+| `premiere_ext.sh` | the links of plug-ins and extensions (`--ext-location`) |
+| `setup_media.sh` | the run of Adobe's setup |
+| `menu_entry.sh` | the installer's menu step, with the desktop shortcut |
+| `start_project.sh` | the launcher up to the start of Wine, with a stand-in for Wine |
+| `thread_hints.sh` | the thread hints, on a stand-in process whose threads have Premiere's names |
+| `locale_fix.sh` | the locale that Premiere gets |
+| `audio_setup.sh` | the look-up of a sound server that answers |
+| `prepare_media.sh` | the editing copies and their key frames (needs FFmpeg with libx264) |
+| `media_mounts.sh`, `media_view.sh`, `media_drop.sh` | the media folders of a sandbox, the media view (needs FUSE 3), conversion on drop |
+| `mask_cache.sh` | the Object Mask cache |
+| `x11_drop.sh` | the drop library, against stand-ins for Wine's `win32u.so` and `libX11.so.6` |
+| `vk_present.sh` | the present layer: its build, its exports, its manifest, and the Vulkan loader with and without its switch |
+| `wine_speed.sh [wine-11.17.tar.xz]` | `wine-speed/`: the pinned hashes, the installer's step, the patched gdiplus functions next to the original ones, and that every patch applies |
+
+`wine-speed/check/` has programs that run under Wine: `gdipdiff.sh` compares every result of the patched `gdiplus.dll`
+with the runner's own, `gdipbench.sh` times text as an interface draws it, and `avclock.sh` shows the sound clock and
+where a tone broke up (`ARGS="mme 3 10 10; mme 2 5 10"` tries several queues). `scripts/font_cache.py --show` tells how
+many unused fonts a `win32u.so` keeps.
+
+## Logs and debugging
+
+- `~/.local/share/premierenux/scripts/doctor.sh` prints what a bug report needs, and changes nothing.
+- Logs are in `~/.local/share/premierenux/logs/`: `install_*.log`, and a folder for each start of Premiere
+  (`premiere_*/`) with Wine's output (`err.log`, `out.log`) and the launcher's own logs (`audio.log`, `latency.log`,
+  `present.log`, `priority.log`, `sync.log`, `settings.log`, `extensions.log`, ...).
+- `PRNUX_WINEDEBUG=+seh`, or other Wine debug channels, works with `launch_premiere.sh`.

@@ -1,0 +1,180 @@
+# How PremiereNux works
+
+What the installer puts in place, what the launcher does at each start of Premiere, and why. Back to the [README](../README.md).
+
+- [What the installer does](#what-the-installer-does)
+- [Settings the launcher writes for Premiere](#settings-the-launcher-writes-for-premiere)
+- [The tr_TR locale](#the-tr_tr-locale)
+- [Leftover black popups](#leftover-black-popups)
+- [Dialogs after a file drop](#dialogs-after-a-file-drop)
+- [Plug-ins and extensions](#plug-ins-and-extensions)
+- [Menu entries and project files](#menu-entries-and-project-files)
+- [The sound server](#the-sound-server)
+- [CUDA](#cuda)
+- [Object Mask](#object-mask)
+- [More notes](#more-notes)
+
+## What the installer does
+
+| Step | Why |
+|---|---|
+| Wine TkG staging 11.17, DXVK 3.0.1, vkd3d-proton 3.0.1 (nvidia-libs 1.0.2 only with `--cuda`) | the NuxFX stack (it was tested with Wine 11.12; 11.17 is needed for Premiere Pro 2026: Wine 11.12's gdiplus replaces the family name of a private font by its full name, so 2026 stops with "FontFamilyNotFound Font: Adobe Clean"); every download is pinned by SHA-256 |
+| `wine-speed/`: Wine's `gdiplus.dll` with two speed patches, Wine keeping 64 unused fonts in place of 10 (`win32u.so`), and Wine's `winmm.dll` and `winepulse.so` with an even sound clock; that `gdiplus.dll` also hands what was drawn to the screen every 2 ms | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, and text is measured and drawn 4 to 10 times faster. The clock of the sound that Premiere plays (MME) moves on in steps of 1 ms in place of 10 ms steps that came 5 to 16 ms apart, its buffers go to the sound server at once and come back as soon as they have played, so Premiere's sound needs 20 ms of latency in place of 30, and Wine's sound threads get the priority they ask for. A frame that a display thread draws reaches the screen about 1.5 ms later, where it could wait 50 ms or never show (see [Speed and latency](performance.md)). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
+| The `ntsync` module, loaded now and at each boot (`/etc/modules-load.d/premierenux-ntsync.conf`), when the kernel has it and does not load it | Wine waits on events, mutexes and semaphores in the kernel through `/dev/ntsync`; without it each wait is a round trip to the wineserver (see [Waiting and scheduling](performance.md#waiting-and-scheduling)) |
+| A nice limit of -11 for the user (`/etc/security/limits.d/99-premierenux.conf`, from the next login), when the user may set no nice value below 0 | Wine gives a thread the nice value of its Windows priority only when it may lower nice values: then Premiere's playback and audio threads come before its background work (see [Waiting and scheduling](performance.md#waiting-and-scheduling)) |
+| On hosts that reach the GPU through Direct3D 12 (`/dev/dxg`): Mesa 25.2.8 dzn and OpenGL driver | prebuilt by NuxFX (Vulkan on Direct3D 12), with its patch 28 that Object Mask needs (the DirectML kernel of the tool crashed the Direct3D 12 driver of an NVIDIA GPU); a package of another build is replaced. Other hosts use their own Vulkan and OpenGL and skip this (`--no-dzn`) |
+| Noto, DejaVu and Liberation fonts | Adobe's text engine throws `invalid map<K, T> key` and Premiere stops with "Initialization Failure" when Wine sees no system fonts |
+| `libpulse`, `libasound`, `pactl` | Wine's sound drivers (PulseAudio protocol, ALSA) and the check of the sound server |
+| Windows' `msxml3.dll` + `msxml3r.dll`, override `native,builtin` | the Win7 build that winetricks installs is unloaded again by Wine; Premiere then fails with "Error parsing properties list from memory" |
+| `icuin71.dll`, `icuuc71.dll` also as `icuin.dll`, `icuuc.dll` | step 6 of the forum guide (the numbers differ per Premiere version) |
+| Adobe's fonts (Myriad, Minion, ...) | Creative Cloud installs them system-wide on Windows |
+| `winrt-json/premierenux_json.dll` | Wine's `Windows.Data.Json.JsonObject` has no `IMap<HSTRING, IJsonValue>`; Premiere asks for it at start, gets `E_NOINTERFACE` and ends with an access violation and empty windows. The shim adds the interface (LGPL, derived from Wine's `windows.web`) |
+| `Adobe Desktop Common` (x64 and x86) | Adobe's NGL component needs its parts from this folder (else it falls back to Internet Explorer), and Adobe's inter-app messaging (Vulcan) needs `AdobeIPCBroker.exe`; without it the UXP panels, including the Home screen, never start |
+| Microsoft Edge WebView2 runtime | the UXP panels run on it (placed where Adobe looks for it: `Program Files/Common Files/Adobe/Microsoft/EdgeWebView`) |
+| `Common Files/Adobe/Premiere Pro/<version>/<id>/ObjectMask` (Premiere Pro 25 and newer) | the models of the Object Mask tool, 380 MB with 2026 and 870 MB with 2027, copied into the prefix; without them the tool does nothing |
+| Premiere Pro 2024, 2026 or 2027 | copied into the prefix |
+| Audio check | looks for a sound server that answers and tells you when there is none (see Notes) |
+| `python3`, python-xlib | the launcher's settings for Premiere 2026 and 2027, its window helper and its thread hints (see [below](#settings-the-launcher-writes-for-premiere)) |
+| `x11-drop/premierenux_drop.so`, built with the system's C compiler (`gcc`) | without it a dialog that Premiere opens for dropped files takes no input, and Premiere stops responding (see [Dialogs after a file drop](#dialogs-after-a-file-drop)) |
+| `vk-present/premierenux_present.so`, built with the system's C compiler | a window that DXVK or vkd3d-proton shows inside another one (a child window, as Premiere's monitors are on the DirectX display path) showed some frames late or never; the layer has the present return once the frame is there (see [Frames on time](performance.md#frames-on-time)) |
+| Menu entry with the `.prproj` type (`~/.local/share/mime/packages/premierenux.xml`), and a copy of it on the desktop (`--no-desktop-icon` leaves it out); Wine menu entries that name the setup prefix are removed | a double-clicked project opens through the launcher, not in the setup prefix. The desktop copy is executable, as KDE and most file managers want before they start a desktop file from there; for GNOME's desktop icons and Xfce it is also marked as trusted (with `gio`) |
+
+## Settings the launcher writes for Premiere
+
+Before each start the launcher runs `scripts/premiere_settings.py`, which writes what Premiere Pro 2026 needs under
+Wine (2027 gets the same, in its `27.0` folders). Each setting was checked with 26.5.2 on an RTX 4060 Ti, with the CUDA
+renderer, on a new profile (before the first start) and on a used one:
+
+| Setting | File | Without it |
+|---|---|---|
+| `DS.DisableDirectXDisplay true`, `Player.DirectXAcceleratedRenderer false`, `GF.DisableAcceleratedDisplay true` | `Debug Database.txt` | with the CUDA renderer the Program monitor stays white or black |
+| `DS.ForceDrawingSessionSync true`, `Player.RedrawAfterResizeDelayMs 25` (Premiere's default 250) | `Debug Database.txt` | parts of panels stay undrawn after a change or a resize |
+| `NewMasking.ForceSoftwareMode true` | `Debug Database.txt` | the points of pen, ellipse and rectangle masks are not drawn, so a mask cannot be edited in the Program monitor |
+| `MZ.Prefs.UseGpuAcceleration false` (the interface is drawn by the CPU; video stays on the GPU) | `Adobe Premiere Pro Prefs` | panels stay black, and labels of Effect Controls overlap ("Unassigned Masks" over "Motion") |
+| MME output latency (*Audio Hardware*) 20 ms with the `winmm.dll` and `winepulse.so` of `wine-speed/`, 30 ms with others, in place of Premiere's default of 200 ms and of the other one of these two | `Adobe Premiere Pro Prefs` | Premiere buffers 200 ms of sound on top of the sound server's buffer; with Wine's own `winmm.dll` 25 ms already left a gap of 10 ms (see *The sound clock*) |
+| `show_issues_at_startup false` | `SCRPriorState.json` | the *System Compatibility Report* waits for a click at every start (Wine reports Windows 10, which Premiere 2026 no longer supports); the report stays behind the warning icon in the header |
+| `BE.Prefs.MediaIntelligence.AnalyzeImportedMediaForMISO false`, only in a new preferences file (the first start) | `Adobe Premiere Pro Prefs` | after each import Premiere decodes every clip again for its media search, and playback from the same disk stutters meanwhile (see below) |
+
+A setting is written only when it differs, and Premiere keeps the values when it saves these files. A latency chosen
+in *Audio Hardware* stays unless it is 20 or 30 ms, the two that follow the runner's sound files (for more than 20 ms
+with `wine-speed/`, choose another value, such as 40), and so does media analysis once Premiere has written its
+preferences. `PRNUX_PREMIERE_SETTINGS=0` leaves the Debug Database and the preferences alone,
+`PRNUX_SCR_DIALOG=1` keeps the report at start. Premiere Pro 25 draws its interface on the GPU too, and under Wine
+that gives buttons and fields odd shapes: it gets `MZ.Prefs.UseGpuAcceleration false` once Premiere has written its
+preferences, and `DS.DisableDirectXDisplay true` and `Player.DirectXAcceleratedRenderer false`. Older versions of
+Premiere get only the report setting, and only once Premiere has written its own `SCRPriorState.json`. The launcher
+also sets `DXVK_CONFIG` to one queued frame, no wait for the vertical blank and the NVIDIA GPU reported as itself; a
+`DXVK_CONFIG` of your own replaces it.
+
+## The tr_TR locale
+
+On a Turkish desktop, Premiere 26.5.2 reached the welcome screen after a restart with `en_US.UTF-8` following a
+`MissingFonts` startup failure. The launcher applies this workaround for `tr_TR` when the English locale is installed.
+It affects only the Wine session. Wine takes the Windows locale and the ANSI code page from `LC_CTYPE`, so in that
+session Windows programs have code page 1252, which has no İ, ı, Ş, ş, Ğ or ğ: a program that opens a file by its ANSI
+name cannot reach a path with one of these letters, while Unicode names reach every path (checked with Wine 11.17 on a
+folder named `!YENİ KLİPLER`; under `tr_TR` the ANSI names open as well). If Premiere fails to import or relink only
+files whose path has such a letter, rename the folder, or start with `PRNUX_LOCALE_FIX=0` (also a line in
+`~/.config/premierenux/premierenux.conf`): it keeps the desktop's locale, and may bring the `MissingFonts` stop back.
+`doctor.sh` says which locale Premiere gets.
+
+## Leftover black popups
+
+Beside Premiere, `scripts/premiere_panels.py` watches for the popup windows that Wine leaves behind as black boxes
+after a menu or a tool flyout closes (`OS_PopupWindow`, `Uploading File...`), and for the wide black strip that a closed
+notification leaves (*Premiere quit unexpectedly...*, *Premiere recovered the latest version...*); they hide part of the
+interface and take its clicks. One that stays black for more than a second while the main window has the focus is moved behind the main
+window. `PRNUX_PANEL_FIX=0` turns this off. Both scripts need `python3`; the window helper also needs python-xlib (the
+installer adds both).
+
+## Dialogs after a file drop
+
+Files dropped on Premiere from a file manager arrive through Wine's X11 driver, which calls Premiere's drop handler while
+it is still handling the drop message; until the handler returns, that thread reads no X events. A dialog that Premiere
+opens for the drop, such as *File Import Failure* for a format it cannot import (a WebM, for example) or *Import
+Project* for a dropped project, then takes no clicks or keys and does not answer the window manager's ping: KDE marks it
+"Not Responding" and offers to kill Premiere. The launcher loads `premierenux_drop.so` with `LD_PRELOAD` (the installer
+builds it from `x11-drop/` with the system's C compiler); for the length of the drop it lets that thread read X events
+again. Checked with 26.5.2 and drops on the Project panel sent the way a file manager sends them (XDND): the dialogs
+answer the ping within 5 ms instead of not at all, *File Import Failure* closes with OK or Enter, the choices of *Import
+Project* work, and dropped MP4 files import as before. `PRNUX_DROP_FIX=0` leaves the library out.
+
+## Plug-ins and extensions
+
+Premiere plug-ins (Sapphire, Voukoder, ...) and CEP extensions (Motion Bro, ...) can stay on the mounted Windows disk.
+`--ext-location DIR` (repeatable) links them and their support folders into the prefix; nothing is copied:
+
+```sh
+~/.local/share/premierenux/scripts/launch_premiere.sh --ext-location "/run/media/you/Windows"
+```
+
+DIR can also be the `MediaCore` folder, a CEP `extensions` folder, one plug-in or extension folder, or a folder from the
+Windows layout (`Program Files`, `ProgramData`, a user's `AppData`), which is linked at the same path. A plug-in folder
+under MediaCore becomes a real folder of links to its files (Premiere does not scan linked folders). Support folders
+that match a plug-in (for example `Program Files/BorisFX`, `ProgramData/GenArts`, `Program Files/Voukoder`) are linked,
+and `scripts/premiere_ext.py --register` sets Voukoder's COM registration and Sapphire's registry entries through Wine;
+CEP extensions get `PlayerDebugMode=1`. The links stay in the prefix, so later starts from the menu entry use them. The
+source folders must stay available; real files or folders of the same name in the prefix are not replaced (the launcher
+says so in its output and `extensions.log`, and Premiere starts with the rest).
+
+The shared plug-in folder `Program Files/Adobe/Common` (8 GB, shared with After Effects) is not copied; use
+`--ext-location` to link its `Plug-ins/7.0/MediaCore` folder into the prefix (see above).
+
+## Menu entries and project files
+
+The menu entry also opens `.prproj` files (MIME type `application/x-premiere-project`), and `launch_premiere.sh FILE...`
+passes files to Premiere. Wine's `winemenubuilder` is off, in the prefix and in the setup prefix. In the setup prefix it
+had added a second "Adobe Premiere Pro 2026" menu entry and a `.prproj` type. Both started Premiere in the setup prefix
+with the system's Wine, without the launcher's settings, the drop library or the CUDA bridge. The installer removes such
+entries, and `doctor.sh` counts them.
+
+## The sound server
+
+Sound goes through the PulseAudio protocol (PulseAudio, or PipeWire with `pipewire-pulse`). Without a sound output
+Wine reports no device and Premiere stops at a box "No output device is available" that blocks its main window.
+A server whose socket exists but never answers does the same, so `launch_premiere.sh` asks the candidates in turn
+(`PULSE_SERVER` as set, libpulse's own search, the usual sockets) with a 4 s limit each and uses the first one that
+answers and has an output. When none does, it says so (`audio.log` in the run's log folder, and a desktop
+notification when `notify-send` exists) and Premiere shows its box: answer *No*, or tick *Don't show again*.
+`PRNUX_AUDIO_CHECK=0` turns the look-up off. Checked by recording the monitor of the output sink while Premiere
+played a clip with a 440 Hz tone: 12.5 s of tone with no gap, and Premiere still gets its audio device when
+`PULSE_SERVER` names a socket that never answers.
+
+## CUDA
+
+With `--cuda`, Premiere 2026 uses *Mercury Playback Engine GPU Acceleration (CUDA)*. Checked with 26.5.2 on the
+RTX 4060 Ti: the Program monitor plays, pen masks show their points and follow a dragged point, Object Mask tracks,
+and the export holds the masks, with the software encoder and with NVENC. If the Program monitor is blank anyway,
+close Premiere and choose **Use software rendering** from the right-click menu of the menu entry.
+
+Without `--cuda` Premiere renders in software: the launcher hides the CUDA bridge (`PRNUX_DISABLE_CUDA=1` in
+`~/.config/premierenux/premierenux.conf`, written by the installer unless `--cuda` is given). With the bridge,
+Premiere 2026 runs its CUDA renderer (see [Settings the launcher writes for Premiere](#settings-the-launcher-writes-for-premiere)). Before the launcher wrote
+the display settings, its kernels ran (89 launches in a 5 s project, no CUDA error) but the Program monitor stayed
+white; Premiere 2024 with the bridge was not checked again.
+
+## Object Mask
+
+Object Mask (Premiere Pro 25 and newer) needs the models folder of the Windows installation (the installer copies
+it) and, on hosts that reach the GPU through Direct3D 12, the dzn with patch 28. The first hover after the start takes
+up to a minute, while the models load; then a click on an object makes the mask, and an *Object Mask Data Storage*
+notice asks to be confirmed once. Keep the `<project name> Masks` folder alongside the `.prproj` when moving
+a project. Regenerating a missing track can change its edges.
+
+**Recovery (optional).** A launcher can set `PRNUX_MASK_ROOT` to a dedicated local project directory.
+After a clean exit, PremiereNux caches the original `.prmf` files for projects directly in that directory.
+Before launch it restores a missing Masks folder only when the saved project matches byte for byte (SHA-256).
+It leaves existing folders, including partial ones, alone. Subdirectories, symlinks and mixed folders are skipped.
+The cache under `$PRNUX_HOME/backups/object-masks` holds up to 512 MiB, dropping older entries first. Keep
+independent backups. Check `masks.log` in the launch log directory for recovery events.
+
+## More notes
+
+- The forum reports that newer 24.x builds need a Wine with a working `Windows.Data.Json.JsonObject`; the shim provides
+  the one call Premiere makes.
+- Premiere 2026 starts in its *Learning* workspace; its Learn panel needs the internet and shows "Connection Issues"
+  offline. *Window > Workspaces > Editing* gives the usual layout.
+- With Premiere 2024, or with `PRNUX_PREMIERE_SETTINGS=0`, parts of the interface can stay undrawn after a resize or a
+  selection change until the window is restored and maximized again, and some labels of Effect Controls overlap (for
+  example "Masks" over "Motion"). On 26.5.2 with the launcher's settings the preview of the Export workspace shows the
+  frames, masks included.
