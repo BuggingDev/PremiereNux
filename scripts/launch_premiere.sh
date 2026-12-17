@@ -40,6 +40,14 @@ ctypes.CDLL(None, use_errno=True).prctl(29, int(os.environ["PRNUX_TIMER_SLACK_SE
 os.execv(sys.argv[1], sys.argv[1:])' "$BASH" "${BASH_SOURCE[0]}" "$@"
         fi ;;
 esac
+# Hold a shared lock across launch and playback so a plug-in installer cannot
+# exchange the prefix underneath a live Wine session.
+if command -v flock >/dev/null && [ -d "$WINEPREFIX" ]; then
+    if ! exec {plugin_lock}>>"$WINEPREFIX.plugins.lock" || ! flock -sn "$plugin_lock"; then
+        echo "Cannot lock this prefix. Wait for plug-in installation to finish." >&2
+        exit 1
+    fi
+fi
 SECS=0
 POS=0
 EXT_LOCATIONS=()
@@ -216,6 +224,7 @@ mask_cache restore
 # premierenux_drop.so (x11-drop/ in the repository) lets the dialog read X events, and mends file lists with LF line
 # ends. The Wayland driver of wine-speed/ needs neither. ld.so splits LD_PRELOAD at spaces.
 PRELOAD=${LD_PRELOAD:-}
+export PRNUX_STRIP_FIX="${PRNUX_STRIP_FIX:-1}"
 DROP_LIB="$PRNUX_HOME/lib/premierenux_drop.so"
 if [ "${PRNUX_DROP_FIX:-1}" = 1 ] && [ "$DISPLAY_MODE" = x11 ] && [ -f "$DROP_LIB" ]; then
     case "$DROP_LIB" in

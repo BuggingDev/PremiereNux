@@ -209,6 +209,29 @@ software.
 without quotes. It opens the same project each time, so use *Save As* for a new edit. A project named on the command
 line comes first, and a missing start project falls back to the Home screen.
 
+**Install a plug-in.** Close Premiere, right-click its launcher and choose *Install Premiere plug-in*.
+Pick a trusted standalone Windows installer (EXE or MSI), a single AEX or PRM, or a ZIP, RAR or 7z archive
+containing one of these. The command line also works.
+
+```sh
+plugins="$HOME/.local/share/premierenux/scripts/install_plugin.sh"
+"$plugins" --inspect effects.zip
+"$plugins" effects.zip
+"$plugins" --member "Adobe/Setup.exe" bundle.7z
+"$plugins" --restore "/path/to/the/printed/backup"
+```
+
+Archive selection prefers the Adobe build. Only the selected file is extracted. Passwords are entered at a
+prompt. Use 7-Zip for archives, Zenity for the menu, and Bubblewrap and Xvfb for offline setup. Inno Setup
+and MSI run unattended. Use `--interactive` for custom settings. Other installers open on your X11 display.
+Interactive installers can access that display. Install only packages you trust, as their plug-ins will run
+inside Premiere. Packages requiring downloads or multiple installation files need a standalone build.
+
+The installer works in a copy of the configured prefix, using copy-on-write when available. It switches
+prefixes only after setup succeeds and the MediaCore scan finds changes. The previous prefix stays in
+`plugin-backups` next to the live prefix. Restoring swaps **the entire prefix**, including later changes.
+Check the Effects panel after restarting Premiere to verify compatibility.
+
 **Plug-ins and extensions** can stay on the mounted Windows disk:
 
 ```sh
@@ -250,6 +273,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PP_DIR=DIR` | set by the installer | the Premiere folder in the prefix to start |
 | `PRNUX_PRIORITY=0` *(env)* | 1 | do not run Premiere in its own systemd scope, ahead of other applications for CPU and disk |
 | `PRNUX_PANEL_FIX=0` *(env)* | 1 | do not move popups that are left behind as black boxes |
+| `PRNUX_STRIP_FIX=0` | 1 | disable the Premiere 27 monitor seam correction in the X11 drop library (MIT-SHM) |
 | `PRNUX_DROP_FIX=0` *(env)* | 1 | leave out the drop library (a dialog after a file drop may freeze) |
 | `PRNUX_AUDIO_CHECK=0` *(env)* | 1 | do not look for a sound server that answers |
 | `PRNUX_PREMIERE_SETTINGS=0` *(env)* | 1 | leave Premiere's Debug Database and preferences alone |

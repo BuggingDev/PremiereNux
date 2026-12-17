@@ -777,7 +777,12 @@ Terminal=false
 Categories=AudioVideo;Video;AudioVideoEditing;
 MimeType=application/x-premiere-project;
 StartupWMClass=adobe premiere pro.exe
-Actions=LowLatency;Buffered;Steady;CPU;
+Actions=LowLatency;Buffered;Steady;CPU;Plugin;
+
+[Desktop Action Plugin]
+Name=Install Premiere plug-in
+Name[tr]=Premiere eklentisi kur
+Exec="$PRNUX_HOME/scripts/install_plugin.sh" --gui
 
 [Desktop Action LowLatency]
 Name=Try 10 ms audio latency

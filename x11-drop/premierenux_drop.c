@@ -254,3 +254,5 @@ EXPORT intptr_t NtUserMessageCall(void *hwnd, unsigned int msg, uintptr_t wparam
     data->current_event = event;
     return ret;
 }
+
+#include "monitor_strip.h"
