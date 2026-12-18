@@ -42,7 +42,9 @@ Wine. It follows the [MattKC forum guide](https://forum.mattkc.com/viewtopic.php
   50 ms or lost it (measured with a test program). The sound clock lets Premiere play with 20 ms of latency, and the
   threads that a click or playback waits for run first.
 - **GPU rendering with CUDA** on NVIDIA, if you want it (`--cuda`).
-- **Plug-ins and extensions** (Sapphire, Voukoder, Motion Bro, ...) linked from your Windows disk, nothing copied.
+- **Plug-ins and extensions.** Extension panels (`.zxp`), UXP plug-ins (`.ccx`), VST3 and MediaCore plug-ins install
+  in place in a fraction of a second, with a backup, or are linked from your Windows disk (Sapphire, Voukoder, Motion
+  Bro, ...). The launcher turns on CEP's debug mode when an extension has no signature, which CEP needs to open it.
 
 <details>
 <summary>Screenshots</summary>
@@ -209,28 +211,51 @@ software.
 without quotes. It opens the same project each time, so use *Save As* for a new edit. A project named on the command
 line comes first, and a missing start project falls back to the Home screen.
 
-**Install a plug-in.** Close Premiere, right-click its launcher and choose *Install Premiere plug-in*.
-Pick a trusted standalone Windows installer (EXE or MSI), a single AEX or PRM, or a ZIP, RAR or 7z archive
-containing one of these. The command line also works.
+**Install a plug-in or extension.** Close Premiere, then double-click a `.zxp` or `.ccx` file, or right-click
+Premiere's launcher and choose *Install Premiere plug-in*. Pick an extension panel (ZXP), a UXP plug-in (CCX), a VST3
+audio plug-in, a single AEX or PRM, a trusted standalone Windows installer (EXE or MSI), or a ZIP, RAR or 7z archive
+containing one of these. *Premiere plug-ins and extensions* in the same menu lists what is installed and whether
+Premiere loads it. The command line also works.
 
 ```sh
 plugins="$HOME/.local/share/premierenux/scripts/install_plugin.sh"
+"$plugins" panel.zxp
+"$plugins" tool.ccx
+"$plugins" --list
+"$plugins" --remove com.example.panel
 "$plugins" --inspect effects.zip
 "$plugins" effects.zip
 "$plugins" --member "Adobe/Setup.exe" bundle.7z
 "$plugins" --restore "/path/to/the/printed/backup"
 ```
 
-Archive selection prefers the Adobe build. Only the selected file is extracted. Passwords are entered at a
-prompt. Use 7-Zip for archives, Zenity for the menu, and Bubblewrap and Xvfb for offline setup. Inno Setup
-and MSI run unattended. Use `--interactive` for custom settings. Other installers open on your X11 display.
-Interactive installers can access that display. Install only packages you trust, as their plug-ins will run
-inside Premiere. Packages requiring downloads or multiple installation files need a standalone build.
+Extensions, UXP plug-ins, VST3 plug-ins and single AEX or PRM files go in place: only what they replace moves to a
+backup in `plugin-backups`, and an install takes a fraction of a second. An extension goes where an older version of it
+is, else to `Program Files (x86)\Common Files\Adobe\CEP\extensions` as with Adobe's installers; a UXP plug-in to the
+user's `UXP\Plugins\External` folder, in place of its other versions, and into Adobe's list of UXP plug-ins when the
+prefix has one (a plug-in that the list leaves out does not load); a VST3 plug-in, a file or a bundle folder, to
+`Common Files\VST3`, where Premiere finds it after *Scan for Plug-Ins* in *Preferences > Audio > Audio Plug-in
+Manager*. A package for another app, a later Premiere or a newer CEP is refused before anything changes. `--remove`
+takes an extension or plug-in out by its id or folder name, and `--restore` with the printed backup undoes an install or
+a removal.
 
-The installer works in a copy of the configured prefix, using copy-on-write when available. It switches
-prefixes only after setup succeeds and the MediaCore scan finds changes. The previous prefix stays in
-`plugin-backups` next to the live prefix. Restoring swaps **the entire prefix**, including later changes.
-Check the Effects panel after restarting Premiere to verify compatibility.
+CEP opens an extension that has no signature, or whose files differ from what its signature lists (a file changed,
+missing or added), only with PlayerDebugMode, and its item in *Window > Extensions* does nothing otherwise. The
+launcher checks the extensions before each start and turns PlayerDebugMode on when one needs it, or when CEP refused one
+at the last start; it also enters a UXP plug-in that Adobe's list leaves out. `extensions.log` in the run's log folder
+has a line for each one.
+
+Archive selection prefers an extension or plug-in package, then the Adobe build of an installer. Only the selected file
+(or VST3 bundle) is extracted. Passwords are entered at a prompt. Use 7-Zip for archives, Zenity for the menu, and
+Bubblewrap and Xvfb for offline setup. Inno Setup and MSI run unattended. Use `--interactive` for custom settings.
+Other installers open on your X11 display. Interactive installers can access that display. Install only packages you
+trust, as their plug-ins will run inside Premiere. Packages requiring downloads or multiple installation files need a
+standalone build.
+
+An installer (EXE or MSI) works in a copy of the configured prefix, using copy-on-write when available. It switches
+prefixes only after setup succeeds and finds new or updated plug-ins or extensions (MediaCore, CEP, UXP or VST3). The
+previous prefix stays in `plugin-backups` next to the live prefix. Restoring it swaps **the entire prefix**, including
+later changes. Check the Effects panel after restarting Premiere to verify compatibility.
 
 **Plug-ins and extensions** can stay on the mounted Windows disk:
 
@@ -265,6 +290,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_PRESENT_FIX=0` | 1 | leave out the Vulkan present layer |
 | `PRNUX_CPU_WAKE_US=...` | 0 | while Premiere runs, keep the CPUs in idle states that wake up within this many microseconds (0: polling, the most power; 2: also C1E; `off`: leave them); needs write access to `/dev/cpu_dma_latency` ([details](docs/performance.md#waking-up-on-time-timer-slack-and-idle-states)) |
 | `PRNUX_TIMER_SLACK_NS=N` | 1 | timer slack of Premiere's processes in ns (the kernel's default is 50000); 0 leaves the kernel's |
+| `PRNUX_EXT_CHECK=0` *(env)* | 1 | leave out the check of extensions and UXP plug-ins before a start (PlayerDebugMode for an extension without a signature, Adobe's list of UXP plug-ins) |
 | `PRNUX_DARK_MENU=0` | 1 | leave Wine's colors as they are (the launcher gives the menu bar, drop-down menus and the window color Premiere's dark grey, and Windows' own dialogs, such as *Import*, a dark face) |
 | `PRNUX_VULKAN=...` | `auto` | the Vulkan driver: `auto`, `dzn` (Vulkan on Direct3D 12) or `system` |
 | `PRNUX_DISPLAY=...` | `auto` | Wine's display driver: `x11` (on Xwayland under a Wayland desktop), or `wayland`; `auto` takes X11 unless there is no X server ([details](docs/how-it-works.md#x11-or-wayland)) |
@@ -333,8 +359,8 @@ How each part works, and how it was measured: [docs/performance.md](docs/perform
 ## Troubleshooting
 
 Start with `~/.local/share/premierenux/scripts/doctor.sh`. It prints what a bug report needs (installation, Wine, its
-drives and locale, graphics, waiting and scheduling, sound server, fonts, the last run) and changes nothing. Logs are in
-`~/.local/share/premierenux/logs/`.
+drives and locale, plug-ins and extensions, graphics, waiting and scheduling, sound server, fonts, the last run) and
+changes nothing. Logs are in `~/.local/share/premierenux/logs/`.
 
 | Problem | What to do |
 |---|---|
@@ -346,7 +372,8 @@ drives and locale, graphics, waiting and scheduling, sound server, fonts, the la
 | Premiere starts in the *Learning* workspace | *Window > Workspaces > Editing* gives the usual layout |
 | Object Mask does nothing at first | the first hover loads its models, which takes up to a minute |
 | "Premiere Pro already runs in this prefix" | close it, or start with `PRNUX_RESTART=1` |
-| A plug-in is missing | link it with `--ext-location` (see [Starting Premiere](#starting-premiere)) |
+| A plug-in is missing | link it with `--ext-location` (see [Starting Premiere](#starting-premiere)), or install it (*Install Premiere plug-in*) |
+| An extension in *Window > Extensions* opens nothing | `extensions.log` in the run's log folder says why: one without a signature, or with changed files, opens after the next start, for which the launcher turns PlayerDebugMode on. `install_plugin.sh --list` shows each extension and plug-in and whether Premiere loads it |
 | Parts of panels stay undrawn (Premiere 2024) | restore the window and maximize it again |
 | A white menu bar (File, Edit, Clip, ...), or a white strip under the Program monitor | the launcher makes it dark at the next start (`menu.log` in the run's log folder); it is a Windows menu that Wine draws in the prefix's system colors |
 | A blue or grey Windows title bar over Premiere | Wine's Wayland driver draws it (`display.log` says which driver ran): `install.sh` puts in the `winewayland.so` of `wine-speed/`, which has the compositor draw the frame, and `PRNUX_DISPLAY=x11` goes back to the X11 driver |

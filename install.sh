@@ -758,7 +758,8 @@ while IFS= read -r -d '' entry; do
     fi
 done < <(find "$APPS" -maxdepth 1 -name 'wine-*.desktop' -print0 2> /dev/null
          find "$APPS/wine" -name '*.desktop' -print0 2> /dev/null)
-# .prproj files open through the launcher; the glob outweighs a type that winemenubuilder made for them
+# .prproj files open through the launcher; the glob outweighs a type that winemenubuilder made for them. Extension
+# panels (.zxp) and UXP plug-ins (.ccx) are ZIP files; types of their own open them with the plug-in installer.
 MIME_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/mime"
 mkdir -p "$MIME_DIR/packages"
 cat > "$MIME_DIR/packages/premierenux.xml" <<'XML'
@@ -767,6 +768,16 @@ cat > "$MIME_DIR/packages/premierenux.xml" <<'XML'
   <mime-type type="application/x-premiere-project">
     <comment>Adobe Premiere Pro project</comment>
     <glob pattern="*.prproj" weight="60"/>
+  </mime-type>
+  <mime-type type="application/x-adobe-zxp">
+    <comment>Adobe extension panel (CEP)</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.zxp" weight="60"/>
+  </mime-type>
+  <mime-type type="application/x-adobe-ccx">
+    <comment>Adobe UXP plug-in</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.ccx" weight="60"/>
   </mime-type>
 </mime-info>
 XML
@@ -782,12 +793,17 @@ Terminal=false
 Categories=AudioVideo;Video;AudioVideoEditing;
 MimeType=application/x-premiere-project;
 StartupWMClass=adobe premiere pro.exe
-Actions=LowLatency;Buffered;Steady;CPU;Plugin;
+Actions=LowLatency;Buffered;Steady;CPU;Plugin;Plugins;
 
 [Desktop Action Plugin]
 Name=Install Premiere plug-in
 Name[tr]=Premiere eklentisi kur
 Exec="$PRNUX_HOME/scripts/install_plugin.sh" --gui
+
+[Desktop Action Plugins]
+Name=Premiere plug-ins and extensions
+Name[tr]=Premiere eklentileri ve uzantıları
+Exec="$PRNUX_HOME/scripts/install_plugin.sh" --list --gui
 
 [Desktop Action LowLatency]
 Name=Try 10 ms audio latency
@@ -805,8 +821,20 @@ Exec=/usr/bin/env PULSE_LATENCY_MSEC=40 "$PRNUX_HOME/scripts/launch_premiere.sh"
 Name=Use software rendering
 Exec=/usr/bin/env PRNUX_DISABLE_CUDA=1 "$PRNUX_HOME/scripts/launch_premiere.sh"
 EOF
+cat > "$APPS/premierenux-plugin.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Install in $PP_NAME
+Name[tr]=$PP_NAME için kur
+Comment=Installs an extension panel (.zxp) or UXP plug-in (.ccx) in Premiere (PremiereNux)
+Exec="$PRNUX_HOME/scripts/install_plugin.sh" --gui %f
+Icon=video-x-generic
+Terminal=false
+NoDisplay=true
+MimeType=application/x-adobe-zxp;application/x-adobe-ccx;
+EOF
 if have update-desktop-database; then update-desktop-database -q "$APPS" 2> /dev/null || true; fi
-good "menu entry: $APPS/premierenux.desktop (it also opens .prproj files)"
+good "menu entry: $APPS/premierenux.desktop (it also opens .prproj files; .zxp and .ccx files install)"
 # The same entry on the desktop. KDE and most file managers start a desktop file from there only when it is executable;
 # GNOME's desktop icons and Xfce also want it marked as trusted (gio metadata, ignored where gvfs does not run).
 if [ -n "$DESK" ]; then

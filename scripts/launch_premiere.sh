@@ -4,17 +4,19 @@
 # Starts Adobe Premiere Pro under Wine. Logs go to $PRNUX_LOG_DIR/premiere_<time>/ (the folder name is also in
 # $PRNUX_LOG_DIR/LATEST). PRNUX_WINEDEBUG=... turns Wine's debug channels on; PRNUX_RESTART=1 stops a running copy first.
 # Before the start premiere_settings.py writes the settings Premiere needs under Wine (PRNUX_PREMIERE_SETTINGS=0 leaves
-# them alone, PRNUX_SCR_DIALOG=1 keeps the System Compatibility Report at start). Beside Premiere premiere_panels.py
-# moves empty popup windows out of the way (PRNUX_PANEL_FIX=0 turns that off). Wine loads premierenux_drop.so, which lets a
-# dialog that Premiere opens for dropped files take clicks and keys, and the eyedroppers take colors from the screen on
-# Xwayland (PRNUX_DROP_FIX=0 leaves it out, PRNUX_SCREEN_READ=0 only the latter). Premiere runs in a
-# systemd scope of its own that comes first for CPU and disk time and keeps it in memory (PRNUX_PRIORITY=0 leaves it
-# out), and premiere_latency.py gives its interface, playback, display and audio threads a short time slice (PRNUX_THREAD_HINTS=0
-# leaves that out). PRNUX_AUDIO_LATENCY=MS asks the sound server for a buffer of MS milliseconds (as PULSE_LATENCY_MSEC
-# does). Under a tr_TR locale Premiere runs with en_US.UTF-8 (PRNUX_LOCALE_FIX=0 keeps tr_TR). Wine draws through its X11
-# driver, on Xwayland under a Wayland desktop; PRNUX_DISPLAY=wayland takes Wine's Wayland driver, and with no X server
-# it is taken anyway (display.log in the log folder says which). The drop library, the present layer, the popup helper
-# and the media worker belong to the X11 driver and stay off with the Wayland one.
+# them alone, PRNUX_SCR_DIALOG=1 keeps the System Compatibility Report at start), and premiere_extensions.py checks the
+# extension panels and UXP plug-ins: PlayerDebugMode for extensions without a signature (PRNUX_EXT_CHECK=0 leaves the
+# check out). Beside Premiere premiere_panels.py moves empty popup windows out of the way (PRNUX_PANEL_FIX=0 turns that
+# off). Wine loads premierenux_drop.so, which lets a dialog that Premiere opens for dropped files take clicks and keys,
+# and the eyedroppers take colors from the screen on Xwayland (PRNUX_DROP_FIX=0 leaves it out, PRNUX_SCREEN_READ=0 only
+# the latter). Premiere runs in a systemd scope of its own that comes first for CPU and disk time and keeps it in memory
+# (PRNUX_PRIORITY=0 leaves it out), and premiere_latency.py gives its interface, playback, display and audio threads a
+# short time slice (PRNUX_THREAD_HINTS=0 leaves that out). PRNUX_AUDIO_LATENCY=MS asks the sound server for a buffer of
+# MS milliseconds (as PULSE_LATENCY_MSEC does). Under a tr_TR locale Premiere runs with en_US.UTF-8 (PRNUX_LOCALE_FIX=0
+# keeps tr_TR). Wine draws through its X11 driver, on Xwayland under a Wayland desktop; PRNUX_DISPLAY=wayland takes
+# Wine's Wayland driver, and with no X server it is taken anyway (display.log in the log folder says which). The drop
+# library, the present layer, the popup helper and the media worker belong to the X11 driver and stay off with the
+# Wayland one.
 #
 #   launch_premiere.sh [SECONDS] [--ext-location DIR]... [--home | FILE...]
 #
@@ -147,11 +149,11 @@ else
     echo "display: X11 (${DISPLAY:-none}), Wine's X11 driver${WAYLAND_SESSION:+ on Xwayland}"
 fi > "$LOGD/display.log"
 
-# Plug-ins and extensions; unsigned CEP extensions need debug mode. One that cannot be linked (a real folder of that
-# name in the prefix, a missing source) is reported, and Premiere starts with the others.
+# Plug-ins and extensions linked from --ext-location folders. One that cannot be linked (a real folder of that name in
+# the prefix, a missing source) is reported, and Premiere starts with the others.
+EXT_LOG="$LOGD/extensions.log"
 if [ "${#EXT_LOCATIONS[@]}" -gt 0 ]; then
     if ! command -v python3 > /dev/null 2>&1; then echo "--ext-location needs python3" >&2; exit 1; fi
-    EXT_LOG="$LOGD/extensions.log"
     if python3 "$HERE/premiere_ext.py" --register "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}" \
             "${EXT_LOCATIONS[@]}" > "$EXT_LOG" 2>&1; then
         cat "$EXT_LOG"
@@ -159,17 +161,20 @@ if [ "${#EXT_LOCATIONS[@]}" -gt 0 ]; then
         cat "$EXT_LOG" >&2
         echo "--ext-location: not everything was linked (above); Premiere starts anyway" >&2
     fi
-    if grep -q '^extension ' "$EXT_LOG" && ! grep -aq '"PlayerDebugMode"="1"' "$WINEPREFIX/user.reg" 2> /dev/null; then
-        REGTMP=$(mktemp)
-        {
-            printf 'Windows Registry Editor Version 5.00\r\n\r\n'
-            for v in 9 10 11 12; do
-                printf '[HKEY_CURRENT_USER\\Software\\Adobe\\CSXS.%s]\r\n"PlayerDebugMode"="1"\r\n\r\n' "$v"
-            done
-        } > "$REGTMP"
-        wine regedit /s "$REGTMP" > "$LOGD/cep-debug.log" 2>&1 || true
-        rm -f "$REGTMP"
+fi
+# Extension panels (CEP) and UXP plug-ins (premiere_extensions.py says what CEP and UXP load). CEP opens an extension
+# without a signature, or one whose files differ from its signature, only with PlayerDebugMode: the check turns it on
+# (regedit) when such an extension is there, or CEP refused one at the last start, and it is off. A UXP plug-in that the
+# user's list of UXP plug-ins leaves out is entered in it. extensions.log in the log folder has a line for each one; a
+# signature is read again only after a file of the extension changed (PRNUX_EXT_CHECK=0 leaves the check out).
+if [ "${PRNUX_EXT_CHECK:-1}" = 1 ] && command -v python3 > /dev/null 2>&1; then
+    REGTMP=$(mktemp)
+    mkdir -p "$PRNUX_HOME/cache"
+    if python3 -I "$HERE/premiere_extensions.py" check "$WINEPREFIX" "$PP_DIR" "$REGTMP" \
+            "$PRNUX_HOME/cache/extensions.json" >> "$EXT_LOG" 2>&1; then
+        wine regedit /s "$REGTMP" >> "$EXT_LOG" 2>&1 || echo "CEP: regedit failed" >> "$EXT_LOG"
     fi
+    rm -f "$REGTMP"
 fi
 
 # Premiere's menu bar is a Windows menu that Wine draws in the prefix's system colors, a white band over the dark

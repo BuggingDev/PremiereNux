@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PremiereNux contributors
 # Removes what install.sh put on this machine: the install folder (Wine runner, prefix with Premiere, drivers, logs),
-# the menu entry and its copy on the desktop, the settings file and its files in /etc (vm.max_map_count, the ntsync
-# module at boot, the nice limit).
+# the menu entries (also the one that opens .zxp and .ccx files) and the copy on the desktop, the settings file and
+# its files in /etc (vm.max_map_count, the ntsync module at boot, the nice limit).
 # Files that Premiere's users saved in the prefix (Documents, Desktop, Videos, Music, Pictures, Downloads of the Wine
 # user) are moved to ~/PremiereNux-user-files-<time>/ first. Windows files and system packages are left alone.
 #
@@ -38,12 +38,17 @@ done
 # the menu entry belongs to this installation when it starts a script from this install folder
 MENU=""
 grep -qF "Exec=$PRNUX_HOME/" "$APPS/premierenux.desktop" 2> /dev/null && MENU="$APPS/premierenux.desktop"
+# the entry that opens .zxp and .ccx files with this installation's plug-in installer
+PLUGIN_MENU=""
+grep -qF "Exec=\"$PRNUX_HOME/scripts/install_plugin.sh\"" "$APPS/premierenux-plugin.desktop" 2> /dev/null \
+    && PLUGIN_MENU="$APPS/premierenux-plugin.desktop"
 DESK=$(prnux_desktop_dir)
 ICON=""
 [ -n "$DESK" ] && grep -qF "Exec=$PRNUX_HOME/" "$DESK/premierenux.desktop" 2> /dev/null && ICON="$DESK/premierenux.desktop"
 say "${B}PremiereNux $PRNUX_VERSION uninstall${N}"
 say "  install folder   $PRNUX_HOME ($(du -sh "$PRNUX_HOME" 2> /dev/null | cut -f1))"
 [ -n "$MENU" ] && say "  menu entry       $MENU"
+[ -n "$PLUGIN_MENU" ] && say "  menu entry       $PLUGIN_MENU"
 [ -n "$ICON" ] && say "  desktop shortcut $ICON"
 [ -f "$PRNUX_CONFIG" ] && say "  settings         $PRNUX_CONFIG"
 [ -n "$ETC_FILES" ] && say "  /etc files       ${ETC_FILES# } (needs sudo)"
@@ -75,8 +80,8 @@ fi
 rm -rf "$PRNUX_HOME"
 rm -f "$PRNUX_CONFIG"
 rmdir "$(dirname "$PRNUX_CONFIG")" 2> /dev/null || true
-if [ -n "$MENU" ]; then
-    rm -f "$MENU"
+if [ -n "$MENU$PLUGIN_MENU" ]; then
+    rm -f ${MENU:+"$MENU"} ${PLUGIN_MENU:+"$PLUGIN_MENU"}
     command -v update-desktop-database > /dev/null 2>&1 && update-desktop-database "$APPS" > /dev/null 2>&1
 fi
 [ -n "$ICON" ] && rm -f "$ICON"

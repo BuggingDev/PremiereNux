@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Install one MediaCore plug-in package in an offline copy of the configured prefix."""
+"""Install a Premiere plug-in or extension in the configured prefix, list what is installed, or remove one.
+
+A CEP extension (.zxp), a UXP plug-in (.ccx), a VST3 plug-in (.vst3 file or bundle folder) and a MediaCore plug-in
+(.prm, .aex) go in place: only what one replaces goes to a backup in plugin-backups. An installer (.exe, .msi) runs in
+an offline copy of the prefix, which takes the place of the prefix when it added or updated plug-ins or extensions;
+the old prefix is the backup. A ZIP, RAR or 7z archive gives one of these. --restore BACKUP undoes an install or a
+removal (a second --restore undoes that)."""
 import argparse
 import ctypes
 import fcntl
@@ -14,12 +20,24 @@ import sys
 import tempfile
 import time
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import premiere_extensions as pe  # noqa: E402
+
 MEDIA = Path("drive_c/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore")
 MODULES = {".prm", ".aex"}
+PACKAGES = {".zxp", ".ccx", ".vst3"}
 SETUPS = {".exe", ".msi"}
 ARCHIVES = {".zip", ".rar", ".7z"}
 ADOBE = re.compile(r"(?i)(?:^|[^a-z0-9])(adobe|ae|after[ ._-]*effects|premiere|ppro)(?![a-z])")
 OTHER = re.compile(r"(?i)(?:^|[^a-z0-9])(avx|ofx|avid|photoshop|ps|vegas|resolve)(?![a-z])")
+JUNK = re.compile(r"(?i)(?:^|/)(?:__MACOSX/|\._)")
+
+
+class Ambiguous(ValueError):
+    def __init__(self, names):
+        super().__init__("Select one installer with --member. Available files\n" + "\n".join(names[:20]))
+        self.names = names
 
 
 def choose(names, member=None):
@@ -27,11 +45,15 @@ def choose(names, member=None):
         if member not in names:
             raise ValueError("No such package in archive")
         return member
-    setups = [n for n in names if Path(n).suffix.lower() in SETUPS and not OTHER.search(n)]
+    def kind(kinds, pool):
+        return [n for n in pool if Path(n).suffix.lower() in kinds]
+    usable = [n for n in names if not OTHER.search(n)]
+    setups = kind(SETUPS, usable)
     preferred = [n for n in setups if ADOBE.search(n)]
-    candidates = preferred or setups or [n for n in names if Path(n).suffix.lower() in MODULES]
+    # a package (extension, UXP or VST3 plug-in) needs no installer; one whose name looks like another app's comes last
+    candidates = (kind(PACKAGES, usable) or preferred or setups or kind(MODULES, names) or kind(PACKAGES, names))
     if len(candidates) != 1:
-        raise ValueError("Select one installer with --member. Available files\n" + "\n".join(names[:20]))
+        raise Ambiguous(candidates or names)
     return candidates[0]
 
 
@@ -55,12 +77,24 @@ def confirm(name):
         sp.run(["notify-send", "Premiere", "Installing plug-in…"])
 
 
+def member_of(name):
+    """The file or folder of an archive that is a package: a VST3 bundle folder for a file in its
+    Contents/<arch>-win folder, else the file itself; None for other files."""
+    parts = name.split("/")
+    for i in range(len(parts) - 3, -1, -1):
+        if (parts[i].lower().endswith(".vst3") and parts[i + 1].lower() == "contents"
+                and parts[i + 2].lower() in pe.VST3_ARCHES):
+            return "/".join(parts[:i + 1])
+    return name if Path(name).suffix.lower() in SETUPS | MODULES | PACKAGES else None
+
+
 def unpack(source, folder, args):
-    if source.suffix.lower() not in ARCHIVES:
-        if source.suffix.lower() not in MODULES | SETUPS:
-            raise ValueError("Choose an EXE, MSI, PRM, AEX, ZIP, RAR or 7z file")
+    suffix = pe.vst3_bundle(source).suffix.lower()
+    if suffix not in ARCHIVES:
+        if suffix not in MODULES | SETUPS | PACKAGES:
+            raise ValueError("Choose a ZXP, CCX, VST3, EXE, MSI, PRM, AEX, ZIP, RAR or 7z file")
         if args.gui and not args.inspect:
-            confirm(source.name)
+            confirm(pe.vst3_bundle(source).name)
         return source
     tool = shutil.which("7zz") or shutil.which("7z")
     if not tool:
@@ -74,32 +108,54 @@ def unpack(source, folder, args):
             raise ValueError("Cannot open archive. Check its format and password")
         secret = (password(args.gui) + "\n").encode()
     files = {}
-    for item in listing.stdout.decode().split("\n\n"):
+    for item in listing.stdout.decode(errors="surrogateescape").split("\n\n"):
         attrs = dict(line.split(" = ", 1) for line in item.splitlines() if " = " in line)
-        name = attrs.get("Path", "")
-        if Path(name).suffix.lower() in SETUPS | MODULES and attrs.get("Folder") != "+":
-            if name in files:
+        name = attrs.get("Path", "").replace("\\", "/")
+        if not name or attrs.get("Folder") == "+" or JUNK.search(name):
+            continue
+        if name in files:
+            if member_of(name) is not None:
                 raise ValueError("Duplicate archive entry")
-            files[name] = attrs
-    member = choose(list(files), args.member)
-    info = files[member]
+            continue
+        files[name] = attrs
+    candidates = sorted({m for m in map(member_of, files) if m is not None})
+    if not candidates:
+        raise ValueError("The archive has no plug-in, extension or installer")
+    try:
+        member = choose(candidates, args.member)
+    except Ambiguous as exc:
+        if not args.gui or args.inspect:
+            raise
+        member = dialog("--list", "--title=Premiere • Install plug-in", "--text=The archive has more than one "
+                        "package. Which one?", "--column=File", *exc.names)
+        if member not in candidates:
+            raise SystemExit(1)
     if args.inspect:
         print(member)
         return None
     if args.gui:
         confirm(Path(member).name)
-    if info.get("Encrypted") == "+" and not secret:
+    # a file, or each file of a VST3 bundle folder
+    entries = [member] if member in files else sorted(e for e in files if e.startswith(member + "/"))
+    if any(files[e].get("Encrypted") == "+" for e in entries) and not secret:
         secret = (password(args.gui) + "\n").encode()
-    # Never recreate archive paths, links or auxiliary executables on disk.
-    dest = folder / Path(member).name
-    if int(info["Size"]) > shutil.disk_usage(folder).free:
+    if sum(int(files[e].get("Size") or 0) for e in entries) > shutil.disk_usage(folder).free:
         raise ValueError("Insufficient space for package")
-    with dest.open("xb") as out:
-        result = sp.run([tool, "x", "-so", "-spd", "--", source, member], input=secret,
-                        stdout=out, stderr=sp.PIPE)
-    if result.returncode or dest.stat().st_size != int(info["Size"]):
-        raise ValueError("Extraction failed. Check archive integrity and password")
-    return dest
+    # Never recreate archive paths, links or auxiliary executables on disk: each file is written by its own name,
+    # and a VST3 bundle gets its own files alone.
+    top = folder / Path(member).name
+    for entry in entries:
+        rel = [p for p in entry[len(member):].split("/") if p]
+        if any(p in (".", "..") for p in rel):
+            raise ValueError("The archive has a path outside the package: " + entry)
+        dest = top.joinpath(*rel)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with dest.open("xb") as out:
+            result = sp.run([tool, "x", "-so", "-spd", "--", source, entry], input=secret, stdout=out,
+                            stderr=sp.PIPE)
+        if result.returncode or dest.stat().st_size != int(files[entry]["Size"]):
+            raise ValueError("Extraction failed. Check archive integrity and password")
+    return top
 
 
 def media_dir(prefix):
@@ -111,16 +167,26 @@ def media_dir(prefix):
     return root
 
 
+def tracked(prefix):
+    """The folders in which an installer adds what Premiere loads: MediaCore, CEP's extension folders, the UXP
+    plug-in folders and the VST3 folder."""
+    px = pe.Prefix(prefix)
+    folders = [media_dir(prefix), *px.cep_dirs, *(f for s in px.uxp for f in s.folders), px.vst3]
+    return [(f, f == folders[0]) for f in folders]
+
+
 def inventory(prefix):
-    root = media_dir(prefix)
     result = {}
-    for directory, _, files in os.walk(root):
-        for name in files:
-            path = Path(directory) / name
-            if path.suffix.lower() in MODULES and not path.is_symlink() and path.is_file():
-                st = path.stat()
-                if st.st_size:
-                    result[path.relative_to(root)] = (st.st_size, st.st_mtime_ns)
+    for root, modules_only in tracked(prefix):
+        for directory, _, files in os.walk(root):
+            for name in files:
+                path = Path(directory) / name
+                if modules_only and path.suffix.lower() not in MODULES:
+                    continue
+                if not path.is_symlink() and path.is_file():
+                    st = path.stat()
+                    if st.st_size:
+                        result[path.relative_to(prefix)] = (st.st_size, st.st_mtime_ns)
     return result
 
 
@@ -193,6 +259,8 @@ def exchange(src, dst):
 
 
 def install(package, prefix, runner, interactive):
+    if pe.vst3_bundle(package).suffix.lower() in PACKAGES | MODULES:
+        return pe.install(pe.Prefix(prefix, os.environ.get("PP_DIR")), package, prefix.parent / "plugin-backups")
     with package.open("rb") as f:
         if package.suffix.lower() != ".msi" and f.read(2) != b"MZ":
             raise ValueError("Expected a Windows executable or plug-in")
@@ -202,21 +270,14 @@ def install(package, prefix, runner, interactive):
     stage = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=backups))
     try:
         sp.run(["cp", "-a", "--reflink=auto", str(prefix) + "/.", stage], check=True)
-        if package.suffix.lower() in MODULES:
-            root = media_dir(stage)
-            root.mkdir(parents=True, exist_ok=True)
-            target = root / package.name
-            if target.is_symlink():
-                raise ValueError("Cannot replace a linked plug-in")
-            shutil.copyfile(package, target)
-        else:
-            run_setup(package, stage, runner, interactive)
+        run_setup(package, stage, runner, interactive)
         after = inventory(stage)
-        if before.keys() - after.keys():
+        modules = MEDIA.parts
+        if any(key.parts[:len(modules)] == modules for key in before.keys() - after.keys()):
             raise ValueError("Setup removed existing plug-ins. Original prefix retained")
         changed = sum(before.get(key) != value for key, value in after.items())
         if not changed:
-            raise ValueError("No new or updated MediaCore plug-ins found. Original prefix retained")
+            raise ValueError("No new or updated plug-ins or extensions found. Original prefix retained")
     except BaseException:
         shutil.rmtree(stage)
         raise
@@ -227,17 +288,26 @@ def install(package, prefix, runner, interactive):
 def main(args):
     prefix = Path(os.environ["WINEPREFIX"]).absolute()
     runner = Path(os.environ["WINE_BIN_DIR"]).resolve().parent
-    if args.restore and (args.source or args.inspect or args.gui):
-        raise ValueError("Use --restore with a backup path alone")
+    if sum(map(bool, (args.restore, args.list, args.remove))) > 1 or (
+            (args.restore or args.list or args.remove) and (args.source or args.inspect)):
+        raise ValueError("Use --restore, --list and --remove alone")
     if args.gui and not shutil.which("zenity"):
         if shutil.which("notify-send"):
             sp.run(["notify-send", "Premiere", "Install Zenity to use the plug-in picker"])
         raise ValueError("GUI requires Zenity")
-    if not args.source and args.gui:
-        args.source = dialog("--file-selection", "--title=Premiere • Install plug-in",
-                             "--file-filter=Packages | *.zip *.rar *.7z *.exe *.msi *.prm *.aex", "--file-filter=All | *")
     if not args.inspect and (prefix.is_symlink() or not (prefix / "system.reg").is_file()):
         raise ValueError("Select an existing PremiereNux prefix")
+    if args.list:
+        text = pe.report(pe.Prefix(prefix, os.environ.get("PP_DIR")))
+        if args.gui:
+            sp.run(["zenity", "--text-info", "--title=Premiere • Plug-ins and extensions", "--width=900",
+                    "--height=640", "--font=monospace"], input=text, text=True)
+            return None
+        return text
+    if not args.source and args.gui and not args.restore and not args.remove:
+        args.source = dialog("--file-selection", "--title=Premiere • Install plug-in",
+                             "--file-filter=Packages | *.zxp *.ccx *.vst3 *.zip *.rar *.7z *.exe *.msi *.prm *.aex",
+                             "--file-filter=All | *")
     lock_path = os.getenv("PRNUX_PLUGIN_LOCK", str(prefix) + ".plugins.lock")
     with open(lock_path if not args.inspect else os.devnull, "a") as lock:
         if not args.inspect:
@@ -247,14 +317,25 @@ def main(args):
                 raise ValueError("Close Premiere and any running installer first") from None
         if args.restore:
             path = Path(args.restore).absolute()
-            if (path.parent != prefix.parent / "plugin-backups" or path.is_symlink()
-                    or not (path / "system.reg").is_file()):
+            if path.parent != prefix.parent / "plugin-backups" or path.is_symlink():
                 raise ValueError("Choose a backup from this installation")
-            exchange(path, prefix)
-            return f"Restored. Previous prefix saved at {path}"
-        if not args.source or not Path(args.source).is_file():
+            if (path / "system.reg").is_file():
+                exchange(path, prefix)
+                return f"Restored. Previous prefix saved at {path}"
+            if not pe.is_item_backup(path):
+                raise ValueError("Choose a backup from this installation")
+            px = pe.Prefix(prefix, os.environ.get("PP_DIR"))
+            done = pe.restore(px, path)
+            if not done:
+                return "Nothing to restore"
+            return "\n".join(["%s %s" % (what.capitalize(), px.shown(p)) for p, what in done] + [
+                f"Backup: {path} (--restore again undoes this)"])
+        if args.remove:
+            return pe.remove(pe.Prefix(prefix, os.environ.get("PP_DIR")), args.remove, prefix.parent / "plugin-backups")
+        source = Path(args.source or "")
+        if not args.source or not (source.is_file() or (source.is_dir() and source.suffix.lower() == ".vst3")):
             raise ValueError("Select a package file")
-        source = Path(args.source).resolve()
+        source = source.resolve()
         with tempfile.TemporaryDirectory(dir=prefix.parent if not args.inspect else None) as folder:
             package = unpack(source, Path(folder), args)
             if args.inspect:
@@ -265,12 +346,14 @@ def main(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", nargs="?")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("source", nargs="?", help="a .zxp, .ccx, .vst3, .prm, .aex, .exe, .msi, .zip, .rar or .7z")
     parser.add_argument("--member", help="exact package path inside an archive")
     parser.add_argument("--inspect", action="store_true", help="print the selected filename without installing")
     parser.add_argument("--interactive", action="store_true", help="show Inno Setup or MSI instead of quiet setup")
-    parser.add_argument("--restore", metavar="BACKUP")
+    parser.add_argument("--restore", metavar="BACKUP", help="undo the install or removal that made BACKUP")
+    parser.add_argument("--list", action="store_true", help="list the extensions and plug-ins in the prefix")
+    parser.add_argument("--remove", metavar="NAME", help="remove an extension or plug-in (its id or folder name)")
     parser.add_argument("--gui", action="store_true")
     options = parser.parse_args()
     try:

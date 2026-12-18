@@ -163,10 +163,45 @@ DIR can also be the `MediaCore` folder, a CEP `extensions` folder, one plug-in o
 Windows layout (`Program Files`, `ProgramData`, a user's `AppData`), which is linked at the same path. A plug-in folder
 under MediaCore becomes a real folder of links to its files (Premiere does not scan linked folders). Support folders
 that match a plug-in (for example `Program Files/BorisFX`, `ProgramData/GenArts`, `Program Files/Voukoder`) are linked,
-and `scripts/premiere_ext.py --register` sets Voukoder's COM registration and Sapphire's registry entries through Wine;
-CEP extensions get `PlayerDebugMode=1`. The links stay in the prefix, so later starts from the menu entry use them. The
-source folders must stay available; real files or folders of the same name in the prefix are not replaced (the launcher
-says so in its output and `extensions.log`, and Premiere starts with the rest).
+and `scripts/premiere_ext.py --register` sets Voukoder's COM registration and Sapphire's registry entries through Wine.
+The links stay in the prefix, so later starts from the menu entry use them. The source folders must stay available;
+real files or folders of the same name in the prefix are not replaced (the launcher says so in its output and
+`extensions.log`, and Premiere starts with the rest).
+
+### Where Premiere looks, and the check before each start
+
+`scripts/premiere_extensions.py` holds what Premiere Pro 27.0.1 (CEP 12.2, UXP plug-in client 2.6.0) does under Wine,
+checked in `CEP12-PPRO.log` and `UXPLogs_*.log` with their logging turned up:
+
+- **CEP extensions** come from Premiere's own `CEP\extensions`, `Program Files (x86)\Common Files\Adobe\CEP\extensions`,
+  `Program Files\Common Files\Adobe\CEP\extensions` and the user's `AppData\Roaming\Adobe\CEP\extensions`. CEP opens
+  an extension with a signature (`META-INF\signatures.xml`; a self-signed one counts) only when the extension has each
+  file that the signature lists, unchanged, and no other file: one added file (a log, a setting) is enough to refuse
+  it. An extension without a signature, or with such a difference, opens only with `PlayerDebugMode` "1" under
+  `HKCU\Software\Adobe\CSXS.<major version of CEP>`; otherwise its item in *Window > Extensions* opens nothing, and the
+  log says `Signature verification failed`. Signatures verify under Wine as under Windows, and an extension that CEP
+  opens runs its HTML, Node.js and ExtendScript as on Windows.
+- **UXP plug-ins**: each scope, all users (`Program Files\Common Files\Adobe\UXP`) and the user
+  (`AppData\Roaming\Adobe\UXP`), loads the plug-ins that Adobe's list `PluginsInfo\v1\premierepro.json` of the scope
+  names when the scope has that file, and else every plug-in folder in its `Plugins\External` folder. A plug-in that the
+  list leaves out does not load, nor does any of the scope when UXP cannot read the list; an entry without
+  `hostMinVersion` is passed over. A plug-in without a signature loads. *Browse Plugins* and *Manage Plugins* need
+  Creative Cloud.
+- **VST3 plug-ins** are in `Program Files\Common Files\VST3`; Premiere finds one added after its first start after
+  *Scan for Plug-Ins* in *Preferences > Audio > Audio Plug-in Manager*.
+
+Before each start the launcher runs `premiere_extensions.py check`: it reads the version of CEP from `PlugPlug.dll`,
+compares each extension's files with its signature (SHA-256 digests of the files it lists, and the files it does not
+list), and turns `PlayerDebugMode` on with `regedit` when an extension needs it, or when the last `CEP12-PPRO.log` names
+an extension that CEP refused. A cache (`cache/extensions.json` in the install folder) keeps the result with the
+sizes and times of each extension's files, so a signature is read again only after a file changed; the check takes
+about 50 ms. It also enters in the user's list of UXP plug-ins a plug-in folder that the list leaves out, and moves a
+list that UXP cannot read out of the way. `PRNUX_EXT_CHECK=0` leaves the check out.
+
+`install_plugin.sh` installs a `.zxp`, `.ccx`, `.vst3`, `.prm` or `.aex` in place: the package is unpacked next to its
+destination (no path outside it, no links), checked, and swapped in with one rename; what it replaces goes to a
+backup folder with an `item.json` that `--restore` reads. A package whose manifest is for another app, whose host
+range leaves this Premiere out, that needs a newer CEP or a later Premiere is refused before anything changes.
 
 The shared plug-in folder `Program Files/Adobe/Common` (8 GB, shared with After Effects) is not copied; use
 `--ext-location` to link its `Plug-ins/7.0/MediaCore` folder into the prefix (see above).
@@ -174,10 +209,12 @@ The shared plug-in folder `Program Files/Adobe/Common` (8 GB, shared with After 
 ## Menu entries and project files
 
 The menu entry also opens `.prproj` files (MIME type `application/x-premiere-project`), and `launch_premiere.sh FILE...`
-passes files to Premiere. Wine's `winemenubuilder` is off, in the prefix and in the setup prefix. In the setup prefix it
-had added a second "Adobe Premiere Pro 2026" menu entry and a `.prproj` type. Both started Premiere in the setup prefix
-with the system's Wine, without the launcher's settings, the drop library or the CUDA bridge. The installer removes such
-entries, and `doctor.sh` counts them.
+passes files to Premiere. `.zxp` and `.ccx` files (`application/x-adobe-zxp`, `application/x-adobe-ccx`) open with a
+hidden entry, `premierenux-plugin.desktop`, which runs `install_plugin.sh --gui` on them; the menu entry's actions
+install a plug-in and list the plug-ins and extensions. Wine's `winemenubuilder` is off, in the prefix and in the setup
+prefix. In the setup prefix it had added a second "Adobe Premiere Pro 2026" menu entry and a `.prproj` type. Both
+started Premiere in the setup prefix with the system's Wine, without the launcher's settings, the drop library or the
+CUDA bridge. The installer removes such entries, and `doctor.sh` counts them.
 
 ## The sound server
 

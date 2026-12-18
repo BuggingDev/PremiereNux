@@ -26,6 +26,8 @@ and most need no Wine.
 |---|---|
 | `premiere_settings.sh` | the settings that the launcher writes for Premiere 2024 to 2027 |
 | `premiere_ext.sh` | the links of plug-ins and extensions (`--ext-location`) |
+| `install_plugin.sh` | a plug-in file installed and restored, the lock that the launcher holds, the refusals, and the choice of a file in an archive |
+| `premiere_extensions.sh` | extension, UXP and VST3 packages installed in place, refused, listed, removed and restored; the check for PlayerDebugMode and Adobe's list of UXP plug-ins |
 | `setup_media.sh` | the run of Adobe's setup |
 | `menu_entry.sh` | the installer's menu step, with the desktop shortcut |
 | `start_project.sh` | the launcher up to the start of Wine, with a stand-in for Wine |

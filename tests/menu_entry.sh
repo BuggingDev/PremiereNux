@@ -45,6 +45,14 @@ run_step "$desk"
 grep -qxF "Exec=$tmp/home/scripts/launch_premiere.sh %f" "$apps/premierenux.desktop"
 grep -qx 'MimeType=application/x-premiere-project;' "$apps/premierenux.desktop"
 grep -q 'pattern="\*.prproj" weight="60"' "$data/mime/packages/premierenux.xml"
+# .zxp and .ccx files open with the plug-in installer; the menu entry lists what is installed
+grep -q 'pattern="\*.zxp" weight="60"' "$data/mime/packages/premierenux.xml"
+grep -q 'pattern="\*.ccx" weight="60"' "$data/mime/packages/premierenux.xml"
+grep -qxF "Exec=\"$tmp/home/scripts/install_plugin.sh\" --gui %f" "$apps/premierenux-plugin.desktop"
+grep -qx 'MimeType=application/x-adobe-zxp;application/x-adobe-ccx;' "$apps/premierenux-plugin.desktop"
+grep -qx 'NoDisplay=true' "$apps/premierenux-plugin.desktop"
+grep -qxF "Exec=\"$tmp/home/scripts/install_plugin.sh\" --list --gui" "$apps/premierenux.desktop"
+[ -x "$tmp/home/scripts/premiere_extensions.py" ]
 [ -x "$tmp/home/scripts/launch_premiere.sh" ]
 # the desktop copy: the same entry, executable, and written again over an older one
 cmp -s "$apps/premierenux.desktop" "$desk/premierenux.desktop"
@@ -79,5 +87,6 @@ for how in with without; do
 done
 if command -v update-mime-database > /dev/null 2>&1; then
     [ -f "$data/mime/application/x-premiere-project.xml" ]
+    [ -f "$data/mime/application/x-adobe-zxp.xml" ] && [ -f "$data/mime/application/x-adobe-ccx.xml" ]
 fi
 echo "Menu entry tests passed"

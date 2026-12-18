@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PremiereNux contributors
-# Prints what is needed to understand a problem: the installation, Wine, its drives and locale, the graphics route,
-# sound, fonts and the last run.
+# Prints what is needed to understand a problem: the installation, Wine, the plug-ins and extensions, the drives and
+# locale, the graphics route, sound, fonts and the last run.
 # Changes nothing. Paste the output into a bug report.
 #
 #   doctor.sh
@@ -80,6 +80,12 @@ if command -v python3 > /dev/null 2>&1; then
     else warn "python-xlib missing: empty popup windows can stay on top ($(prnux_pkg_hint python3-xlib))"; fi
 else
     warn "python3 missing: Premiere's settings for Wine are not written ($(prnux_pkg_hint python3 python3-xlib))"
+fi
+
+# the extension panels (CEP), UXP plug-ins, MediaCore and VST3 plug-ins, and whether Premiere loads each one
+if command -v python3 > /dev/null 2>&1 && [ -f "$WINEPREFIX/system.reg" ]; then
+    sec "Plug-ins and extensions"
+    python3 -I "$HERE/premiere_extensions.py" list "$WINEPREFIX" "$PP_DIR" 2>&1 | sed 's/^./  &/'
 fi
 
 sec "Drives and locale"
