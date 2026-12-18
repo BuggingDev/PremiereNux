@@ -326,7 +326,7 @@ set up and `doctor.sh` reports:
 ## Premiere first: CPU, disk and memory
 
 Premiere runs in a systemd scope of its own (`premierenux-<pid>.scope`, started with `systemd-run --user --scope`) with
-`CPUWeight=1000`, `IOWeight=1000`, `MemorySwapMax=2G` and `ManagedOOMPreference=avoid`. KDE and GNOME start every
+`CPUWeight=1000`, `IOWeight=1000`, `MemorySwapMax=2G`, `ManagedOOMPreference=avoid` and `OOMPolicy=continue`. KDE and GNOME start every
 application in a scope of its own with the weight 100, and the kernel shares CPU time among the scopes by weight,
 whatever the nice values inside them (disk time too, on a disk with the BFQ scheduler). Checked with 26.5.2 on a
 12-thread CPU while a compiler in a terminal kept about ten threads busy, playing 20 s of a 2880×1620, 60 fps, 188
@@ -335,6 +335,11 @@ Mbit/s H.264 clip at 1/2 resolution from a 5400 rpm hard disk, with the clip out
 dropped none either way, so what fell behind were the reads from the disk. `MemorySwapMax` keeps all but 2 GiB of
 Premiere in RAM. In the test, 5.3 GB of an idle Premiere had gone to swap, more than any other application had. Bringing
 it back costs time, and systemd-oomd stops the application with the most swap when RAM and swap are both over 90 % full.
+When the kernel's OOM killer ends one process of a scope, systemd stops the whole scope unless it has
+`OOMPolicy=continue`. Plug-ins start programs of their own in Premiere's scope: BCC Particle Illusion's window grew to
+15 GB, the OOM killer ended it, and systemd then ended Premiere. With `OOMPolicy=continue` only that program ends: in a
+test scope capped at 12 GB the OOM killer ended `Particle Illusion.exe` at 6 GB, and Premiere went on playing. A systemd
+that does not take the property for a scope gets the scope without it.
 `PRNUX_PRIORITY=0` leaves the scope out; where `systemd-run --user` does not work, Premiere starts as before.
 
 ## Thread hints

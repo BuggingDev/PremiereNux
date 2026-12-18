@@ -21,7 +21,7 @@ What the installer puts in place, what the launcher does at each start of Premie
 | Step | Why |
 |---|---|
 | Wine TkG staging 11.17, DXVK 3.0.1, vkd3d-proton 3.0.1 (nvidia-libs 1.0.2 only with `--cuda`) | the NuxFX stack (it was tested with Wine 11.12; 11.17 is needed for Premiere Pro 2026: Wine 11.12's gdiplus replaces the family name of a private font by its full name, so 2026 stops with "FontFamilyNotFound Font: Adobe Clean"); every download is pinned by SHA-256 |
-| `wine-speed/`: Wine's `gdiplus.dll` with three speed patches, Wine keeping 64 unused fonts in place of 10 (`win32u.so`), and Wine's `winmm.dll` and `winepulse.so` with an even sound clock; that `gdiplus.dll` also hands what was drawn to the screen every 2 ms; Wine's Wayland driver (`winewayland.so`) with drag and drop; Wine's `comdlg32.dll`, whose file dialog draws the controls that a program adds anew when the program enables or disables them | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, text is measured and drawn 4 to 10 times faster, and images 2 to 20 times. The clock of the sound that Premiere plays (MME) moves on in steps of 1 ms in place of 10 ms steps that came 5 to 16 ms apart, its buffers go to the sound server at once and come back as soon as they have played, so Premiere's sound needs 20 ms of latency in place of 30, and Wine's sound threads get the priority they ask for. A frame that a display thread draws reaches the screen about 1.5 ms later, where it could wait 50 ms or never show (see [Speed and latency](performance.md)). Wine 11.17's Wayland driver takes no drops; the one of `wine-speed/` does (see [Drag and drop](#drag-and-drop)). The *Import Folder* button of Premiere's *Import* dialog went on looking enabled while Premiere had disabled it (see [Eyedroppers and Windows' dialogs](#eyedroppers-and-windows-dialogs)). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
+| `wine-speed/`: Wine's `gdiplus.dll` with three speed patches, Wine keeping 64 unused fonts in place of 10 (`win32u.so`), and Wine's `winmm.dll` and `winepulse.so` with an even sound clock; that `gdiplus.dll` also hands what was drawn to the screen every 2 ms; Wine's Wayland driver (`winewayland.so`) with drag and drop; Wine's `comdlg32.dll`, whose file dialog draws the controls that a program adds anew when the program enables or disables them; Wine's `user32.dll` with one instruction changed by `scripts/window_text.py` | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, text is measured and drawn 4 to 10 times faster, and images 2 to 20 times. The clock of the sound that Premiere plays (MME) moves on in steps of 1 ms in place of 10 ms steps that came 5 to 16 ms apart, its buffers go to the sound server at once and come back as soon as they have played, so Premiere's sound needs 20 ms of latency in place of 30, and Wine's sound threads get the priority they ask for. A frame that a display thread draws reaches the screen about 1.5 ms later, where it could wait 50 ms or never show (see [Speed and latency](performance.md)). Wine 11.17's Wayland driver takes no drops; the one of `wine-speed/` does (see [Drag and drop](#drag-and-drop)). The *Import Folder* button of Premiere's *Import* dialog went on looking enabled while Premiere had disabled it (see [Eyedroppers and Windows' dialogs](#eyedroppers-and-windows-dialogs)). Sapphire's Preset Browser hands its choice back to Premiere (see [Sapphire and Continuum](#sapphire-and-continuum)). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
 | The `ntsync` module, loaded now and at each boot (`/etc/modules-load.d/premierenux-ntsync.conf`), when the kernel has it and does not load it | Wine waits on events, mutexes and semaphores in the kernel through `/dev/ntsync`; without it each wait is a round trip to the wineserver (see [Waiting and scheduling](performance.md#waiting-and-scheduling)) |
 | A nice limit of -11 for the user (`/etc/security/limits.d/99-premierenux.conf`, from the next login), when the user may set no nice value below 0 | Wine gives a thread the nice value of its Windows priority only when it may lower nice values: then Premiere's playback and audio threads come before its background work (see [Waiting and scheduling](performance.md#waiting-and-scheduling)) |
 | On hosts that reach the GPU through Direct3D 12 (`/dev/dxg`): Mesa 25.2.8 dzn and OpenGL driver | prebuilt by NuxFX (Vulkan on Direct3D 12), with its patch 28 that Object Mask needs (the DirectML kernel of the tool crashed the Direct3D 12 driver of an NVIDIA GPU); a package of another build is replaced. Other hosts use their own Vulkan and OpenGL and skip this (`--no-dzn`) |
@@ -205,6 +205,48 @@ range leaves this Premiere out, that needs a newer CEP or a later Premiere is re
 
 The shared plug-in folder `Program Files/Adobe/Common` (8 GB, shared with After Effects) is not copied; use
 `--ext-location` to link its `Plug-ins/7.0/MediaCore` folder into the prefix (see above).
+
+### Sapphire and Continuum
+
+Checked with Sapphire 2026.5 and Continuum 2026.5 in Premiere 27.0.1 (X11 driver, CUDA bridge): their effects and
+transitions are in the Effects panel, take their controls, and render in the Program monitor and in playback.
+Sapphire's Preset Browser, Save Preset dialog, Effect Builder, Flare Designer and Mocha, and Continuum's FX Browser,
+FX Editor and Mocha open, draw, and hand their result back to Premiere.
+
+Sapphire's tools are programs of their own. While one starts, the plug-in shows a box ("S_Glow is starting the Preset
+Browser...") and finds it again in a `WH_CBT` hook: at `HCBT_ACTIVATE` it reads the title of the window with
+`GetWindowTextA` and compares it with the box's. When the Preset Browser comes to the front, Wine calls the hook for
+handle 0. For a handle that is no window, Wine's `GetWindowTextA` converts a heap buffer that nothing filled, so it
+returned what an earlier call had left there: the box's own title. The plug-in took handle 0 for its box and never read
+the Preset Browser's answer, and Premiere and the Preset Browser waited for each other. `scripts/window_text.py` makes
+`GetWindowTextA` write an empty text into that buffer first, so it gives an empty text, as on Windows; `install.sh`
+changes the runner's `user32.dll` so (pinned by SHA-256; `--stock-wine` puts the runner's own back), and `doctor.sh`
+shows which one the runner has.
+
+Not solved:
+
+- **BCC Title Studio**: its window opens and edits text, but its Composite view stays white after the message "Unable
+  to apply valid pixel format". The effect itself renders in Premiere. For that view the plug-in asks
+  `wglChoosePixelFormatARB` for a double-buffered window format with 8 bits each of red, green, blue and alpha, a
+  24-bit depth buffer and 8 samples (read from `Continuum_3DObjects_AE.dll`; Wine's `+opengl` trace shows the call). It
+  gets no format, and then calls `SetPixelFormat` with format 0. Wine 11.17's X11 driver takes its OpenGL formats from
+  EGL, and NVIDIA's EGL offers alpha only with a 32-bit X visual. The X11 driver does not let a format draw to a window
+  when its visual's depth differs from the screen's (24), so no window format has alpha bits at all (checked on an RTX
+  4060 Ti with driver 620.85.02: 69 configs, the 20 with alpha draw only to pbuffers and bitmaps). The same request
+  without alpha finds two formats. NVIDIA's GLX has the format the plug-in wants (alpha with a 24-bit visual), but with
+  Wine's GLX path (`UseEGL=N` in `HKCU\Software\Wine\X11 Driver`) Premiere 27.0.1 stops at "Initializing
+  Application..." with every thread waiting, right after three threads create OpenGL contexts at once. A fix belongs in
+  the X11 driver (for example a window format with alpha drawn into an offscreen buffer). Formats that draw to a bitmap
+  are not the problem: a memory DC gets 207 of them, and a context on one draws into the bitmap.
+- **BCC Particle Illusion**: its window opens and draws, then its program (`Particle Illusion.exe`) grows by about 2 GB
+  a second. Started on its own, outside Premiere, it does the same. A `+relay` trace shows one thread looping: it
+  allocates 260,506,504 bytes (`malloc` through `operator new`, never freed), then several 1,144-byte blocks, then 16
+  random bytes from `CryptAcquireContextW`, `CryptGenRandom` and `CryptReleaseContext` (an ID), every 30 to 60 ms. What
+  sets that size, and why the loop does not end, is not known yet. Earlier it reached 15 GB within a minute, until the
+  kernel's OOM killer ended it, and systemd then ended the rest of Premiere's scope, Premiere with it. The launcher now
+  starts that scope with `OOMPolicy=continue` ([performance](performance.md#premiere-first-cpu-disk-and-memory)): in a
+  test scope capped at 12 GB the OOM killer ended `Particle Illusion.exe` at 6 GB, the plug-in reported "Particle
+  Illusion exited unexpectedly", and Premiere went on playing. The window itself still does not work.
 
 ## Menu entries and project files
 

@@ -24,8 +24,8 @@
 #     --build-shim           build the JSON shim from winrt-json/ instead of using the shipped one (needs mingw-w64)
 #     --build-wine-speed     build gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so and winewayland.so from
 #                            wine-speed/ in place of the shipped ones (downloads Wine's source; also --build-gdiplus)
-#     --stock-wine           keep the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so
-#                            and font cache (puts them back after wine-speed/)
+#     --stock-wine           keep the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so,
+#                            font cache and user32.dll (puts them back after wine-speed/)
 #     --force                redo parts that look finished
 #     --dry-run              show the plan and change nothing
 #     -h, --help             this text
@@ -99,6 +99,9 @@ WINEWAYLAND_STOCK_SHA=09551d399652a500e968617ee463801ef6bd32b3795f1aa7316e568bbc
 WINEWAYLAND_SHA=9411ca3a6b36a65077ab28821bcc8c9c85f70b293b66bab83f5cfe9e321aa98d
 WIN32U_STOCK_SHA=3938b040e1db56a760bddcb185083ea1912c2ad11a5f60a779081fb4b7f748f1
 WIN32U_FAST_SHA=c522bc34d50d77292340b832ad9a72adb77433d886165dcc174374b7a6092628
+# user32.dll as the runner above has it, and after scripts/window_text.py (GetWindowTextA of a handle that is no window)
+USER32_STOCK_SHA=24771ee78c548a2b6ff1ab032495aa0be277728c9ea2fda5bc23d65bae278161
+USER32_FIX_SHA=5c03b462eda63934cde92e6469b584d2a3d9dbd377a0be70559a5d1c2b371656
 
 if [ -t 1 ]; then B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; N=$'\033[0m'; else B=""; G=""; Y=""; R=""; N=""; fi
 say()   { printf '%s\n' "$*"; }
@@ -321,7 +324,7 @@ say "  Memory mappings   vm.max_map_count $MAPS$([ "$RAISE_MAPS" = 1 ] && echo "
 say "  NTSync            $(ntsync_plan)"
 say "  Thread priority   $(nice_plan)"
 say "  Wine runner       $WINE_VER (Wine TkG staging, checked by SHA-256)"
-say "  wine-speed/       $([ "$STOCK_WINE" = 1 ] && echo "off: the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so and font cache (--stock-wine)" || echo "faster drawing and frames on time (gdiplus.dll, font cache of 64), an even sound clock (winmm.dll, winepulse.so), the file dialog's own controls in their state (comdlg32.dll), drops on Wine's Wayland driver (winewayland.so)$([ "$BUILD_SPEED" = 1 ] && echo ", built here")")"
+say "  wine-speed/       $([ "$STOCK_WINE" = 1 ] && echo "off: the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, font cache and user32.dll (--stock-wine)" || echo "faster drawing and frames on time (gdiplus.dll, font cache of 64), an even sound clock (winmm.dll, winepulse.so), the file dialog's own controls in their state (comdlg32.dll), drops on Wine's Wayland driver (winewayland.so)$([ "$BUILD_SPEED" = 1 ] && echo ", built here"), Sapphire's Preset Browser that hands its choice back (user32.dll)")"
 say "  dzn + OpenGL      $([ "$DZN" = 1 ] && echo "Mesa 25.2.8 prebuilt packages of NuxFX" || echo skipped)"
 say "  DXVK / vkd3d      3.0.1 / 3.0.1"
 say "  CUDA bridge       $([ "$CUDA" = 1 ] && echo "nvidia-libs 1.0.2" || echo "off (Premiere renders in software; --cuda for its CUDA renderer on an NVIDIA GPU)")"
@@ -467,7 +470,7 @@ else
 fi
 [ -e "$WINE_BIN_DIR/wine64" ] || ln -s wine "$WINE_BIN_DIR/wine64"
 
-step "Faster drawing, an even sound clock and drops on Wayland (wine-speed/)"
+step "Faster drawing, an even sound clock, drops on Wayland and Sapphire's tools (wine-speed/)"
 # Premiere draws its interface through gdiplus, on one thread that also handles the input: Wine's gdiplus with the speed
 # patch of wine-speed/, and win32u.so keeping 64 unused fonts in place of 10, take away two thirds of that thread's
 # work during playback. That gdiplus also hands what was drawn to the X server every 2 ms (a thread that Wine lacks,
@@ -479,10 +482,15 @@ step "Faster drawing, an even sound clock and drops on Wayland (wine-speed/)"
 # wine-speed/ takes drops and files on the clipboard, and has the compositor draw the frames (PRNUX_DISPLAY=wayland,
 # docs/how-it-works.md). comdlg32.dll of wine-speed/ draws the controls that a program adds to the file dialog anew when
 # it enables or disables them: the Import Folder button of Premiere's Import dialog looked enabled while it was not.
+# scripts/window_text.py changes one instruction of user32.dll: GetWindowTextA gives an empty text for a handle that is
+# no window, as on Windows, in place of a text that an earlier call left in the heap. Sapphire's plug-ins find the box
+# that they show while their Preset Browser is open by its title; with the stale text they took handle 0 for it, and
+# Premiere and the Preset Browser waited for each other (docs/how-it-works.md).
 # Only the installer's own runner changes, only files known by their SHA-256, and the runner's own files stay in
 # backups/runner-stock (--stock-wine puts them back).
 RT_LIB="$PRNUX_HOME/runner/lib/wine"
 W32U="$RT_LIB/x86_64-unix/win32u.so"
+U32="$RT_LIB/x86_64-windows/user32.dll"
 STOCK="$PRNUX_HOME/backups/runner-stock"
 # NAME, its folder in lib/wine, the SHA-256 of the runner's own and of wine-speed/'s
 SPEED_FILES="gdiplus.dll x86_64-windows $GDIPLUS_STOCK_SHA $GDIPLUS_SHA
@@ -504,7 +512,10 @@ elif [ "$STOCK_WINE" = 1 ]; then
     if [ "$(sha_of "$W32U")" != "$WIN32U_STOCK_SHA" ] && [ "$(sha_of "$STOCK/win32u.so")" = "$WIN32U_STOCK_SHA" ]; then
         run "putting the runner's own win32u.so back" put_file "$STOCK/win32u.so" "$W32U"
     fi
-    good "the runner keeps its own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so and font cache (--stock-wine)"
+    if [ "$(sha_of "$U32")" != "$USER32_STOCK_SHA" ] && [ "$(sha_of "$STOCK/user32.dll")" = "$USER32_STOCK_SHA" ]; then
+        run "putting the runner's own user32.dll back" put_file "$STOCK/user32.dll" "$U32"
+    fi
+    good "the runner keeps its own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, font cache and user32.dll (--stock-wine)"
 else
     mkdir -p "$STOCK"
     built=0
@@ -543,6 +554,22 @@ else
         if [ "$(sha_of "$W32U")" != "$WIN32U_FAST_SHA" ]; then
             put_file "$STOCK/win32u.so" "$W32U"
             note "win32u.so did not come out as expected: the runner's own is back"
+        fi
+    fi
+    CUR=$(sha_of "$U32")
+    [ "$CUR" = "$USER32_STOCK_SHA" ] && cp -f "$U32" "$STOCK/user32.dll"
+    if [ "$CUR" = "$USER32_FIX_SHA" ]; then
+        good "GetWindowTextA gives an empty text for a handle that is no window (user32.dll)"
+    elif [ "$CUR" != "$USER32_STOCK_SHA" ]; then
+        note "the runner's user32.dll is not the one this installer knows: its GetWindowTextA is left as it is"
+    elif ! have python3; then
+        note "python3 is missing: user32.dll stays as it is, and Sapphire's Preset Browser can leave Premiere waiting"
+    else
+        soft "making GetWindowTextA give an empty text for a handle that is no window (user32.dll)" \
+            python3 -I "$HERE/scripts/window_text.py" "$U32"
+        if [ "$(sha_of "$U32")" != "$USER32_FIX_SHA" ]; then
+            put_file "$STOCK/user32.dll" "$U32"
+            note "user32.dll did not come out as expected: the runner's own is back"
         fi
     fi
 fi

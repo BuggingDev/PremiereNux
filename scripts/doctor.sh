@@ -41,6 +41,11 @@ if command -v python3 > /dev/null 2>&1 && FONTS=$(python3 -I "$HERE/font_cache.p
     if [ "$FONTS" -gt 10 ]; then ok "Wine keeps $FONTS unused fonts"
     else warn "Wine keeps $FONTS unused fonts: Premiere's interface loads fonts again on each redraw (install.sh raises it to 64)"; fi
 fi
+# Sapphire's plug-ins find the box they show while their Preset Browser is open by its title (scripts/window_text.py)
+if command -v python3 > /dev/null 2>&1 && U32=$(python3 -I "$HERE/window_text.py" --show "$RT_LIB/x86_64-windows/user32.dll" 2> /dev/null); then
+    if [ "$U32" = fixed ]; then ok "GetWindowTextA gives an empty text for a handle that is no window (user32.dll)"
+    else warn "Wine's own GetWindowTextA: Sapphire's Preset Browser can leave Premiere waiting (install.sh without --stock-wine changes user32.dll)"; fi
+fi
 DROP_LIB="$PRNUX_HOME/lib/premierenux_drop.so"
 if [ "$DISPLAY_MODE" = wayland ]; then ok "drop library: not needed on Wine's Wayland driver"
 elif [ ! -f "$DROP_LIB" ]; then warn "drop library missing: a dialog that Premiere opens for dropped files takes no input (install.sh builds it with a C compiler)"

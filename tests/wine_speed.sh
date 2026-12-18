@@ -7,6 +7,8 @@
 #    gdiplus-fast.patch and gdiplus-text.patch, and gdiplus-draw.patch after the three.
 #  - font_cache.py: on a copy of the runner's win32u.so, when the installed runner (or PRNUX_HOME's) has the one that
 #    install.sh knows.
+#  - window_text.py: it leaves a DLL without GetWindowTextA, and a file that is no DLL, as they are; on a copy of the
+#    runner's user32.dll it gives the one that install.sh pins, when the installed runner has the one it knows.
 #  - winepulse-clock.patch and winmm-clock.patch (with staging/): they apply to Wine 11.17's files. Needs the tarball.
 #  - winewayland-dnd.patch and winewayland-frame.patch: they apply to Wine 11.17's files, and the file lists of the
 #    first (text/uri-list and CF_HDROP) give what check/uricheck.c expects. Needs the tarball and a C compiler.
@@ -80,6 +82,40 @@ else
     echo "wine_speed: font_cache.py skipped (no installed runner, or no python3)"
 fi
 
+# window_text.py fails, and changes nothing, where it does not find GetWindowTextA's code; on a copy of the runner's
+# user32.dll it gives the one that install.sh pins
+if command -v python3 > /dev/null 2>&1; then
+    cp wine-speed/gdiplus.dll "$t/other.dll"
+    printf 'no DLL' > "$t/text.dll"
+    before=$(cat "$t/other.dll" "$t/text.dll" | sha256sum)
+    if python3 -I scripts/window_text.py "$t/other.dll" 2> /dev/null ||
+       python3 -I scripts/window_text.py "$t/text.dll" 2> /dev/null ||
+       [ "$(cat "$t/other.dll" "$t/text.dll" | sha256sum)" != "$before" ] || compgen -G "$t/*.window-text-*" > /dev/null; then
+        echo "wine_speed: FAILED: window_text.py took a file without GetWindowTextA's code"; fail=1
+    else
+        echo "wine_speed: window_text.py leaves a DLL without GetWindowTextA, and a file that is no DLL, alone"
+    fi
+fi
+U32="${PRNUX_HOME:-$HOME/.local/share/premierenux}/runner/lib/wine/x86_64-windows/user32.dll"
+if [ -f "$U32" ] && command -v python3 > /dev/null 2>&1; then
+    cp "$U32" "$t/user32.dll"
+    case "$(sha256sum "$t/user32.dll" | cut -c1-64)" in
+        "$(pin USER32_FIX_SHA)") echo "wine_speed: the runner's user32.dll has window_text.py's change already" ;;
+        "$(pin USER32_STOCK_SHA)")
+            python3 -I scripts/window_text.py "$t/user32.dll" > /dev/null
+            if [ "$(sha256sum "$t/user32.dll" | cut -c1-64)" = "$(pin USER32_FIX_SHA)" ] &&
+               python3 -I scripts/window_text.py "$t/user32.dll" | grep -q 'already' &&
+               [ "$(python3 -I scripts/window_text.py --show "$t/user32.dll")" = fixed ]; then
+                echo "wine_speed: window_text.py gives the user32.dll that install.sh pins, and leaves it so"
+            else
+                echo "wine_speed: FAILED: window_text.py did not give USER32_FIX_SHA"; fail=1
+            fi ;;
+        *) echo "wine_speed: window_text.py skipped (the runner's user32.dll is not the one install.sh knows)" ;;
+    esac
+else
+    echo "wine_speed: window_text.py on the runner's user32.dll skipped (no installed runner, or no python3)"
+fi
+
 # the installer's step on copies of the runner's own files (from the installed runner, or its backups): it puts the
 # faster ones in and keeps the originals, a second run changes nothing, and --stock-wine puts the originals back
 stock_copy() { # NAME SUBDIR SHA: prints a copy of the runner's own file that has this SHA-256
@@ -95,7 +131,8 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
    SC=$(stock_copy comdlg32.dll x86_64-windows "$(pin COMDLG32_STOCK_SHA)") &&
    SP=$(stock_copy winepulse.so x86_64-unix "$(pin WINEPULSE_STOCK_SHA)") &&
    SL=$(stock_copy winewayland.so x86_64-unix "$(pin WINEWAYLAND_STOCK_SHA)") &&
-   SW=$(stock_copy win32u.so x86_64-unix "$(pin WIN32U_STOCK_SHA)") && command -v python3 > /dev/null 2>&1; then
+   SW=$(stock_copy win32u.so x86_64-unix "$(pin WIN32U_STOCK_SHA)") &&
+   SU=$(stock_copy user32.dll x86_64-windows "$(pin USER32_STOCK_SHA)") && command -v python3 > /dev/null 2>&1; then
     h="$t/home"
     mkdir -p "$h/runner/bin" "$h/runner/lib/wine/x86_64-windows" "$h/runner/lib/wine/x86_64-unix"
     cp "$SG" "$h/runner/lib/wine/x86_64-windows/gdiplus.dll"
@@ -104,6 +141,7 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
     cp "$SP" "$h/runner/lib/wine/x86_64-unix/winepulse.so"
     cp "$SL" "$h/runner/lib/wine/x86_64-unix/winewayland.so"
     cp "$SW" "$h/runner/lib/wine/x86_64-unix/win32u.so"
+    cp "$SU" "$h/runner/lib/wine/x86_64-windows/user32.dll"
     awk '/^step "Faster drawing/ { p = 1 } /^# install_mesa/ { p = 0 } p' install.sh > "$t/speed.sh"
     run_step() { # STOCK_WINE
         (
@@ -112,7 +150,8 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
             note() { echo "note $*"; }
             have() { command -v "$1" > /dev/null 2>&1; }
             run() { shift; "$@"; }
-            eval "$(grep -E '^(GDIPLUS|WINMM|COMDLG32|WINEPULSE|WINEWAYLAND|WIN32U)_[A-Z_]*SHA=' install.sh)"
+            soft() { shift; "$@"; }
+            eval "$(grep -E '^(GDIPLUS|WINMM|COMDLG32|WINEPULSE|WINEWAYLAND|WIN32U|USER32)_[A-Z_]*SHA=' install.sh)"
             HERE=$PWD PRNUX_HOME=$h WINE_BIN_DIR=$h/runner/bin DL=$t/dl STOCK_WINE=$1 BUILD_SPEED=0
             # shellcheck disable=SC1091
             . "$t/speed.sh"
@@ -121,13 +160,13 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
     L=$h/runner/lib/wine
     sums() { sha256sum "$L/x86_64-windows/gdiplus.dll" "$L/x86_64-windows/winmm.dll" \
                  "$L/x86_64-windows/comdlg32.dll" "$L/x86_64-unix/winepulse.so" "$L/x86_64-unix/winewayland.so" \
-                 "$L/x86_64-unix/win32u.so" | cut -c1-64 | tr '\n' ' '; }
+                 "$L/x86_64-unix/win32u.so" "$L/x86_64-windows/user32.dll" | cut -c1-64 | tr '\n' ' '; }
     fast="$(pin GDIPLUS_SHA) $(pin WINMM_SHA) $(pin COMDLG32_SHA) $(pin WINEPULSE_SHA) $(pin WINEWAYLAND_SHA)"
-    fast="$fast $(pin WIN32U_FAST_SHA) "
+    fast="$fast $(pin WIN32U_FAST_SHA) $(pin USER32_FIX_SHA) "
     stock="$(pin GDIPLUS_STOCK_SHA) $(pin WINMM_STOCK_SHA) $(pin COMDLG32_STOCK_SHA) $(pin WINEPULSE_STOCK_SHA)"
-    stock="$stock $(pin WINEWAYLAND_STOCK_SHA) $(pin WIN32U_STOCK_SHA) "
+    stock="$stock $(pin WINEWAYLAND_STOCK_SHA) $(pin WIN32U_STOCK_SHA) $(pin USER32_STOCK_SHA) "
     backups() { (cd "$h/backups/runner-stock" && sha256sum gdiplus.dll winmm.dll comdlg32.dll winepulse.so \
-                 winewayland.so win32u.so | cut -c1-64 | tr '\n' ' '); }
+                 winewayland.so win32u.so user32.dll | cut -c1-64 | tr '\n' ' '); }
     run_step 0
     step_ok=1
     [ "$(sums)" = "$fast" ] || step_ok=0
@@ -135,6 +174,7 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
     run_step 0
     [ "$(grep -c 'of wine-speed/ is in the runner' "$t/step.out")" = 5 ] || step_ok=0
     grep -q 'keeps 64 unused fonts' "$t/step.out" || step_ok=0
+    grep -q 'GetWindowTextA gives an empty text' "$t/step.out" || step_ok=0
     [ "$(sums)" = "$fast" ] || step_ok=0
     # a file of an earlier wine-speed/ (here any other file) gives way to this one, and the backup stays
     printf 'earlier' >> "$L/x86_64-windows/gdiplus.dll"
@@ -146,14 +186,14 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
     run_step 1
     [ "$(sums)" = "$stock" ] || step_ok=0
     if [ "$step_ok" = 1 ]; then
-        echo "wine_speed: the installer's step puts the six files in, keeps the originals, replaces files of an" \
+        echo "wine_speed: the installer's step puts the seven files in, keeps the originals, replaces files of an" \
              "earlier wine-speed/, and --stock-wine puts them back"
     else
         sed 's/^/wine_speed: /' "$t/step.out"; echo "wine_speed: FAILED: the installer's step"; fail=1
     fi
 else
     echo "wine_speed: the installer's step skipped (no runner's own gdiplus.dll, winmm.dll, comdlg32.dll," \
-         "winepulse.so, winewayland.so and win32u.so here, or no python3)"
+         "winepulse.so, winewayland.so, win32u.so and user32.dll here, or no python3)"
 fi
 
 # the changed functions against the original ones
