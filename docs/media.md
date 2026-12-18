@@ -57,12 +57,14 @@ python3 scripts/prepare_media.py "$HOME/Videos/Editing copies" /mnt/data/clip.mp
 ```
 
 The tool returns ordinary H.264/AAC MP4s and supported still images directly. It can copy H.264 streams while
-converting Opus to AAC, convert 8-bit AV1 or VP9 to H.264, and prepare PNGs from WebP or AVIF. High bit depth
-video gets a larger ProRes copy. For supported NVIDIA hardware it tries GPU decoding and encoding for compatible
-8-bit input, with a CPU fallback. An editing copy can change compression, metadata, timing or color. Keep the
-source. Copies stay in the output folder for reuse and projects link to them. Do not clear it while projects
-use these files. The tool leaves 4 GiB free as a working margin. Use `--force` before the output directory for
-an input that passes the initial checks yet fails to import.
+converting Opus to AAC, convert 8-bit AV1 or VP9 to H.264, and prepare PNGs from WebP, AVIF, SVG, JPEG XL, QOI, HEIC
+and other pictures that FFmpeg reads. A file with sound alone (FLAC, Opus, OGG, WMA, APE, WavPack, ...) gets a WAV
+with the samples' format (16 or 24-bit PCM, else 32-bit float), and subtitles (ASS, SSA, VTT, SAMI, LRC, ...) an SRT
+file. High bit depth video gets a larger ProRes copy. For supported NVIDIA hardware it tries GPU decoding and
+encoding for compatible 8-bit input, with a CPU fallback. An editing copy can change compression, metadata, timing
+or color. Keep the source. Copies stay in the output folder for reuse and projects link to them. Do not clear it
+while projects use these files. The tool leaves 4 GiB free as a working margin. Use `--force` before the output
+directory for an input that passes the initial checks yet fails to import.
 
 ### A click on the timeline shows its frame sooner
 
@@ -82,6 +84,41 @@ key frame every 250 frames and on its `--seek` copy (NVENC, 6% larger), 40 rando
 315 ms in the median and 588 ms at the 90th percentile with four threads, and 38 and 61 ms with the copy (with one
 thread 1032 and 1791 ms, and 80 and 154 ms). With libx264 a key frame every 15 frames made the file 14% larger than one
 every 250. Copies made before this change keep their key frames; `--seek` makes a new one.
+
+## Files that Premiere does not import
+
+*File > Import* uses Wine's file dialog, with `comdlg32.dll` of `wine-speed/` (`comdlg32-import.patch`). Premiere 2027
+lists 103 types in its *All Supported Media* filter; the launcher adds 84 that `prepare_media.py` converts (`python3
+scripts/prepare_media.py --types` prints them):
+
+- types that Premiere does not list: WebM, FLV, OGV, MKA, FLAC, Opus, OGG, APE, WavPack, ASS, VTT, SVG, AVIF, JPEG XL,
+  QOI, ...;
+- types that it lists but that did not import under Wine 11.17 on the test machine: an AVI with MPEG-4 Part 2 video
+  ("We were unable to open the file on disk"), and WMV and WMA, which held the import at 95% for more than 1.5 minutes
+  (Wine's GStreamer lacked a plug-in, and Cancel stopped the whole import).
+
+When you choose files of these types, the dialog runs `scripts/import_media.sh` with a job folder in Windows' `%TEMP%`
+and waits. After 0.4 s a window shows the file being converted, a progress bar and *Cancel*. Premiere then gets the
+editing copies in place of these files, and the other files as they are, in the order chosen. A file without a copy is
+named in a message with FFmpeg's reason; *Yes* imports the others, *No* goes back to the dialog. *Cancel* stops FFmpeg
+and leaves no partial copy. The copies go to `PRNUX_MEDIA_OUTPUT`, else to `~/.local/share/premierenux/editing-copies`
+(`uninstall.sh` keeps that folder), and are reused while the source file is unchanged.
+
+On an Intel Core i5-12400F, with Premiere 2027: a 90 s WebM in 1920x1080 (VP9 and Opus) became an H.264 copy in
+6.5 s, from the click on *Open* to the end of the wait. Outside Premiere, 11 short test files (WebM, FLV, AVIF, QOI,
+SVG, ASS, VTT, FLAC, Opus, OGG, a broken file) took 1.4 s.
+
+- `PRNUX_IMPORT_CONVERT=0` turns it off: *Import* then lists what Premiere lists. Without `ffmpeg`, `ffprobe` or
+  `python3` it is off, and `import.log` in the run's log folder says why.
+- The *Import* page at the top left and the *Media Browser* panel are Premiere's own and still hide these types; drop
+  such files on Premiere, or use *File > Import*.
+- *Image Sequence* takes no converted types, and a folder chosen together with files is left out, as on Windows. The
+  *Import Folder* button imports the folder's files that Premiere imports itself.
+
+The dialog also opens larger, keeps the size that you give it (`HKCU\Software\Wine\FileDialog` in the prefix), widens
+the *Name* column, and takes a selection of many files at once: Ctrl+A in a folder of 1000 files took 1.5 s with 4
+selection events for Premiere, where Wine's dialog sent more than 1000 and Premiere's window did not answer for about
+11 minutes.
 
 ## Automatic conversion on drop
 

@@ -6,7 +6,8 @@
 #   gdiplus.dll    with gdiplus-fast.patch, gdiplus-text.patch, gdiplus-flush.patch and gdiplus-draw.patch
 #   winmm.dll      with winmm-clock.patch
 #   comdlg32.dll   with comdlg32-state.patch (the controls that a program adds to the file dialog look as enabled or
-#                  disabled as it makes them)
+#                  disabled as it makes them) and comdlg32-import.patch (the dialog opens large, takes a selection of
+#                  many files at once, and returns editing copies of the files that the program does not import)
 #   winepulse.so   with winepulse-clock.patch; Linux code, compiled with glibc-compat.h so that it needs no newer glibc
 #                  than the runner's own libraries
 #   winewayland.so with winewayland-dnd.patch (drag and drop and files on the clipboard for Wine's Wayland driver) and
@@ -79,7 +80,7 @@ mkdir -p "$src" "$bld"
 tar -xJf "$tarball" -C "$src" --strip-components=1
 for p in "$HERE"/staging/*.patch "$HERE/gdiplus-fast.patch" "$HERE/gdiplus-text.patch" "$HERE/gdiplus-flush.patch" \
     "$HERE/gdiplus-draw.patch" "$HERE/winmm-clock.patch" "$HERE/winepulse-clock.patch" "$HERE/winewayland-dnd.patch" \
-    "$HERE/winewayland-frame.patch" "$HERE/comdlg32-state.patch"; do
+    "$HERE/winewayland-frame.patch" "$HERE/comdlg32-state.patch" "$HERE/comdlg32-import.patch"; do
     patch -d "$src" -p1 --quiet --forward < "$p" || die "$(basename "$p") does not apply"
 done
 

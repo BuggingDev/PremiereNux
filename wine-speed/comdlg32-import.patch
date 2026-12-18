@@ -1,0 +1,967 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+Copyright (C) 2026 PremiereNux contributors
+
+Premiere's Import, and the other file dialogs of a program (IFileOpenDialog, IFileSaveDialog), open large, answer at
+once when many files are selected, and can return editing copies of files that the program does not import
+(PremiereNux, wine-speed/). Applies to Wine 11.17 after staging/ and comdlg32-state.patch.
+
+Wine opened the dialog at the size of its template, 660 by 488 pixels, in the top left corner of Premiere's window:
+16 files showed, and the Name column of the details view was 15 characters wide. Ctrl+A in a folder of 1000 files
+changed the selection 1000 times, and for each change the dialog went through the whole selection and Premiere through
+the files that it got: Premiere's window did not answer for about 11 minutes (with +commdlg traces). Premiere 2027 lists
+neither WebM, FLAC, Opus, OGG, ASS, VTT, SVG, AVIF nor JPEG XL in its Import, and under Wine an MPEG-4 AVI did not
+open and a WMV held the import at 95%.
+
+itemdlg.c
+  - place_dialog: without a size of the user's, the dialog takes 80% of the height of the monitor's work area and 70%
+    of its width (not wider than 1.6 times the height, not smaller than the template), centered on the owner window
+    and kept inside the work area: 1331 by 832 pixels on a work area of 1920 by 1040. A size that the user gives it is
+    kept in HKCU\Software\Wine\FileDialog (Width, Height, in pixels at 96 dpi) when the dialog closes.
+  - fit_name_column: the Name column of the details view takes the width that the other columns leave, when a folder
+    is shown and when the dialog changes size (a width that the user gave the column stays).
+  - ICommDlgBrowser3_fnOnStateChange: a change of the selection posts WM_ITEMDLG_SELCHANGE once, and the dialog takes
+    the view's selection and tells the program when the burst is over; on_default_action, GetCurrentSelection,
+    GetSelectedItems and GetFileName take a selection that is still pending first. Ctrl+A on 1000 files in Premiere's
+    Import: 1.5 seconds with 4 OnSelectionChange calls, in place of 11 minutes with more than 1000.
+  - Editing copies: when PRNUX_IMPORT_CONVERT names a converter (the Linux path of a program) and PRNUX_IMPORT_TYPES
+    the file types it takes, the widest filter of an open dialog that lists MP4 and WAV files gets the types that it
+    lacks, and on_default_action has the program make copies of the chosen files of these types before the program
+    gets the results (convert_results): a request file in a folder under %TEMP%, the program started by CreateProcessW
+    through its Z: path (a Linux program), a progress window (TaskDialogIndirect) after 0.4 seconds with Cancel,
+    the copies in place of the files in the order chosen, and a message for the files that have none (Yes imports
+    the others, No stays in the dialog). The protocol is in the comment above struct import_job.
+
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -40,6 +40,10 @@
+ #define IDC_NAVFORWARD       202
+ #define IDC_NAVUP            203
+ 
++/* Posted to the dialog when the view's selection has changed: a selection of many files changes the state of each
++ * one, and the dialog handles the whole burst once. */
++#define WM_ITEMDLG_SELCHANGE (WM_APP + 0x100)
++
+ #include <initguid.h>
+ /* This seems to be another version of IID_IFileDialogCustomize. If
+  * there is any difference I have yet to find it. */
+@@ -147,6 +151,16 @@
+     GUID client_guid;
+ 
+     HANDLE user_actctx;
++
++    SIZE open_size;        /* the size that the dialog opened with */
++    HWND name_list;        /* the list view whose Name column was fitted, and the width it got */
++    int name_width;
++    BOOL selchange_posted; /* WM_ITEMDLG_SELCHANGE is on its way */
++    BOOL selection_stale;  /* psia_selection and the file name do not have the view's last selection yet */
++    BOOL selection_notify; /* the program has not been told of the selection in psia_selection */
++
++    WCHAR *convert_types;  /* ";webm;flac;": the types that the converter gets (see convert_results), or NULL */
++    int convert_filter;    /* the filter that lists them */
+ } FileDialogImpl;
+ 
+ /**************************************************************************
+@@ -555,6 +569,54 @@
+     return;
+ }
+ 
++/* Takes the selection of the current view into psia_selection and the file name box. */
++static void refresh_selection(FileDialogImpl *This)
++{
++    IDataObject *new_selection;
++    IShellView *psv;
++    HRESULT hr;
++
++    This->selection_stale = FALSE;
++    if (!This->peb || FAILED(IExplorerBrowser_GetCurrentView(This->peb, &IID_IShellView, (void **)&psv)))
++        return;
++
++    if(This->psia_selection)
++    {
++        IShellItemArray_Release(This->psia_selection);
++        This->psia_selection = NULL;
++    }
++
++    hr = IShellView_GetItemObject(psv, SVGIO_SELECTION, &IID_IDataObject, (void**)&new_selection);
++    if(SUCCEEDED(hr))
++    {
++        hr = SHCreateShellItemArrayFromDataObject(new_selection, &IID_IShellItemArray,
++                                                  (void**)&This->psia_selection);
++        if(SUCCEEDED(hr))
++        {
++            fill_filename_from_selection(This);
++            This->selection_notify = TRUE;
++        }
++
++        IDataObject_Release(new_selection);
++    }
++    IShellView_Release(psv);
++}
++
++/* Handles the changes of the selection that came in since the last call, and tells the program. Selecting all of a
++ * folder of 1000 files changes the selection 1000 times, and when each change went through the whole selection, here
++ * and in the program, Premiere's window did not answer for 11 minutes. */
++static void handle_selchange(FileDialogImpl *This)
++{
++    This->selchange_posted = FALSE;
++    if(This->selection_stale)
++        refresh_selection(This);
++    if(This->selection_notify)
++    {
++        This->selection_notify = FALSE;
++        events_OnSelectionChange(This);
++    }
++}
++
+ static LPWSTR get_first_ext_from_spec(LPWSTR buf, LPCWSTR spec)
+ {
+     WCHAR *endpos, *ext;
+@@ -599,6 +661,550 @@
+     return result;
+ }
+ 
++/**************************************************************************
++ * Editing copies.
++ *
++ * When the environment names a converter, the Linux path of a program in PRNUX_IMPORT_CONVERT, and the file types that
++ * it takes in PRNUX_IMPORT_TYPES ("webm;flac;opus"), a dialog for opening media lists the files of these types too,
++ * and returns the copies that the program makes of the chosen ones in their place. A dialog is one for media when its
++ * widest filter takes MP4 and WAV files; that filter gets the types that it lacks.
++ *
++ * The program runs with the Linux path of a folder in which the file request holds the Linux paths of the files, each
++ * ended by a NUL byte. While it works it keeps the file status up to date, at least every 5 seconds: a count that goes
++ * up with each write, the share done in thousandths and a text for the user, separated by tabs. At the end it writes
++ * the file result, with a line for each file in their order: "same" (the file can be imported as it is), "copy", a tab
++ * and the Linux path of the copy, or "error", a tab and a message. It writes both under other names and renames them.
++ * A file named cancel asks it to stop.
++ */
++struct import_job
++{
++    WCHAR folder[MAX_PATH];
++    LONG seq;          /* the last count from status, -1 before the first */
++    DWORD changed;     /* when it changed */
++    UINT permille;
++    WCHAR text[512];
++    WCHAR shown[512];  /* the text that the progress window shows */
++    char *result;
++    BOOL lost, cancelled, closing;
++};
++
++struct import_item
++{
++    WCHAR *path;
++    char *unix_path;   /* set for a file that goes to the program */
++    WCHAR *copy;       /* the file to return in its place */
++    WCHAR *error;
++};
++
++static char *unix_file_name(const WCHAR *path)
++{
++    static char * (CDECL *func)(const WCHAR *);
++
++    if (!func)
++        func = (void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "wine_get_unix_file_name");
++    return func ? func(path) : NULL;
++}
++
++static WCHAR *dos_file_name(const char *path)
++{
++    static WCHAR * (CDECL *func)(const char *);
++
++    if (!func)
++        func = (void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "wine_get_dos_file_name");
++    return func ? func(path) : NULL;
++}
++
++static WCHAR *strdup_utf8(const char *str)
++{
++    int len = MultiByteToWideChar(CP_UTF8, 0, str, -1, NULL, 0);
++    WCHAR *ret = malloc(max(len, 1) * sizeof(WCHAR));
++
++    if (ret && !MultiByteToWideChar(CP_UTF8, 0, str, -1, ret, max(len, 1)))
++        ret[0] = 0;
++    return ret;
++}
++
++/* Reads the types of the converter, for a dialog that opens media. */
++static void init_convert_types(FileDialogImpl *This, UINT count, const COMDLG_FILTERSPEC *specs)
++{
++    UINT i, patterns, most = 0, best = 0;
++    WCHAR *types, *type, *next, *out;
++    const WCHAR *c;
++    DWORD len;
++
++    if (This->dlg_type != ITEMDLG_TYPE_OPEN || !GetEnvironmentVariableW(L"PRNUX_IMPORT_CONVERT", NULL, 0) ||
++        !(len = GetEnvironmentVariableW(L"PRNUX_IMPORT_TYPES", NULL, 0)))
++        return;
++
++    for (i = 0; i < count; i++)
++    {
++        if (!specs[i].pszSpec)
++            continue;
++        for (patterns = 1, c = specs[i].pszSpec; *c; c++)
++            patterns += *c == ';';
++        if (patterns > most)
++        {
++            most = patterns;
++            best = i;
++        }
++    }
++    if (!most || !PathMatchSpecW(L"a.mp4", specs[best].pszSpec) || !PathMatchSpecW(L"a.wav", specs[best].pszSpec))
++        return;
++
++    if (!(types = malloc(len * sizeof(WCHAR))) || !(This->convert_types = malloc((len + 2) * sizeof(WCHAR))))
++    {
++        free(types);
++        return;
++    }
++    GetEnvironmentVariableW(L"PRNUX_IMPORT_TYPES", types, len);
++    out = This->convert_types;
++    *out++ = ';';
++    for (type = wcstok(types, L"; ", &next); type; type = wcstok(NULL, L"; ", &next))
++    {
++        for (c = type; iswalnum(*c) || *c == '-' || *c == '_'; c++)
++            ;
++        if (*c || c - type > 16)
++            continue;
++        for (c = type; *c; c++)
++            *out++ = towlower(*c);
++        *out++ = ';';
++    }
++    *out = 0;
++    free(types);
++
++    if (out == This->convert_types + 1)
++    {
++        free(This->convert_types);
++        This->convert_types = NULL;
++        return;
++    }
++    This->convert_filter = best;
++    TRACE("converting %s, listed in filter %u\n", debugstr_w(This->convert_types), best);
++}
++
++/* The spec of the filter that lists the types of the converter, with those that it lacks. */
++static WCHAR *add_convert_types(const FileDialogImpl *This, const WCHAR *spec)
++{
++    WCHAR *ret, *end, name[24];
++    const WCHAR *type, *next;
++
++    if (!(ret = LocalAlloc(LMEM_FIXED, (lstrlenW(spec) + lstrlenW(This->convert_types) * 3 + 1) * sizeof(WCHAR))))
++        return NULL;
++    lstrcpyW(ret, spec);
++    end = ret + lstrlenW(ret);
++    for (type = This->convert_types + 1; *type; type = next + 1)
++    {
++        next = wcschr(type, ';');
++        swprintf(name, ARRAY_SIZE(name), L"a.%.*s", (int)(next - type), type);
++        if (PathMatchSpecW(name, spec))
++            continue;
++        end += swprintf(end, next - type + 4, L";*.%.*s", (int)(next - type), type);
++    }
++    return ret;
++}
++
++static BOOL is_convert_type(const FileDialogImpl *This, const WCHAR *path)
++{
++    const WCHAR *ext = PathFindExtensionW(path);
++    WCHAR key[24];
++
++    if (!*ext || lstrlenW(ext) > 17)
++        return FALSE;
++    swprintf(key, ARRAY_SIZE(key), L";%s;", ext + 1);
++    CharLowerW(key);
++    return wcsstr(This->convert_types, key) != NULL;
++}
++
++static HANDLE open_job_file(const struct import_job *job, const WCHAR *name, BOOL create)
++{
++    WCHAR path[MAX_PATH + 16];
++
++    swprintf(path, ARRAY_SIZE(path), L"%s\\%s", job->folder, name);
++    return CreateFileW(path, create ? GENERIC_WRITE : GENERIC_READ,
++                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                       create ? CREATE_ALWAYS : OPEN_EXISTING, 0, NULL);
++}
++
++/* The contents of a file of the job with a NUL byte added, or NULL. */
++static char *read_job_file(const struct import_job *job, const WCHAR *name)
++{
++    HANDLE file = open_job_file(job, name, FALSE);
++    LARGE_INTEGER size;
++    char *data = NULL;
++    DWORD read;
++
++    if (file == INVALID_HANDLE_VALUE)
++        return NULL;
++    if (GetFileSizeEx(file, &size) && size.QuadPart < 0x1000000 && (data = malloc(size.QuadPart + 1)))
++    {
++        if (ReadFile(file, data, size.QuadPart, &read, NULL))
++            data[read] = 0;
++        else
++        {
++            free(data);
++            data = NULL;
++        }
++    }
++    CloseHandle(file);
++    return data;
++}
++
++static BOOL write_job_file(const struct import_job *job, const WCHAR *name, const void *data, DWORD size)
++{
++    HANDLE file = open_job_file(job, name, TRUE);
++    DWORD written;
++    BOOL ret;
++
++    if (file == INVALID_HANDLE_VALUE)
++        return FALSE;
++    ret = WriteFile(file, data, size, &written, NULL) && written == size;
++    CloseHandle(file);
++    return ret;
++}
++
++static void remove_job(const struct import_job *job)
++{
++    static const WCHAR *names[] = { L"request", L"status", L".status", L"result", L".result", L"cancel" };
++    WCHAR path[MAX_PATH + 16];
++    UINT i;
++
++    for (i = 0; i < ARRAY_SIZE(names); i++)
++    {
++        swprintf(path, ARRAY_SIZE(path), L"%s\\%s", job->folder, names[i]);
++        DeleteFileW(path);
++    }
++    RemoveDirectoryW(job->folder);
++}
++
++/* TRUE when the program has written the result, or is taken to be gone. */
++static BOOL poll_import(struct import_job *job)
++{
++    char *status, *p;
++    ULONG permille;
++    LONG seq;
++
++    if ((job->result = read_job_file(job, L"result")))
++        return TRUE;
++
++    if ((status = read_job_file(job, L"status")))
++    {
++        seq = strtol(status, &p, 10);
++        if (*p == '\t' && seq != job->seq)
++        {
++            job->seq = seq;
++            job->changed = GetTickCount();
++            permille = strtoul(p + 1, &p, 10);
++            job->permille = min(permille, 1000);
++            if (*p != '\t' || !MultiByteToWideChar(CP_UTF8, 0, p + 1, -1, job->text, ARRAY_SIZE(job->text)))
++                job->text[0] = 0;
++            TRACE("status %ld: %u, %s\n", seq, job->permille, debugstr_w(job->text));
++        }
++        free(status);
++    }
++
++    if (GetTickCount() - job->changed > 30000)
++    {
++        job->lost = TRUE;
++        return TRUE;
++    }
++    return FALSE;
++}
++
++static HRESULT CALLBACK import_progress_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, LONG_PTR data)
++{
++    struct import_job *job = (struct import_job *)data;
++
++    switch (msg)
++    {
++    case TDN_CREATED:
++        SendMessageW(hwnd, TDM_SET_PROGRESS_BAR_RANGE, 0, MAKELPARAM(0, 1000));
++        break;
++
++    case TDN_TIMER:
++        if (poll_import(job))
++        {
++            job->closing = TRUE;
++            SendMessageW(hwnd, TDM_CLICK_BUTTON, IDCANCEL, 0);
++            break;
++        }
++        SendMessageW(hwnd, TDM_SET_PROGRESS_BAR_POS, job->permille, 0);
++        if (job->text[0] && wcscmp(job->text, job->shown))
++        {
++            SendMessageW(hwnd, TDM_SET_ELEMENT_TEXT, TDE_CONTENT, (LPARAM)job->text);
++            lstrcpyW(job->shown, job->text);
++        }
++        break;
++
++    case TDN_BUTTON_CLICKED:
++        if (!job->closing)
++            job->cancelled = TRUE;
++        break;
++    }
++    return S_OK;
++}
++
++/* Waits for the program, with a window that shows its progress and can stop it when it takes longer than a moment. */
++static void wait_import(FileDialogImpl *This, struct import_job *job)
++{
++    HRESULT (WINAPI *task_dialog)(const TASKDIALOGCONFIG *, int *, int *, BOOL *) = NULL;
++    TASKDIALOGCONFIG config = { sizeof(config) };
++    ULONG_PTR cookie = 0;
++    HMODULE comctl;
++    int i;
++
++    for (i = 0; i < 16; i++)
++    {
++        if (poll_import(job))
++            return;
++        Sleep(25);
++    }
++
++    if (COMDLG32_hActCtx != INVALID_HANDLE_VALUE)
++        ActivateActCtx(COMDLG32_hActCtx, &cookie);
++    if ((comctl = LoadLibraryW(L"comctl32.dll")))
++        task_dialog = (void *)GetProcAddress(comctl, "TaskDialogIndirect");
++
++    config.hwndParent = This->dlg_hwnd;
++    config.dwFlags = TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER | TDF_ALLOW_DIALOG_CANCELLATION |
++                     TDF_POSITION_RELATIVE_TO_WINDOW;
++    config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
++    config.pszWindowTitle = This->custom_title ? This->custom_title : L"";
++    config.pszMainInstruction = L"Making editing copies";
++    config.pszContent = L"Starting\n ";
++    config.pfCallback = import_progress_proc;
++    config.lpCallbackData = (LONG_PTR)job;
++    config.cxWidth = 240;
++
++    if (!task_dialog || FAILED(task_dialog(&config, NULL, NULL, NULL)))
++        while (!poll_import(job))
++            Sleep(100);
++
++    if (comctl)
++        FreeLibrary(comctl);
++    if (cookie)
++        DeactivateActCtx(0, cookie);
++}
++
++/* Lists the files that have no copy. TRUE when the user wants the others. */
++static BOOL report_import_errors(FileDialogImpl *This, const struct import_item *items, DWORD count, DWORD failed)
++{
++    static const WCHAR head[] = L"These files could not be prepared for import:\n\n";
++    DWORD i, shown = 0, size = ARRAY_SIZE(head) + 128;
++    WCHAR *text, *end;
++    int answer;
++
++    for (i = 0; i < count; i++)
++        if (items[i].error)
++            size += lstrlenW(PathFindFileNameW(items[i].path)) + min(lstrlenW(items[i].error), 300) + 3;
++    if (!(text = malloc(size * sizeof(WCHAR))))
++        return FALSE;
++
++    end = text + swprintf(text, size, L"%s", head);
++    for (i = 0; i < count; i++)
++    {
++        if (!items[i].error)
++            continue;
++        if (++shown > 12)
++        {
++            end += swprintf(end, size - (end - text), L"and %lu more\n", failed - 12);
++            break;
++        }
++        end += swprintf(end, size - (end - text), L"%s: %.300s\n", PathFindFileNameW(items[i].path), items[i].error);
++    }
++    if (failed < count)
++        swprintf(end, size - (end - text), L"\nImport the other %lu?", count - failed);
++
++    answer = MessageBoxW(This->dlg_hwnd, text, This->custom_title,
++                         failed < count ? MB_YESNO | MB_ICONWARNING : MB_OK | MB_ICONERROR);
++    free(text);
++    return answer == IDYES;
++}
++
++/* Has the converter make copies of the files of its types among the results, and puts them in their place. FALSE keeps
++ * the dialog open: the user stopped the program, or did not want the other files after a failure. */
++static BOOL convert_results(FileDialogImpl *This)
++{
++    struct import_job job = { .seq = -1 };
++    PROCESS_INFORMATION info;
++    STARTUPINFOW startup = { sizeof(startup) };
++    WCHAR temp[MAX_PATH], *program = NULL, *app = NULL, *command = NULL, *unix_folder = NULL, *dos;
++    char *unix_program = NULL, *folder = NULL, *request = NULL, *line, *next;
++    DWORD count = 0, sent = 0, failed = 0, size = 0, len, i, n;
++    struct import_item *items = NULL;
++    LPITEMIDLIST *pidls = NULL;
++    IShellItemArray *array;
++    IShellItem *item;
++    BOOL ret = FALSE;
++
++    if (FAILED(IShellItemArray_GetCount(This->psia_results, &count)) || !count ||
++        !(items = calloc(count, sizeof(*items))))
++        return TRUE;
++
++    for (i = 0; i < count; i++)
++    {
++        if (FAILED(IShellItemArray_GetItemAt(This->psia_results, i, &item)))
++            goto done;
++        if (FAILED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &items[i].path)))
++            items[i].path = NULL;
++        IShellItem_Release(item);
++        if (!items[i].path)
++            goto done;
++        if (!is_convert_type(This, items[i].path))
++            continue;
++        if (!(items[i].unix_path = unix_file_name(items[i].path)))
++        {
++            items[i].error = wcsdup(L"It has no Linux path.");
++            failed++;
++            continue;
++        }
++        size += strlen(items[i].unix_path) + 1;
++        sent++;
++    }
++    if (!sent && !failed)
++    {
++        ret = TRUE;
++        goto done;
++    }
++
++    if (sent)
++    {
++        len = GetEnvironmentVariableW(L"PRNUX_IMPORT_CONVERT", NULL, 0);
++        if (!(program = malloc(len * sizeof(WCHAR))) || !GetEnvironmentVariableW(L"PRNUX_IMPORT_CONVERT", program, len))
++            goto done;
++        len = WideCharToMultiByte(CP_UNIXCP, 0, program, -1, NULL, 0, NULL, NULL);
++        if (!(unix_program = malloc(len)) || !WideCharToMultiByte(CP_UNIXCP, 0, program, -1, unix_program, len, NULL, NULL))
++            goto done;
++
++        GetTempPathW(MAX_PATH - 32, temp);
++        for (i = 0; i < 100; i++)
++        {
++            swprintf(job.folder, ARRAY_SIZE(job.folder), L"%sediting-copies-%lx-%lx", temp, GetCurrentProcessId(),
++                     GetTickCount() + i);
++            if (CreateDirectoryW(job.folder, NULL) || GetLastError() != ERROR_ALREADY_EXISTS)
++                break;
++        }
++        if (!(folder = unix_file_name(job.folder)) || !(request = malloc(size)))
++        {
++            ERR("Failed to make the folder %s.\n", debugstr_w(job.folder));
++            RemoveDirectoryW(job.folder);
++            goto done;
++        }
++        for (i = 0, line = request; i < count; i++)
++        {
++            if (!items[i].unix_path)
++                continue;
++            strcpy(line, items[i].unix_path);
++            line += strlen(line) + 1;
++        }
++
++        len = MultiByteToWideChar(CP_UNIXCP, 0, folder, -1, NULL, 0);
++        if ((unix_folder = malloc(len * sizeof(WCHAR))))
++            MultiByteToWideChar(CP_UNIXCP, 0, folder, -1, unix_folder, len);
++        if ((app = dos_file_name(unix_program)) && unix_folder &&
++            (command = malloc((lstrlenW(app) + len + 8) * sizeof(WCHAR))))
++            swprintf(command, lstrlenW(app) + len + 8, L"\"%s\" \"%s\"", app, unix_folder);
++        if (!command || !write_job_file(&job, L"request", request, size) ||
++            !CreateProcessW(app, command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &startup, &info))
++        {
++            DWORD error = GetLastError();
++            WCHAR text[MAX_PATH + 128];
++
++            remove_job(&job);
++            swprintf(text, ARRAY_SIZE(text), L"The program for editing copies, %.260s, could not start (error %lu).",
++                     program, error);
++            MessageBoxW(This->dlg_hwnd, text, This->custom_title, MB_OK | MB_ICONERROR);
++            goto done;
++        }
++        if (info.hProcess) CloseHandle(info.hProcess);
++        if (info.hThread) CloseHandle(info.hThread);
++        TRACE("started %s on %lu files\n", debugstr_w(command), sent);
++
++        job.changed = GetTickCount();
++        wait_import(This, &job);
++        if (job.cancelled || job.lost)
++        {
++            write_job_file(&job, L"cancel", "", 0);
++            for (i = 0; i < 100 && !job.result && job.cancelled; i++)
++            {
++                Sleep(50);
++                job.result = read_job_file(&job, L"result");
++            }
++            remove_job(&job);
++            if (job.lost)
++            {
++                WCHAR text[MAX_PATH + 128];
++
++                swprintf(text, ARRAY_SIZE(text), L"The program for editing copies, %.260s, stopped answering.", program);
++                MessageBoxW(This->dlg_hwnd, text, This->custom_title, MB_OK | MB_ICONERROR);
++            }
++            goto done;
++        }
++
++        for (i = 0, line = job.result; i < count; i++)
++        {
++            if (!items[i].unix_path)
++                continue;
++            if (line && (next = strchr(line, '\n')))
++                *next++ = 0;
++            else
++                next = NULL;
++
++            if (line && !strcmp(line, "same"))
++                ;
++            else if (line && !strncmp(line, "copy\t", 5) && (dos = dos_file_name(line + 5)))
++            {
++                items[i].copy = wcsdup(dos);
++                HeapFree(GetProcessHeap(), 0, dos);
++            }
++            else if (line && !strncmp(line, "error\t", 6))
++                items[i].error = strdup_utf8(line + 6);
++            else
++                items[i].error = wcsdup(L"The program for editing copies gave no answer for it.");
++            if (items[i].error)
++                failed++;
++            line = next;
++        }
++        remove_job(&job);
++    }
++
++    if (failed && !report_import_errors(This, items, count, failed))
++        goto done;
++
++    if (!(pidls = calloc(count, sizeof(*pidls))))
++        goto done;
++    for (i = n = 0; i < count; i++)
++        if (!items[i].error && (pidls[n] = SHSimpleIDListFromPath(items[i].copy ? items[i].copy : items[i].path)))
++            n++;
++    if (n && SUCCEEDED(SHCreateShellItemArrayFromIDLists(n, (PCIDLIST_ABSOLUTE_ARRAY)pidls, &array)))
++    {
++        IShellItemArray_Release(This->psia_results);
++        This->psia_results = array;
++        ret = TRUE;
++    }
++    for (i = 0; i < n; i++)
++        ILFree(pidls[i]);
++
++done:
++    for (i = 0; i < count; i++)
++    {
++        CoTaskMemFree(items[i].path);
++        HeapFree(GetProcessHeap(), 0, items[i].unix_path);
++        free(items[i].copy);
++        free(items[i].error);
++    }
++    free(items);
++    free(pidls);
++    free(program);
++    free(unix_program);
++    HeapFree(GetProcessHeap(), 0, folder);
++    HeapFree(GetProcessHeap(), 0, app);
++    free(unix_folder);
++    free(command);
++    free(request);
++    free(job.result);
++    return ret;
++}
++
+ static HRESULT on_default_action(FileDialogImpl *This)
+ {
+     IShellFolder *psf_parent, *psf_desktop;
+@@ -609,6 +1215,10 @@
+     int open_action;
+     HRESULT hr, ret = E_FAIL;
+ 
++    /* the file name box gets the last selection first */
++    if(This->selection_stale || This->selection_notify)
++        handle_selchange(This);
++
+     len = get_file_name(This, &tmp_files);
+     if(len)
+     {
+@@ -783,6 +1393,13 @@
+                     break;
+             }
+ 
++            if(This->convert_types && !(This->options & FOS_PICKFOLDERS) && !convert_results(This))
++            {
++                IShellItemArray_Release(This->psia_results);
++                This->psia_results = NULL;
++                break;
++            }
++
+             if(events_OnFileOk(This) == S_OK)
+                 ret = S_OK;
+         }
+@@ -1734,6 +2351,43 @@
+     return show;
+ }
+ 
++/* The Name column of the details view takes the width that the other columns leave, so that long file names show (it
++ * is 15 characters wide). A width that the user gives it stays as long as the folder is shown. */
++static void fit_name_column(FileDialogImpl *This)
++{
++    HWND view = NULL, list, header;
++    int i, count, others = 0, width;
++    IShellView *psv;
++    RECT rc;
++
++    if (!This->peb || FAILED(IExplorerBrowser_GetCurrentView(This->peb, &IID_IShellView, (void **)&psv)))
++        return;
++    if (FAILED(IShellView_GetWindow(psv, &view)))
++        view = NULL;
++    IShellView_Release(psv);
++
++    if (!view || !(list = FindWindowExW(view, NULL, WC_LISTVIEWW, NULL)) ||
++        (GetWindowLongW(list, GWL_STYLE) & LVS_TYPEMASK) != LVS_REPORT || !GetClientRect(list, &rc))
++        return;
++    if (list == This->name_list && SendMessageW(list, LVM_GETCOLUMNWIDTH, 0, 0) != This->name_width)
++        return;
++
++    header = (HWND)SendMessageW(list, LVM_GETHEADER, 0, 0);
++    count = header ? SendMessageW(header, HDM_GETITEMCOUNT, 0, 0) : 0;
++    for (i = 1; i < count; i++)
++        others += SendMessageW(list, LVM_GETCOLUMNWIDTH, i, 0);
++
++    /* with room for a scroll bar that more files bring */
++    width = rc.right - others;
++    if (!(GetWindowLongW(list, GWL_STYLE) & WS_VSCROLL))
++        width -= GetSystemMetrics(SM_CXVSCROLL);
++    width = max(width, MulDiv(200, This->dpi_x, USER_DEFAULT_SCREEN_DPI));
++
++    SendMessageW(list, LVM_SETCOLUMNWIDTH, 0, MAKELPARAM(width, 0));
++    This->name_list = list;
++    This->name_width = SendMessageW(list, LVM_GETCOLUMNWIDTH, 0, 0);
++}
++
+ static void update_layout(FileDialogImpl *This)
+ {
+     HDWP hdwp;
+@@ -1935,6 +2589,7 @@
+     else
+         ERR("Failed to position dialog controls.\n");
+ 
++    fit_name_column(This);
+     return;
+ }
+ 
+@@ -2094,6 +2749,91 @@
+     return CallWindowProcW((WNDPROC)GetPropW(hwnd, L"itemdlg_oldwndproc"), hwnd, umessage, wparam, lparam);
+ }
+ 
++/* The size of the dialog: the one the user gave it last, or a large share of the work area. Wine opened it at the
++ * size of its template, 440 by 300 dialog units (660 by 488 pixels), in the corner of its owner: Premiere's Import
++ * showed 16 lines of files on a screen of 1920 by 1080 pixels. The size is kept in pixels at 96 dpi. */
++static const WCHAR dialog_size_key[] = L"Software\\Wine\\FileDialog";
++
++static BOOL load_dialog_size(FileDialogImpl *This, SIZE *size)
++{
++    DWORD width, height, len = sizeof(DWORD);
++
++    if (RegGetValueW(HKEY_CURRENT_USER, dialog_size_key, L"Width", RRF_RT_REG_DWORD, NULL, &width, &len) ||
++        (len = sizeof(DWORD), RegGetValueW(HKEY_CURRENT_USER, dialog_size_key, L"Height", RRF_RT_REG_DWORD, NULL,
++                                           &height, &len)) ||
++        !width || !height || width > 32767 || height > 32767)
++        return FALSE;
++
++    size->cx = MulDiv(width, This->dpi_x, USER_DEFAULT_SCREEN_DPI);
++    size->cy = MulDiv(height, This->dpi_y, USER_DEFAULT_SCREEN_DPI);
++    return TRUE;
++}
++
++static void save_dialog_size(FileDialogImpl *This)
++{
++    WINDOWPLACEMENT placement = { sizeof(placement) };
++    DWORD width, height;
++    HKEY key;
++    int cx, cy;
++
++    if (!This->open_size.cx || !GetWindowPlacement(This->dlg_hwnd, &placement))
++        return;
++
++    /* only a size that the user gave it: the window manager may add or take away a few pixels */
++    cx = placement.rcNormalPosition.right - placement.rcNormalPosition.left;
++    cy = placement.rcNormalPosition.bottom - placement.rcNormalPosition.top;
++    if (abs(cx - This->open_size.cx) <= 8 && abs(cy - This->open_size.cy) <= 8)
++        return;
++
++    width = MulDiv(cx, USER_DEFAULT_SCREEN_DPI, This->dpi_x);
++    height = MulDiv(cy, USER_DEFAULT_SCREEN_DPI, This->dpi_y);
++    if (RegCreateKeyExW(HKEY_CURRENT_USER, dialog_size_key, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL))
++        return;
++    RegSetValueExW(key, L"Width", 0, REG_DWORD, (const BYTE *)&width, sizeof(width));
++    RegSetValueExW(key, L"Height", 0, REG_DWORD, (const BYTE *)&height, sizeof(height));
++    RegCloseKey(key);
++}
++
++/* Without a size of the user's, 80% of the height of the work area and 70% of its width, but not wider than 1.6 times
++ * the height; at least the size of the template. Centered on the owner, inside the work area of its monitor. */
++static void place_dialog(FileDialogImpl *This)
++{
++    HWND owner = GetWindow(This->dlg_hwnd, GW_OWNER);
++    MONITORINFO info = { sizeof(info) };
++    RECT rc, work;
++    POINT center;
++    SIZE size;
++
++    if (!GetWindowRect(This->dlg_hwnd, &rc) ||
++        !GetMonitorInfoW(MonitorFromWindow(owner ? owner : This->dlg_hwnd, MONITOR_DEFAULTTONEAREST), &info))
++        return;
++    work = info.rcWork;
++
++    if (!load_dialog_size(This, &size))
++    {
++        size.cy = (work.bottom - work.top) * 4 / 5;
++        size.cx = min((work.right - work.left) * 7 / 10, size.cy * 8 / 5);
++    }
++    size.cx = min(max(size.cx, rc.right - rc.left), work.right - work.left);
++    size.cy = min(max(size.cy, rc.bottom - rc.top), work.bottom - work.top);
++
++    if (owner && IsWindowVisible(owner) && !IsIconic(owner) && GetWindowRect(owner, &rc))
++    {
++        center.x = rc.left + (rc.right - rc.left) / 2;
++        center.y = rc.top + (rc.bottom - rc.top) / 2;
++    }
++    else
++    {
++        center.x = work.left + (work.right - work.left) / 2;
++        center.y = work.top + (work.bottom - work.top) / 2;
++    }
++    rc.left = min(max(center.x - size.cx / 2, work.left), work.right - size.cx);
++    rc.top = min(max(center.y - size.cy / 2, work.top), work.bottom - size.cy);
++
++    This->open_size = size;
++    SetWindowPos(This->dlg_hwnd, NULL, rc.left, rc.top, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);
++}
++
+ static LRESULT on_wm_initdialog(HWND hwnd, LPARAM lParam)
+ {
+     FileDialogImpl *This = (FileDialogImpl*)lParam;
+@@ -2182,6 +2922,7 @@
+     init_toolbar(This, hwnd);
+     update_control_text(This);
+     update_layout(This);
++    place_dialog(This);
+ 
+     if(This->filterspec_count)
+         events_OnTypeChange(This);
+@@ -2214,6 +2955,10 @@
+ {
+     TRACE("%p\n", This);
+ 
++    save_dialog_size(This);
++    This->name_list = NULL;
++    This->selchange_posted = FALSE;
++
+     if(This->peb)
+     {
+         IExplorerBrowser_Destroy(This->peb);
+@@ -2359,6 +3104,9 @@
+     case WM_SIZE:             return on_wm_size(This);
+     case WM_GETMINMAXINFO:    return on_wm_getminmaxinfo(This, lparam);
+     case WM_DESTROY:          return on_wm_destroy(This);
++    case WM_ITEMDLG_SELCHANGE:
++        if (This) handle_selchange(This);
++        return TRUE;
+     }
+ 
+     return FALSE;
+@@ -2509,6 +3257,7 @@
+         LocalFree(This->custom_cancelbutton);
+         LocalFree(This->custom_filenamelabel);
+         LocalFree(This->current_filter);
++        free(This->convert_types);
+ 
+         DestroyMenu(This->hmenu_opendropdown);
+         DeleteObject(This->hfont_opendropdown);
+@@ -2546,10 +3295,14 @@
+         return S_OK;
+ 
+     This->filterspecs = malloc(sizeof(COMDLG_FILTERSPEC)*cFileTypes);
++    init_convert_types(This, cFileTypes, rgFilterSpec);
+     for(i = 0; i < cFileTypes; i++)
+     {
+         This->filterspecs[i].pszName = StrDupW(rgFilterSpec[i].pszName);
+-        This->filterspecs[i].pszSpec = StrDupW(rgFilterSpec[i].pszSpec);
++        if(This->convert_types && i == This->convert_filter)
++            This->filterspecs[i].pszSpec = add_convert_types(This, rgFilterSpec[i].pszSpec);
++        else
++            This->filterspecs[i].pszSpec = StrDupW(rgFilterSpec[i].pszSpec);
+ 
+         if (This->filterspecs[i].pszName != NULL && This->filterspecs[i].pszSpec != NULL)
+         {
+@@ -2764,6 +3517,9 @@
+     if(!ppsi)
+         return E_INVALIDARG;
+ 
++    if(This->selection_stale)
++        refresh_selection(This);
++
+     if(This->psia_selection)
+     {
+         /* FIXME: Check filename edit box */
+@@ -2793,6 +3549,8 @@
+         return E_INVALIDARG;
+ 
+     *pszName = NULL;
++    if(This->selection_stale)
++        refresh_selection(This);
+     get_file_name(This, pszName);
+     return *pszName ? S_OK : E_FAIL;
+ }
+@@ -3161,6 +3919,9 @@
+     FileDialogImpl *This = impl_from_IFileOpenDialog(iface);
+     TRACE("%p (%p)\n", This, ppsai);
+ 
++    if(This->selection_stale)
++        refresh_selection(This);
++
+     if(This->psia_selection)
+     {
+         *ppsai = This->psia_selection;
+@@ -3516,6 +4277,7 @@
+ {
+     FileDialogImpl *This = impl_from_IExplorerBrowserEvents(iface);
+     TRACE("%p (%p)\n", This, psv);
++    fit_name_column(This);
+     return S_OK;
+ }
+ 
+@@ -3669,31 +4431,19 @@
+                                                        IShellView *shv, ULONG uChange )
+ {
+     FileDialogImpl *This = impl_from_ICommDlgBrowser3(iface);
+-    IDataObject *new_selection;
+-    HRESULT hr;
+     TRACE("%p (%p, %lx)\n", This, shv, uChange);
+ 
+     switch(uChange)
+     {
+     case CDBOSC_SELCHANGE:
+-        if(This->psia_selection)
+-        {
+-            IShellItemArray_Release(This->psia_selection);
+-            This->psia_selection = NULL;
+-        }
+-
+-        hr = IShellView_GetItemObject(shv, SVGIO_SELECTION, &IID_IDataObject, (void**)&new_selection);
+-        if(SUCCEEDED(hr))
++        /* the dialog takes the selection when the view has made all of its changes */
++        This->selection_stale = TRUE;
++        if(!This->selchange_posted)
+         {
+-            hr = SHCreateShellItemArrayFromDataObject(new_selection, &IID_IShellItemArray,
+-                                                      (void**)&This->psia_selection);
+-            if(SUCCEEDED(hr))
+-            {
+-                fill_filename_from_selection(This);
+-                events_OnSelectionChange(This);
+-            }
+-
+-            IDataObject_Release(new_selection);
++            if(This->dlg_hwnd && PostMessageW(This->dlg_hwnd, WM_ITEMDLG_SELCHANGE, 0, 0))
++                This->selchange_posted = TRUE;
++            else
++                handle_selchange(This);
+         }
+         break;
+     default:

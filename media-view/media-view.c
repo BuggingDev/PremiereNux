@@ -18,12 +18,30 @@ static int root;
 
 static int media(const char *path)
 {
+    /* Media and the other files that Premiere Pro 2027 imports, and those that scripts/prepare_media.py makes editing
+     * copies of (tests/media_view.sh checks both lists). */
     static const char *const suffixes[] = {
-        "mp4","mov","m4v","mxf","mkv","webm","avi","m2ts","mts","mpg","mpeg","vob","flv","3gp","wmv",
-        "m2v","m2t","mpv","r3d","braw","ari","dv","mpe","ogv","ts",
-        "png","jpg","jpeg","jpe","jfif","bmp","tif","tiff","gif","webp","avif","heic","heif","jxl","psd",
-        "psb","tga","exr","dpx","dng","cr2","nef","arw","ico","hdr","svg","ai",
-        "aac","m4a","flac","wav","mp3","ogg","opus","aif","aiff","wma","ac3","mka","weba",NULL
+        /* video */
+        "264","3g2","3gp","3gpp","ari","arx","asf","asx","avc","avi","braw","cine","crm","dif","divx",
+        "dv","dvr-ms","f4v","flv","h264","h265","hevc","ivf","m1v","m2p","m2t","m2ts","m2v","m4v","mk3d",
+        "mkv","mod","mov","mp4","mpe","mpeg","mpg","mpv","mts","mxf","nev","nut","obu","ogm","ogv","qt",
+        "r3d","rm","rmf","rmvb","tod","trp","ts","vob","vro","webm","wmv","wtv","xvid","y4m",
+        /* sound */
+        "aac","ac3","aif","aifc","aiff","amb","amr","ape","au","awb","bwf","caf","dff","dsf","dts",
+        "eac3","ec3","flac","m1a","m2a","m4a","m4b","mka","mlp","mp2","mp3","mpa","mpc","oga","ogg",
+        "opus","ra","rf64","shn","snd","spx","tak","thd","tta","voc","w64","wav","weba","wma","wv",
+        /* pictures */
+        "ai","arw","avif","bmp","cin","cr2","cr3","dds","dib","dng","dpx","eps","exr","gif","hdr",
+        "heic","heif","icb","ico","j2k","jfif","jp2","jpe","jpeg","jpg","jxl","mxr","nef","pam","pbm",
+        "pcx","pgm","png","pnm","ppm","psb","psd","qoi","ras","rle","sgi","sun","svg","sxr","tga","tif",
+        "tiff","vda","vst","webp","xbm","xpm","xwd",
+        /* subtitles and captions */
+        "ass","dfxp","lrc","mcc","sami","sbv","scc","smi","srt","ssa","stl","sub","vtt",
+        /* projects, graphics, LUTs and the metadata of camera cards */
+        "3dl","aaf","aecap","aegraphic","aep","aepx","ale","bdm","bim","bvh","chproj","cpi","csp","csv",
+        "cube","edl","epr","fcpxml","ilut","json","look","mgjson","mogrt","mpl","olut","otio","ppn",
+        "prfpset","prproj","prtextstyle","sqpreset","tsv","xml","xmp",
+        NULL
     };
     const char *ext = strrchr(path, '.');
     if (ext) for (int i = 0; suffixes[i]; ++i)

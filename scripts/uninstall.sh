@@ -71,6 +71,9 @@ for u in "$WINEPREFIX"/drive_c/users/*; do
         [ -d "$u/$d" ] && [ -n "$(find "$u/$d" -mindepth 1 -print -quit 2> /dev/null)" ] && KEEP="$KEEP $u/$d"
     done
 done
+# the editing copies of Premiere's Import, which projects link to
+[ -d "$PRNUX_HOME/editing-copies" ] && [ -n "$(find "$PRNUX_HOME/editing-copies" -mindepth 1 -maxdepth 1 ! -name '.*' \
+    -print -quit 2> /dev/null)" ] && KEEP="$KEEP $PRNUX_HOME/editing-copies"
 [ -n "$KEEP" ] && say "  user files       moved to ~/PremiereNux-user-files-<time>/ first: $(for k in $KEEP; do printf '%s ' "$(basename "$k")"; done)"
 say "  not touched      Windows files, system packages," \
     "winetricks' downloads (${XDG_CACHE_HOME:-$HOME/.cache}/winetricks)"
