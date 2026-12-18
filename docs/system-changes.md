@@ -75,6 +75,7 @@ The install folder holds:
 | `dzn/`, `mesa-gl/` | only on hosts with `/dev/dxg` (WSL): Mesa's Vulkan driver on Direct3D 12 and its OpenGL driver |
 | `plugin-backups/` | what the plug-in installer replaced or removed, and the previous prefix after an EXE or MSI installer |
 | `cache/` | the launcher's record of the extensions' signature checks, so that a start reads a signed extension again only after it changed |
+| `editing-copies/` | the copies that the Import dialog makes of files Premiere cannot import (when `PRNUX_MEDIA_OUTPUT` names no other folder); `uninstall.sh` keeps it, as projects link to these files |
 
 The installer also deletes menu entries that Wine's menu builder once made for a `--setup` prefix
 (`~/.local/share/applications/wine-*.desktop` and `wine/**/*.desktop` that name `~/.local/share/premierenux-setup/`);
@@ -161,7 +162,7 @@ prefix, and Adobe's `Set-up.exe` does its own network traffic, as it does on Win
 |---|---|---|---|
 | `wine-speed/gdiplus.dll` | `wine-speed/build.sh` | Wine 11.17 with `staging/` and `gdiplus-fast`, `-text`, `-flush` and `-draw.patch` | `GDIPLUS_SHA` |
 | `wine-speed/winmm.dll` | `wine-speed/build.sh` | Wine 11.17 with `staging/` and `winmm-clock.patch` | `WINMM_SHA` |
-| `wine-speed/comdlg32.dll` | `wine-speed/build.sh` | Wine 11.17 with `staging/` and `comdlg32-state.patch` | `COMDLG32_SHA` |
+| `wine-speed/comdlg32.dll` | `wine-speed/build.sh` | Wine 11.17 with `staging/`, `comdlg32-state.patch` and `comdlg32-import.patch` | `COMDLG32_SHA` |
 | `wine-speed/winepulse.so` | `wine-speed/build.sh` | Wine 11.17 with `staging/` and `winepulse-clock.patch` | `WINEPULSE_SHA` |
 | `wine-speed/winewayland.so` | `wine-speed/build.sh` | Wine 11.17 with `winewayland-dnd.patch` and `winewayland-frame.patch` | `WINEWAYLAND_SHA` |
 | `winrt-json/premierenux_json.dll` | `winrt-json/build.sh` | `winrt-json/premierenux_json.c` | `SHIM_SHA` |

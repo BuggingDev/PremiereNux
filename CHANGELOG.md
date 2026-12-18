@@ -7,6 +7,12 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- The Import dialog opens at about 70% of the screen, centered on Premiere, and keeps the size it is given
+  (`wine-speed/comdlg32-import.patch`); Ctrl+A in a folder of 1000 files takes 1.5 s in place of 11 minutes.
+- Files that Premiere cannot import (WebM, FLAC, Opus, Ogg, AVIF, SVG, ASS and VTT subtitles, 84 types in all) show in
+  the Import dialog and become editing copies when chosen (`scripts/import_media.sh`, `PRNUX_IMPORT_CONVERT`).
+  `prepare_media.py` turns sound-only files into WAV, subtitles into SRT and more pictures into PNG, and the media
+  view lists 205 types.
 - `docs/system-changes.md`: everything that the installer and the launcher change on the system, every download and
   how it is checked, and what `uninstall.sh` removes and keeps. The README has a summary of it and a list of known
   limitations, and `NOTICE` names what winetricks downloads.
