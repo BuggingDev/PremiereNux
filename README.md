@@ -386,6 +386,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_MASK_ROOT=DIR` *(env)* | none | keep copies of the Object Mask data of the projects in DIR ([details](docs/how-it-works.md#object-mask)) |
 | `PRNUX_IMPORT_CONVERT=0` | 1 | *Import* lists only the files that Premiere imports itself, and makes no editing copies ([details](docs/media.md#files-that-premiere-does-not-import)) |
 | `PRNUX_MEDIA_OUTPUT=DIR` | `~/.local/share/premierenux/editing-copies` | where *Import* puts its editing copies |
+| `PRNUX_IMPORT_JOIN=0` | 1 | *Import Presets* takes one preset file at a time, as in Premiere ([details](docs/media.md#importing-many-presets-at-once)) |
 
 What the launcher writes into Premiere's own settings, and why: [docs/how-it-works.md](docs/how-it-works.md#settings-the-launcher-writes-for-premiere).
 
@@ -437,8 +438,9 @@ The parts that do it:
   clock); the installer changes a fourth, `win32u.so`, to keep 64 fonts in place of 10 (`scripts/font_cache.py`). Two
   more files of `wine-speed/` do other work: `winewayland.so` takes drops on Wine's Wayland driver and has the
   compositor draw the window frames, and `comdlg32.dll` opens *Import* large, takes a selection of many files at once,
-  makes editing copies of files that Premiere does not import, and shows the *Import Folder* button disabled when
-  Premiere disables it ([wine-speed/README.md](wine-speed/README.md)).
+  has buttons for your folders and a path box, opens where you chose a file the last time, makes editing copies of
+  files that Premiere does not import, takes all your preset files at once in *Import Presets*, and shows the
+  *Import Folder* button disabled when Premiere disables it ([wine-speed/README.md](wine-speed/README.md)).
 - `vk-present/` is a Vulkan layer that has a present to a child window return once its frame is drawn.
 - NTSync, a nice limit, thread hints and a systemd scope let the threads that a click or playback waits for run
   sooner.

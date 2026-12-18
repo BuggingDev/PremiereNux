@@ -350,6 +350,17 @@ editing copies of the files that Premiere does not import, with the converter th
 `PRNUX_IMPORT_CONVERT` ([docs/media.md](media.md#files-that-premiere-does-not-import)). Wine's tests of the file
 dialogs (itemdlg: 1315, filedlg: 294) give the same results with it as before.
 
+Premiere's *Import Presets* opens the dialog for one file, without filters, and imports one `.prfpset` file. With
+`PRNUX_IMPORT_JOIN` and `PRNUX_JOIN_TYPES=prfpset` from the launcher, such a dialog takes more than one file; on
+*Open* the dialog gives the chosen preset files to `scripts/join_presets.sh` (the job-folder protocol of the editing
+copies) and returns the one file it makes. A preset file is an object graph numbered by `ObjectID` and `ObjectRef`: a
+tree, a root bin, the *Presets* bin and the presets with their effects. `join_presets.py` keeps the first file, numbers
+the objects of each other file after the ones already there, leaves out their tree and bins, and adds their presets to
+the first file's *Presets* bin. Premiere then opens its next *Import* in the folder of the joined file, where its last
+file came from; the dialog passes over a folder in `PRNUX_JOIN_OUTPUT` and opens where a file was last chosen in it.
+The toolbar's place buttons come from `$HOME` (Wine hands it to programs as `WINE_HOST_HOME`) and
+`~/.config/user-dirs.dirs`.
+
 ## More notes
 
 - The forum reports that newer 24.x builds need a Wine with a working `Windows.Data.Json.JsonObject`; the shim provides

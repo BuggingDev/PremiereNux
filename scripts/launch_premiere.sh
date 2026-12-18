@@ -333,6 +333,15 @@ else
     unset PRNUX_IMPORT_CONVERT PRNUX_IMPORT_TYPES
     echo "import: no editing copies in Premiere's Import: they need ffmpeg, ffprobe and python3" > "$LOGD/import.log"
 fi
+# Premiere's Import Presets takes one preset file. In that dialog more than one .prfpset file can be chosen, and
+# join_presets.py makes one file of them for Premiere (docs/media.md, "Importing many presets at once").
+# PRNUX_IMPORT_JOIN=0 leaves the dialog for one file.
+if [ "${PRNUX_IMPORT_JOIN:-1}" != 0 ] && command -v python3 > /dev/null 2>&1; then
+    export PRNUX_IMPORT_JOIN="$HERE/join_presets.sh" PRNUX_JOIN_TYPES=prfpset PRNUX_JOIN_OUTPUT="$PRNUX_HOME/joined-presets"
+    echo "import: more than one preset file at a time in Import Presets" >> "$LOGD/import.log"
+else
+    unset PRNUX_IMPORT_JOIN PRNUX_JOIN_TYPES PRNUX_JOIN_OUTPUT
+fi
 
 cd "$PP_DIR" || exit 1
 if [ "$SECS" -gt 0 ]; then

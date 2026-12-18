@@ -7,6 +7,13 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- *Import Presets* takes many preset files at once: choose them all and press *Open*, and
+  `scripts/join_presets.py` makes one file of them for Premiere (`PRNUX_IMPORT_JOIN`). A pack of 43 presets showed
+  in the *Presets* bin after one *Open*, and each preset applied and rendered. The file dialog has buttons for your
+  folders (home, the xdg-user-dirs folders under their own names, `/`), a path box that shows the folder by its Linux
+  path and opens a folder or file typed or pasted there, takes Linux paths in *File name*, and opens again where you
+  last chose a file in it (`wine-speed/comdlg32-import.patch`). Wine's tests of the file dialogs give the same results
+  as before.
 - The README starts with what was checked and on which machine, what to know before running the installer (each point
   with a link to the details) and the quick start; the screenshots say when and on which system they were taken. The
   README, `docs/system-changes.md`, `docs/media.md` and `NOTICE` now match the scripts where they had drifted:

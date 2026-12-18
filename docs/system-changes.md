@@ -76,6 +76,7 @@ The install folder holds:
 | `dzn/`, `mesa-gl/` | only on hosts with `/dev/dxg` (WSL): Mesa's Vulkan driver on Direct3D 12 and its OpenGL driver |
 | `plugin-backups/` | what the plug-in installer replaced or removed, and the previous prefix after an EXE or MSI installer |
 | `cache/` | the launcher's record of the extensions' signature checks, so that a start reads a signed extension again only after it changed |
+| `joined-presets/` | the preset files that *Import Presets* makes of several chosen ones, for Premiere to import (`scripts/join_presets.py`); each is removed a day later |
 | `editing-copies/` | the copies that the Import dialog makes of files Premiere cannot import (when `PRNUX_MEDIA_OUTPUT` names no other folder); as projects link to these files, `uninstall.sh` moves them to `~/PremiereNux-user-files-<time>/` before it removes the install folder, and projects that use them then need them relinked |
 
 The installer also deletes menu entries that Wine's menu builder once made for a `--setup` prefix

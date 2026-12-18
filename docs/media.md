@@ -121,6 +121,31 @@ the *Name* column, and takes a selection of many files at once: Ctrl+A in a fold
 selection events for Premiere, where Wine's dialog sent more than 1000 and Premiere's window did not answer for about
 11 minutes.
 
+Above the list, a button for each of your folders leads there in one click: your home folder, Desktop, Documents,
+Downloads, Videos, Pictures and Music under the names that `~/.config/user-dirs.dirs` gives them (*İndirilenler*,
+*Videolar*, ... on a Turkish system), and `/`. Next to them, the path box shows the folder that is open, a folder of
+the Linux side by its Linux path (`/home/you/Videos` rather than `Z:\home\you\Videos`); type or paste a folder there,
+a Linux path, `~/...` or a Windows path, and press Enter. A path to a file opens its folder with the file chosen. The
+*File name* box takes Linux paths too. Each dialog opens again in the folder where you last chose a file in it (by
+program and title, kept in `HKCU\Software\Wine\FileDialog\Folders`) when Premiere asks for no folder of its own.
+
+## Importing many presets at once
+
+Premiere's *Import Presets* (the menu of the *Presets* bin in *Effects*) takes one `.prfpset` file, so a pack of 43
+presets took 43 trips through the dialog. There you can now choose as many preset files as you like, with Ctrl+A,
+Shift or Ctrl, and press *Open*: `scripts/join_presets.py` makes one preset file of them in
+`~/.local/share/premierenux/joined-presets/` (removed a day later), and Premiere imports that file, so every preset
+appears in the *Presets* bin at once, with the folders that a file had. Files of other types chosen together get a
+message, and the dialog stays open.
+
+On the test machine, a pack of 43 presets with Cyrillic names (Sapphire, Continuum and Premiere video effects and
+Premiere's audio effects) became one file of 1893 objects in about 0.1 s, all 43 showed in the *Presets* bin after one
+*Open*, and each of them, dragged onto a clip, added its effects and rendered.
+
+- `PRNUX_IMPORT_JOIN=0` turns it off: the dialog then takes one file, as in Premiere. Without `python3` it is off.
+- The joined file holds the presets in the order chosen; presets with the same name stay apart, as when the files are
+  imported one by one.
+
 ## Automatic conversion on drop
 
 Custom Bubblewrap launchers can also enable [automatic conversion on drop and filtered access to mounted
