@@ -9,6 +9,9 @@ Wine. It follows the [MattKC forum guide](https://forum.mattkc.com/viewtopic.php
 
 > PremiereNux contains no Adobe software. Running Premiere Pro requires your own licence from Adobe.
 
+Everything the installer changes on your system, every download and how to check the prebuilt files:
+[docs/system-changes.md](docs/system-changes.md).
+
 ![Premiere Pro 2026 under PremiereNux: an Ellipse Mask drawn in the Program monitor](docs/screenshots/04-mask-draw.png)
 
 ## Contents
@@ -22,6 +25,8 @@ Wine. It follows the [MattKC forum guide](https://forum.mattkc.com/viewtopic.php
 - [Media](#media)
 - [Speed and latency](#speed-and-latency)
 - [Troubleshooting](#troubleshooting)
+- [Known limitations](#known-limitations)
+- [What it changes on your system](#what-it-changes-on-your-system)
 - [Uninstalling](#uninstalling)
 - [More documentation](#more-documentation)
 - [Credits and license](#credits-and-license)
@@ -384,12 +389,52 @@ changes nothing. Logs are in `~/.local/share/premierenux/logs/`.
 
 Keep the `<project name> Masks` folder next to the `.prproj` file when you move a project that uses Object Mask.
 
+## Known limitations
+
+- **x86_64 only.** The installer stops on other processors.
+- **One test machine.** The measurements in this README and in `docs/` were made on one machine: Arch Linux, an
+  Intel Core i5-12400F and an NVIDIA GeForce RTX 4060 Ti. An early version of the installer also ran through on
+  Ubuntu 24.04, Debian 13, Fedora 44 and openSUSE Tumbleweed.
+- **GPU rendering only on NVIDIA**, with `--cuda`. Otherwise, and on AMD and Intel GPUs, Premiere renders in software.
+  Premiere 2024 with the CUDA bridge was not checked again.
+- **Premiere versions.** The installer and the launcher are made for Premiere Pro 2024, 2026 and 2027. With Premiere
+  2024, parts of the interface can stay undrawn after a resize or a selection change until the window is restored and
+  maximized again.
+- **No Creative Cloud app.** It is not installed, so Premiere is updated by installing it again: update it on Windows,
+  or get a newer `Set-up.exe`, and run `./install.sh --force`. UXP's *Browse Plugins* and *Manage Plugins* need
+  Creative Cloud, and the Learn panel needs the internet.
+- **Wayland.** On a Wayland desktop Premiere runs through Xwayland; it has not been checked on Wine's own Wayland
+  driver (`PRNUX_DISPLAY=wayland`). Its eyedroppers read the windows of native Wayland programs as black.
+- **Media.** Some AV1 MP4 files import as sound only; `scripts/prepare_media.py` makes copies that import (see
+  [Media](#media)).
+- **Install folder.** A path with spaces or colons keeps the drop library out, and one with colons the present layer.
+- **Wine is not a sandbox.** Premiere, its plug-ins and its extensions run with your rights and reach all your files
+  through drive `Z:` ([SECURITY.md](SECURITY.md)).
+
+## What it changes on your system
+
+- **sudo** only for system packages and three files in `/etc` (`vm.max_map_count`, the `ntsync` module at boot, a
+  nice limit for your user), each only when it is needed; with `--no-packages` nothing runs with `sudo`.
+- **Your home folder:** the install folder `~/.local/share/premierenux`, the settings file
+  `~/.config/premierenux/premierenux.conf`, two menu entries, the file types of `.prproj`, `.zxp` and `.ccx` files,
+  and a shortcut on the desktop.
+- **Downloads:** pinned releases checked by SHA-256 (the Wine runner, DXVK, vkd3d-proton, winetricks; nvidia-libs
+  with `--cuda`; Mesa only on WSL), and what winetricks fetches: the Visual C++ runtime, `d3dcompiler_47` and the core
+  fonts. No telemetry: the launcher and the helper scripts make no network connections.
+- **Compiled files** in the repository: five patched Wine files in `wine-speed/` and the JSON shim, pinned in
+  `install.sh`. `tools/verify-binaries.sh` builds them again from source and compares the bytes.
+
+All of it, file by file: [docs/system-changes.md](docs/system-changes.md). How to report a security problem, and the
+threat model: [SECURITY.md](SECURITY.md).
+
 ## Uninstalling
 
-`scripts/uninstall.sh` (also in `~/.local/share/premierenux/scripts/`) removes the install folder, the menu entry and
-the desktop shortcut, the settings and the installer's files in `/etc`. Files that you saved inside the prefix
-(Documents, Desktop, ...) are moved to `~/PremiereNux-user-files-<time>/` first. Windows files and system packages are
-never touched.
+`scripts/uninstall.sh` (also in `~/.local/share/premierenux/scripts/`) shows what it will remove and asks once. It
+removes the install folder, the settings file, the menu entries, the file types, the desktop shortcut and the
+installer's files in `/etc` (what they set lasts until the next boot or login). Files that you saved inside the prefix
+(Documents, Desktop, ...) are moved to `~/PremiereNux-user-files-<time>/` first; the folders that Wine linked to your
+home folder stay where they are. System packages, your Windows files, winetricks' download cache and the prefixes of
+`--setup` are left alone.
 
 ## More documentation
 
@@ -399,6 +444,9 @@ never touched.
   measurements
 - [docs/media.md](docs/media.md): other disks, Bubblewrap sandboxes and editing copies
 - [docs/development.md](docs/development.md): rebuilding the binary parts, the tests, the logs
+- [docs/system-changes.md](docs/system-changes.md): what the installer and the launcher change, every download, and
+  what `uninstall.sh` removes and keeps
+- [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md)
 - [media-view/README.md](media-view/README.md): automatic conversion on drop for sandboxed launchers
 
 ## Credits and license
@@ -411,6 +459,9 @@ winetricks are by their authors, see [NOTICE](NOTICE).
 PremiereNux is free software under the GNU General Public License, version 3 or later ([LICENSE](LICENSE)). The JSON
 shim in `winrt-json/` is under the LGPL 2.1 or later because it derives from Wine, and so are the drop library in
 `x11-drop/` (which Wine loads, and which follows Wine's internal layout), the present layer in `vk-present/`, and the
-Wine files and patches of `wine-speed/` ([LGPL text](winrt-json/LICENSE-LGPL-2.1.txt)).
+Wine files and patches of `wine-speed/` ([LGPL text](winrt-json/LICENSE-LGPL-2.1.txt)). No software of Adobe or
+Microsoft is part of this repository: the installer copies Premiere and the Windows parts that it needs from your own
+installation, and winetricks downloads the Visual C++ runtime, `d3dcompiler_47` and the core fonts
+([NOTICE](NOTICE)).
 
 Adobe and Premiere Pro are trademarks of Adobe. PremiereNux is not affiliated with Adobe.

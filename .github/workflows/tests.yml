@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PremiereNux contributors
+# The checks that need neither Wine nor Premiere: shellcheck, the syntax of the Python files, the pins of the prebuilt
+# files, and every script in tests/ (each one skips what this runner lacks and says so).
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck
+      - name: shellcheck
+        run: |
+          shellcheck --version
+          # errors fail the job; warnings are listed below them for review
+          git ls-files -z '*.sh' | xargs -0 shellcheck --shell=bash --severity=error
+          git ls-files -z '*.sh' | xargs -0 shellcheck --shell=bash --severity=warning --format=gcc || true
+      - name: Python syntax
+        # compile() writes no __pycache__
+        run: |
+          python3 --version
+          git ls-files -z '*.py' | xargs -0 python3 -I -c '
+          import sys
+          for path in sys.argv[1:]:
+              with open(path, "rb") as f:
+                  compile(f.read(), path, "exec")
+              print("ok", path)
+          '
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install the tools of the optional test parts
+        # python-xlib (media_drop.sh), Xvfb and the headers of libX11 (screen_read.sh), FFmpeg with libx264
+        # (prepare_media.sh), 7-Zip (the archive parts of install_plugin.sh and premiere_extensions.sh)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-xlib xvfb libx11-dev ffmpeg 7zip
+      - name: The prebuilt files against the pins of install.sh
+        run: bash tools/verify-binaries.sh --no-build
+      - name: tests/*.sh
+        run: |
+          failed=""
+          for t in tests/*.sh; do
+            echo "::group::$t"
+            if bash "$t"; then result=passed; else result=FAILED; failed="$failed $t"; fi
+            echo "::endgroup::"
+            echo "$t: $result"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::failed:$failed"
+            exit 1
+          fi

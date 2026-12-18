@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PremiereNux contributors
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/BuggingDev/PremiereNux/blob/main/SECURITY.md
+    about: Report it privately, as the security policy describes, not in a public issue.

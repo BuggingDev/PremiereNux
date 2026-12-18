@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PremiereNux contributors
+name: Bug report
+description: The installer, the launcher or Premiere under PremiereNux does not work as described
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please look through the open issues and the README's Troubleshooting table first.
+        A security problem does not belong here: see SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Steps that make it happen again help most.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of doctor.sh
+      description: |
+        Run `~/.local/share/premierenux/scripts/doctor.sh` (it changes nothing) and paste all of its output.
+        It shows your distribution, kernel, graphics, Wine runner, Premiere version, plug-ins and extensions, drive
+        letters, sound server and the last run. It also holds your user name, folder paths and mount points: edit out
+        what you do not want to share.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Where the Premiere files came from
+      options:
+        - A Windows installation (the installer's question or --windows / --premiere-dir)
+        - Adobe's Set-up.exe (--setup)
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: PremiereNux commit
+      description: "In your clone: `git log -1 --format='%h %cs'`"
+      placeholder: "cd8db9b 2026-12-18"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        For a problem of the installer: the end of `~/.local/share/premierenux/logs/install_<time>.log`.
+        For a problem of Premiere: the files of the run in `~/.local/share/premierenux/logs/premiere_<time>/`
+        (`err.log` first; drag files into this box to attach them). For a freeze during playback: the report of
+        `python3 scripts/playback_report.py` (`~/premierenux-playback-report.txt`).

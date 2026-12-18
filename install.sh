@@ -638,6 +638,8 @@ else
     fetch "$WT_URL" "$DL/winetricks-20250102" "$WT_SHA"
     mkdir -p "$PRNUX_HOME/bin"
     install -m 755 "$DL/winetricks-20250102" "$PRNUX_HOME/bin/winetricks"
+    # the pinned winetricks need not ask GitHub for its newest version on each run
+    export WINETRICKS_LATEST_VERSION_CHECK=disabled
     run "winetricks vcrun2022 d3dcompiler_47 (slow)" "$PRNUX_HOME/bin/winetricks" -q vcrun2022 d3dcompiler_47
     # the forum guide asks for corefonts too; the Arial/Times substitutes of the Liberation fonts cover the lookups,
     # so a download problem is not fatal

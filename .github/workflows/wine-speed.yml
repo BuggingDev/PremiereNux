@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PremiereNux contributors
+# tests/wine_speed.sh with the source of Wine 11.17: every patch of wine-speed/ applies, the patched gdiplus functions
+# give the same results as the original ones, and the file lists of the Wayland driver's drops are right. The source
+# comes from the address that wine-speed/build.sh names, checked by its SHA-256.
+name: wine-speed
+
+on:
+  push:
+    paths:
+      - 'wine-speed/**'
+      - 'tests/wine_speed.sh'
+      - 'install.sh'
+      - '.github/workflows/wine-speed.yml'
+  pull_request:
+    paths:
+      - 'wine-speed/**'
+      - 'tests/wine_speed.sh'
+      - 'install.sh'
+      - '.github/workflows/wine-speed.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  patches:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Download the Wine 11.17 source
+        run: |
+          url=$(sed -n 's/^WINE_SRC_URL=//p' wine-speed/build.sh)
+          sha=$(sed -n 's/^WINE_SRC_SHA=//p' wine-speed/build.sh)
+          curl -fL --retry 3 --connect-timeout 20 -sS -o "$RUNNER_TEMP/wine-11.17.tar.xz" "$url"
+          echo "$sha  $RUNNER_TEMP/wine-11.17.tar.xz" | sha256sum -c -
+      - name: tests/wine_speed.sh with the source
+        run: bash tests/wine_speed.sh "$RUNNER_TEMP/wine-11.17.tar.xz"

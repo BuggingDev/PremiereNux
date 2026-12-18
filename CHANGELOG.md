@@ -1,0 +1,87 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (C) 2026 PremiereNux contributors -->
+# Changelog
+
+PremiereNux has no releases yet (the scripts call themselves 0.1.0); this list follows the history of the `main`
+branch, newest first. The commit messages have the details and the measurements.
+
+## Unreleased
+
+- `docs/system-changes.md`: everything that the installer and the launcher change on the system, every download and
+  how it is checked, and what `uninstall.sh` removes and keeps. The README has a summary of it and a list of known
+  limitations, and `NOTICE` names what winetricks downloads.
+- `SECURITY.md` (reporting, supported versions, threat model), `CONTRIBUTING.md`, this changelog, a bug report form
+  that asks for the output of `doctor.sh`, and GitHub workflows that run shellcheck, a Python syntax check, the tests
+  and the patch checks against Wine's source.
+- `tools/verify-binaries.sh`: checks the six prebuilt files against the pins of `install.sh`, makes sure that git
+  holds no other binary file, and builds the files again from source to compare them byte for byte.
+- `uninstall.sh` also removes the file types of `.prproj`, `.zxp` and `.ccx` files, and names what it leaves: the
+  prefixes of `--setup` and winetricks' download cache. `tests/uninstall.sh` is new.
+- The installer turns off winetricks' check for a newer version of itself.
+
+## 2026-12-18
+
+- Extension panels (`.zxp`), UXP plug-ins (`.ccx`) and VST3 plug-ins install in place in a fraction of a second, from
+  a file, a bundle folder or a ZIP, RAR or 7z archive; only what they replace goes to `plugin-backups`. A package for
+  another app, a later Premiere or a newer CEP is refused. `install_plugin.sh --list` and `--remove`. Before each
+  start the launcher turns CEP's PlayerDebugMode on when an extension needs it, and enters UXP plug-ins that Adobe's
+  list leaves out. `.zxp` and `.ccx` files open with the installer.
+- Eyedroppers take the color on the screen on Xwayland, where Wine read it as black (the drop library,
+  `PRNUX_SCREEN_READ`). Import's *Image Sequence* check box is visible, and `wine-speed/comdlg32.dll` shows the file
+  dialog's own controls as enabled or disabled as Premiere makes them.
+
+## 2026-12-17
+
+- Images drawn 2 to 20 times faster (`gdiplus-draw.patch`).
+- The seam of the monitors is corrected before X11 presentation. EXE and MSI plug-in installers run offline in a
+  Bubblewrap sandbox on a copy of the prefix, which replaces the prefix only when the setup succeeded.
+- Shorter latency of drops on X11, a setting for the preview resolution (`PRNUX_PREVIEW_DIVISOR`), and Sapphire's
+  plug-in folders found without their BorisFX parent.
+- `scripts/playback_report.py`: what Premiere waits for while playback freezes, the frames shown, RAM and video
+  memory.
+- GDI frames reach the screen every 1 ms (`PRNUX_SURFACE_FLUSH_MS`).
+- 1 ns of timer slack and no deep idle states while Premiere runs (`PRNUX_TIMER_SLACK_NS`, `PRNUX_CPU_WAKE_US`).
+- A dark menu bar and dark window colors in the prefix (`scripts/dark_menu.py`).
+- Drag and drop and window frames from the compositor on Wine's Wayland driver (`wine-speed/winewayland.so`),
+  `PRNUX_DISPLAY`, and file lists with LF line ends on X11.
+- Frames on time: a flush thread in `gdiplus.dll` (`gdiplus-flush.patch`) and the Vulkan present layer
+  (`vk-present/`).
+- Thread hints also for the threads between Premiere's rendering and the screen (DXVK, vkd3d-proton,
+  AsyncDisplaySurface).
+- The README is shorter; the details moved to `docs/`.
+
+## 2026-12-16
+
+- Editing copies with a key frame every 15 frames, and `prepare_media.py --seek` for H.264 with long GOPs.
+- Plug-ins and extensions load from another folder, such as a Windows disk (`--ext-location`; #5, by Noxy); Premiere
+  starts even when one of them cannot be linked.
+- An even sound clock: `wine-speed/winmm.dll` and `winepulse.so`, and Premiere's sound at 20 ms of MME latency with
+  them (30 ms without).
+- Playback priority, recovery of missing Object Mask data for an exact copy of a project (`PRNUX_MASK_ROOT`), media
+  prepared on drop, read-only media folders in Bubblewrap, a start project (`PRNUX_START_PROJECT`).
+- A desktop shortcut, media on other disks, and a switch for the tr_TR locale fix (`PRNUX_LOCALE_FIX`).
+- Premiere Pro 2027; faster text in `gdiplus.dll` (`gdiplus-text.patch`); the `ntsync` module loaded at boot, a nice
+  limit for the user, and thread hints for Premiere's interface, display and audio threads.
+- Premiere 25 draws its interface on the CPU and keeps its monitors off the DirectX path (#4, by Noxy).
+- Faster drawing: the patched `gdiplus.dll` of `wine-speed/` (now in git) and a font cache of 64 fonts in place of 10;
+  `--stock-wine` keeps the runner's own files. A fix for underlines of any length in `GdipDrawDriverString`.
+- Premiere runs in a systemd scope of its own with more CPU and I/O weight; `.prproj` files open through the launcher;
+  media analysis is off in a new preferences file; Wine's menu builder is off.
+- The window helper looks for black popups at least every 2 seconds.
+
+## 2026-12-15
+
+- A dialog that Premiere opens for dropped files takes input under Wine's X11 driver (the drop library, `x11-drop/`).
+- The launcher writes Premiere 2026's settings for Wine before each start, and moves blank popups away.
+- Premiere 2026's start-up compatibility report is off; a 40 ms audio action in the menu entry (#2).
+- Premiere from Adobe's `Set-up.exe` (`--setup`), and launch options for Premiere 2026: locale handling, audio
+  latency and software rendering (#1).
+
+## 2026-10-29
+
+- The first version: the installer, the launcher, `doctor.sh` and `uninstall.sh`, the JSON shim (`winrt-json/`) and
+  pinned downloads, for Premiere Pro 2024 and 2026.
+- Object Mask: its models are copied from the Windows installation (Premiere Pro 25 and newer), with the Mesa
+  packages that have dzn's patch 28.
+- Package names of Ubuntu 24.04 (the `t64` suffix), virtual packages, and `gzip` as a base package; the installer ran
+  on Ubuntu 24.04, Debian 13, Fedora 44 and openSUSE Tumbleweed.

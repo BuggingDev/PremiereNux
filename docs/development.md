@@ -17,10 +17,22 @@ The present layer works only with `PREMIERENUX_PRESENT=1` in the environment (th
 `PREMIERENUX_PRESENT_DEBUG=1` prints each wait, and `PREMIERENUX_PRESENT_WAIT=all` or `off` makes it wait for every
 present, or for none.
 
+**Checking the shipped files.** `tools/verify-binaries.sh` compares the six shipped files with the pins of
+`install.sh`, makes sure that git holds no other binary file than them and the screenshots, and builds the files again
+to compare them byte for byte (`--no-build` leaves the build out; `WORK=DIR` keeps the Wine source for the next run).
+The same bytes need the same compilers: the versions that gave the shipped `wine-speed/` files, and what the script
+prints, are in [docs/system-changes.md](system-changes.md#compiled-files-in-the-repository). When a patch changes,
+build the files with `wine-speed/build.sh`, put the hashes that it prints into `install.sh`, and run the script and
+`tests/wine_speed.sh` again.
+
 ## Tests
 
 Each script in `tests/` runs on its own (`bash tests/NAME.sh`) and says what it skipped. None of them needs Premiere,
-and most need no Wine.
+and most need no Wine. All of them, as the GitHub workflow runs them:
+
+```sh
+for t in tests/*.sh; do bash "$t" || echo "FAILED: $t"; done
+```
 
 | Test | What it checks |
 |---|---|
@@ -30,6 +42,7 @@ and most need no Wine.
 | `premiere_extensions.sh` | extension, UXP and VST3 packages installed in place, refused, listed, removed and restored; the check for PlayerDebugMode and Adobe's list of UXP plug-ins |
 | `setup_media.sh` | the run of Adobe's setup |
 | `menu_entry.sh` | the installer's menu step, with the desktop shortcut |
+| `uninstall.sh` | `scripts/uninstall.sh` on a made-up installation in a temporary home folder: what it removes, the files it moves out of the prefix first, that it leaves the targets of the prefix's links and other programs' entries alone, and its refusals (with a stand-in for `sudo`) |
 | `start_project.sh` | the launcher up to the start of Wine, with a stand-in for Wine |
 | `display_mode.sh` | the display driver that the launcher takes (`PRNUX_DISPLAY`), and the helpers it loads with each |
 | `cpu_latency.sh` | the timer slack and the idle-state request that Premiere's processes get (`PRNUX_TIMER_SLACK_NS`, `PRNUX_CPU_WAKE_US`) |

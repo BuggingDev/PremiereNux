@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PremiereNux contributors
 # Removes what install.sh put on this machine: the install folder (Wine runner, prefix with Premiere, drivers, logs),
-# the menu entries (also the one that opens .zxp and .ccx files) and the copy on the desktop, the settings file and
-# its files in /etc (vm.max_map_count, the ntsync module at boot, the nice limit).
+# the menu entries (also the one that opens .zxp and .ccx files), the file types of .prproj, .zxp and .ccx files and
+# the copy on the desktop, the settings file and its files in /etc (vm.max_map_count, the ntsync module at boot, the
+# nice limit).
 # Files that Premiere's users saved in the prefix (Documents, Desktop, Videos, Music, Pictures, Downloads of the Wine
-# user) are moved to ~/PremiereNux-user-files-<time>/ first. Windows files and system packages are left alone.
+# user) are moved to ~/PremiereNux-user-files-<time>/ first. Windows files, system packages, winetricks' download cache
+# and the prefixes of install.sh --setup are left alone.
 #
 #   uninstall.sh [-y|--yes]
 set -u
@@ -42,6 +44,12 @@ grep -qF "Exec=$PRNUX_HOME/" "$APPS/premierenux.desktop" 2> /dev/null && MENU="$
 PLUGIN_MENU=""
 grep -qF "Exec=\"$PRNUX_HOME/scripts/install_plugin.sh\"" "$APPS/premierenux-plugin.desktop" 2> /dev/null \
     && PLUGIN_MENU="$APPS/premierenux-plugin.desktop"
+# the file types that install.sh added for .prproj, .zxp and .ccx files
+MIME_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/mime"
+MIME_FILE=""
+grep -qF 'application/x-premiere-project' "$MIME_DIR/packages/premierenux.xml" 2> /dev/null \
+    && MIME_FILE="$MIME_DIR/packages/premierenux.xml"
+SETUP_BASE="${XDG_DATA_HOME:-$HOME/.local/share}/premierenux-setup"
 DESK=$(prnux_desktop_dir)
 ICON=""
 [ -n "$DESK" ] && grep -qF "Exec=$PRNUX_HOME/" "$DESK/premierenux.desktop" 2> /dev/null && ICON="$DESK/premierenux.desktop"
@@ -50,6 +58,7 @@ say "  install folder   $PRNUX_HOME ($(du -sh "$PRNUX_HOME" 2> /dev/null | cut -
 [ -n "$MENU" ] && say "  menu entry       $MENU"
 [ -n "$PLUGIN_MENU" ] && say "  menu entry       $PLUGIN_MENU"
 [ -n "$ICON" ] && say "  desktop shortcut $ICON"
+[ -n "$MIME_FILE" ] && say "  file types       $MIME_FILE"
 [ -f "$PRNUX_CONFIG" ] && say "  settings         $PRNUX_CONFIG"
 [ -n "$ETC_FILES" ] && say "  /etc files       ${ETC_FILES# } (needs sudo)"
 
@@ -63,7 +72,10 @@ for u in "$WINEPREFIX"/drive_c/users/*; do
     done
 done
 [ -n "$KEEP" ] && say "  user files       moved to ~/PremiereNux-user-files-<time>/ first: $(for k in $KEEP; do printf '%s ' "$(basename "$k")"; done)"
-say "  not touched      Windows files, system packages"
+say "  not touched      Windows files, system packages," \
+    "winetricks' downloads (${XDG_CACHE_HOME:-$HOME/.cache}/winetricks)"
+[ -d "$SETUP_BASE" ] && say "  not touched      $SETUP_BASE ($(du -sh "$SETUP_BASE" 2> /dev/null | cut -f1):" \
+    "the Wine prefixes in which install.sh --setup ran Adobe's setup; remove them when you no longer need them)"
 ask_yn "Remove all of this?" || { say "cancelled"; exit 1; }
 
 "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1 || true
@@ -85,6 +97,10 @@ if [ -n "$MENU$PLUGIN_MENU" ]; then
     command -v update-desktop-database > /dev/null 2>&1 && update-desktop-database "$APPS" > /dev/null 2>&1
 fi
 [ -n "$ICON" ] && rm -f "$ICON"
+if [ -n "$MIME_FILE" ]; then
+    rm -f "$MIME_FILE"
+    command -v update-mime-database > /dev/null 2>&1 && update-mime-database "$MIME_DIR" > /dev/null 2>&1
+fi
 for f in $ETC_FILES; do
     sudo rm -f "$f" && say "  ${G}ok${N}    removed $f (what it set stays until the next boot or login)"
 done

@@ -24,6 +24,12 @@ Downloaded at install time (checked by SHA-256, not part of this repository):
   nvidia-libs (https://github.com/SveSop/nvidia-libs)
   winetricks (https://github.com/Winetricks/winetricks), LGPL-2.1-or-later
 
+Downloaded by winetricks at install time (checked by winetricks, not part of this repository):
+  Microsoft Visual C++ 2015-2022 runtime (vcrun2022), Microsoft
+  d3dcompiler_47.dll, Microsoft, from https://github.com/mozilla/fxc2
+  Core fonts (corefonts: Andale Mono, Arial, Arial Black, Comic Sans MS, Courier New, Georgia, Impact,
+  Times New Roman, Trebuchet MS, Verdana, Webdings), Microsoft, from https://github.com/pushcx/corefonts
+
 Copied from your Windows installation (not part of this repository):
   Adobe Premiere Pro (2024, 2026 or 2027), Adobe Desktop Common, Adobe fonts (Adobe Inc.)
   Microsoft Edge WebView2 runtime, msxml3 (Microsoft)
