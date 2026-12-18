@@ -269,10 +269,13 @@ fi
 # with CPUWeight 1000 it dropped none, and none in this scope. MemorySwapMax keeps all but 2 GiB of Premiere in RAM: its idle memory would otherwise go to swap first,
 # which costs time when Premiere touches it again, and makes it the application with the most swap, the one that
 # systemd-oomd stops when memory and swap run out. systemd 254 and later would expand "${...}" in the command; older ones
-# know neither that switch nor ManagedOOMPreference, so they get the three weights and limits alone.
+# know neither that switch nor ManagedOOMPreference, so they get the three weights and limits alone. When the kernel's
+# OOM killer ends one process of a scope, systemd stops the whole scope (DefaultOOMPolicy=stop): BCC Particle Illusion's
+# window, a program of its own, grew to 15 GB and took Premiere down with it. OOMPolicy=continue keeps the rest running.
 SCOPE=()
 if [ "${PRNUX_PRIORITY:-1}" = 1 ] && command -v systemd-run > /dev/null 2>&1; then
-    for props in "--expand-environment=no -p CPUWeight=1000 -p IOWeight=1000 -p MemorySwapMax=2G -p ManagedOOMPreference=avoid" \
+    for props in "--expand-environment=no -p CPUWeight=1000 -p IOWeight=1000 -p MemorySwapMax=2G -p ManagedOOMPreference=avoid -p OOMPolicy=continue" \
+                 "--expand-environment=no -p CPUWeight=1000 -p IOWeight=1000 -p MemorySwapMax=2G -p ManagedOOMPreference=avoid" \
                  "-p CPUWeight=1000 -p IOWeight=1000 -p MemorySwapMax=2G"; do
         read -r -a opts <<< "$props"
         if timeout 10 systemd-run --user --scope --quiet --collect "${opts[@]}" true > /dev/null 2>&1; then

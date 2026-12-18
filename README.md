@@ -182,7 +182,7 @@ one of these:
 | `--no-dzn` | no dzn and Mesa OpenGL (the default when `/dev/dxg` is missing) |
 | `--build-shim` | build the JSON shim from `winrt-json/` (needs MinGW-w64) |
 | `--build-wine-speed` | build the files of `wine-speed/` from Wine's source in place of the shipped ones |
-| `--stock-wine` | keep, or put back, the runner's own `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so` and font cache |
+| `--stock-wine` | keep, or put back, the runner's own `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so`, font cache and `user32.dll` |
 | `--force` | redo parts that look finished |
 | `--dry-run` | show the plan and change nothing |
 
@@ -389,6 +389,8 @@ changes nothing. Logs are in `~/.local/share/premierenux/logs/`.
 | "Premiere Pro already runs in this prefix" | close it, or start with `PRNUX_RESTART=1` |
 | A plug-in is missing | link it with `--ext-location` (see [Starting Premiere](#starting-premiere)), or install it (*Install Premiere plug-in*) |
 | An extension in *Window > Extensions* opens nothing | `extensions.log` in the run's log folder says why: one without a signature, or with changed files, opens after the next start, for which the launcher turns PlayerDebugMode on. `install_plugin.sh --list` shows each extension and plug-in and whether Premiere loads it |
+| Sapphire's Preset Browser hands nothing back, and Premiere keeps waiting at "... is starting the Preset Browser..." | run `install.sh` again without `--stock-wine`: it changes `GetWindowTextA` in the runner's `user32.dll` (`scripts/window_text.py`), and `doctor.sh` says whether the runner has the change ([details](docs/how-it-works.md#sapphire-and-continuum)) |
+| BCC Title Studio's Composite view stays white ("Unable to apply valid pixel format"), or BCC Particle Illusion's window fills the memory | not solved yet ([details](docs/how-it-works.md#sapphire-and-continuum)). When memory runs out, the kernel ends `Particle Illusion.exe` and Premiere keeps running (`OOMPolicy=continue` on its scope); save the project before opening that window all the same |
 | Parts of panels stay undrawn (Premiere 2024) | restore the window and maximize it again |
 | A white menu bar (File, Edit, Clip, ...), or a white strip under the Program monitor | the launcher makes it dark at the next start (`menu.log` in the run's log folder); it is a Windows menu that Wine draws in the prefix's system colors |
 | A blue or grey Windows title bar over Premiere | Wine's Wayland driver draws it (`display.log` says which driver ran): `install.sh` puts in the `winewayland.so` of `wine-speed/`, which has the compositor draw the frame, and `PRNUX_DISPLAY=x11` goes back to the X11 driver |

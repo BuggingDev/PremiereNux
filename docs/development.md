@@ -46,6 +46,7 @@ for t in tests/*.sh; do bash "$t" || echo "FAILED: $t"; done
 | `start_project.sh` | the launcher up to the start of Wine, with a stand-in for Wine |
 | `display_mode.sh` | the display driver that the launcher takes (`PRNUX_DISPLAY`), and the helpers it loads with each |
 | `cpu_latency.sh` | the timer slack and the idle-state request that Premiere's processes get (`PRNUX_TIMER_SLACK_NS`, `PRNUX_CPU_WAKE_US`) |
+| `oom_policy.sh` | Premiere's scope with `OOMPolicy=continue`, and without it where systemd does not take it, with stand-ins for Wine and `systemd-run` |
 | `playback_report.sh` | `scripts/playback_report.py` on a stand-in process: it finds the process by name, puts a busy thread's CPU time on that thread, and writes the whole report to its file, also when what it prints into closes early |
 | `thread_hints.sh` | the thread hints, on a stand-in process whose threads have Premiere's names |
 | `locale_fix.sh` | the locale that Premiere gets |
@@ -57,12 +58,13 @@ for t in tests/*.sh; do bash "$t" || echo "FAILED: $t"; done
 | `x11_drop.sh` | the drop library, against stand-ins for Wine's `win32u.so` and `libX11.so.6`, also the mending of file lists with LF line ends |
 | `screen_read.sh` | the drop library's reads of the screen, on a virtual X server (needs Xvfb and the headers of libX11): a copy of the root window gets the windows on it, the upper one where two overlap, and a window in a frame of 32 bits |
 | `vk_present.sh` | the present layer: its build, its exports, its manifest, and the Vulkan loader with and without its switch |
-| `wine_speed.sh [wine-11.17.tar.xz]` | `wine-speed/`: the pinned hashes, the installer's step, the patched gdiplus functions next to the original ones, that every patch applies (the two of the file dialog too), and the file lists of the Wayland driver's drops (`check/uricheck.c`) |
+| `wine_speed.sh [wine-11.17.tar.xz]` | `wine-speed/`: the pinned hashes, the installer's step, the patched gdiplus functions next to the original ones, that every patch applies (the two of the file dialog too), the file lists of the Wayland driver's drops (`check/uricheck.c`), and `scripts/window_text.py` on a copy of the runner's `user32.dll` |
 
 `wine-speed/check/` has programs that run under Wine: `gdipdiff.sh` compares every result of the patched `gdiplus.dll`
 with the runner's own, `gdipbench.sh` times text and images as an interface draws them, and `avclock.sh` shows the
 sound clock and where a tone broke up (`ARGS="mme 3 10 10; mme 2 5 10"` tries several queues).
-`scripts/font_cache.py --show` tells how many unused fonts a `win32u.so` keeps.
+`scripts/font_cache.py --show` tells how many unused fonts a `win32u.so` keeps, and `scripts/window_text.py --show`
+whether a `user32.dll` has the change to `GetWindowTextA` ("fixed" or "stock").
 
 ## Logs and debugging
 
