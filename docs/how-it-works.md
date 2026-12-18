@@ -213,6 +213,16 @@ transitions are in the Effects panel, take their controls, and render in the Pro
 Sapphire's Preset Browser, Save Preset dialog, Effect Builder, Flare Designer and Mocha, and Continuum's FX Browser,
 FX Editor and Mocha open, draw, and hand their result back to Premiere.
 
+A script applied every effect and transition of both, one at a time, to a 1920x1080 clip and rendered frames from it
+(Premiere 27.0.1 with the CUDA renderer, December 19, 2026): 496 effects (224 of Sapphire, 272 of Continuum, the
+obsolete ones included) and 117 transitions (68 and 49). None crashed, hung or gave an empty frame. Where a frame shows
+a message in place of a picture, the message comes from the plug-in, and it shows the same on Windows: Continuum's
+Morph, Video Morph and Warp work only in After Effects, Extruded EPS asks for a file, Light Wrap and Reframer for a
+layer, and Optical Stabilizer for its Analyze button. Sapphire's FlickerMatch effects stay black until their Match
+layer is set. Sapphire computes on the GPU with CUDA, through the CUDA bridge, and Continuum with OpenCL. With
+`host_gpu_integration: 1` in Sapphire's `s_config.text`, 45 Sapphire effects took 13.7 s together for one frame each,
+against 8.7 s with the default 0, so leave it at 0.
+
 Sapphire's tools are programs of their own. While one starts, the plug-in shows a box ("S_Glow is starting the Preset
 Browser...") and finds it again in a `WH_CBT` hook: at `HCBT_ACTIVATE` it reads the title of the window with
 `GetWindowTextA` and compares it with the box's. When the Preset Browser comes to the front, Wine calls the hook for
