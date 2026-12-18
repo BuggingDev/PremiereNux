@@ -7,6 +7,10 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- Sapphire's Preset Browser no longer hangs Premiere: `scripts/window_text.py` makes the runner's `GetWindowTextA` give
+  an empty text for a handle that is no window, as on Windows. Premiere's scope gets `OOMPolicy=continue`, so a plug-in
+  tool that the kernel kills for its memory (Continuum's Particle Illusion) leaves Premiere running. Sapphire and
+  Continuum 2026.5 tested effect by effect (`docs/how-it-works.md`); BCC Title Studio still finds no OpenGL format.
 - The Import dialog opens at about 70% of the screen, centered on Premiere, and keeps the size it is given
   (`wine-speed/comdlg32-import.patch`); Ctrl+A in a folder of 1000 files takes 1.5 s in place of 11 minutes.
 - Files that Premiere cannot import (WebM, FLAC, Opus, Ogg, AVIF, SVG, ASS and VTT subtitles, 84 types in all) show in

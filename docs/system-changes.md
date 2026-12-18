@@ -64,7 +64,7 @@ The install folder holds:
 
 | Folder | What |
 |---|---|
-| `runner/` | the Wine runner, with the files of `wine-speed/` in place of five of its own and a larger font cache in `win32u.so` (not with `--stock-wine`) |
+| `runner/` | the Wine runner, with the files of `wine-speed/` in place of five of its own, a larger font cache in `win32u.so` and 8 bytes of `user32.dll` changed by `scripts/window_text.py` (not with `--stock-wine`) |
 | `backups/runner-stock/` | the runner's own files that `wine-speed/` replaced; `--stock-wine` puts them back |
 | `wineprefix/` | the Wine prefix: Premiere, Adobe Desktop Common, the WebView2 runtime, Adobe's fonts, the Object Mask models and `msxml3`, copied from your Windows files; DXVK, vkd3d-proton, the JSON shim, what winetricks installed, and nvidia-libs with `--cuda` |
 | `downloads/` | the downloaded archives; a second run uses them again when their SHA-256 is still right |
@@ -100,7 +100,7 @@ in Adobe's list of UXP plug-ins for a plug-in that it leaves out, and the logs o
 `logs/premiere_<time>/`. While Premiere runs it also:
 
 - starts Premiere in a systemd scope of its own (`systemd-run --user --scope` with `CPUWeight=1000`,
-  `IOWeight=1000`, `MemorySwapMax=2G`, `ManagedOOMPreference=avoid`), which ends with Premiere. `PRNUX_PRIORITY=0`
+  `IOWeight=1000`, `MemorySwapMax=2G`, `ManagedOOMPreference=avoid`, `OOMPolicy=continue`), which ends with Premiere. `PRNUX_PRIORITY=0`
   leaves it out;
 - gives Premiere's interface, playback, display and audio threads a shorter time slice, a lower nice value as far as
   your limit allows and a minimum utilization (`PRNUX_THREAD_HINTS=0` leaves it out);
