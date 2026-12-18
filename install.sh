@@ -76,7 +76,8 @@ NVLIBS_URL="https://github.com/SveSop/nvidia-libs/releases/download/v1.0.2/nvidi
 NVLIBS_SHA=01e8bb6368d088e22d8e8f1d02497214e8db436476021725ef0c0707b7cb1738
 WT_URL="https://raw.githubusercontent.com/Winetricks/winetricks/20250102/src/winetricks"
 WT_SHA=53194dead910f8a5eb1deacaa4773d4e48f5873633d18ab1ecd6fdb0cb92243b
-# Mesa 25.2.8 with the dzn patches of NuxFX (Vulkan on Direct3D 12) and its OpenGL driver, built by NuxFX's release workflow
+# Mesa 25.2.8 with the dzn patches of NuxFX (Vulkan on Direct3D 12) and its OpenGL driver: the prebuilt packages of
+# NuxFX's release below, used only on hosts with /dev/dxg (--no-dzn leaves them out)
 MESA_BASE="https://github.com/BuggingDev/NuxFX/releases/download/mesa-25.2.8-sc92933ff"
 DZN_ASSET=nuxfx-mesa-dzn-25.2.8-sc92933ff732a-x86_64.tar.zst
 DZN_SHA=31567cc2de0e440140fdac8dcda0f1743c3090df99321a31199abdeb9be1da62

@@ -27,7 +27,8 @@ full log in `~/.local/share/premierenux/logs/install_<time>.log`.
 - The only compiled files in the repository are five patched Wine files and the JSON shim. `install.sh` pins their
   SHA-256, and `tools/verify-binaries.sh` builds them again from source and compares the bytes.
 - `scripts/uninstall.sh` removes all of it except system packages, your Windows files, winetricks' download cache and
-  the prefixes of `--setup`, and moves the files that you saved inside the prefix out first.
+  the prefixes of `--setup`, and moves the files that you saved inside the prefix, and the editing copies in the
+  install folder, out first. Premiere's preferences, which Wine keeps in your own Documents folder, stay.
 
 ## What runs with sudo
 
@@ -75,7 +76,7 @@ The install folder holds:
 | `dzn/`, `mesa-gl/` | only on hosts with `/dev/dxg` (WSL): Mesa's Vulkan driver on Direct3D 12 and its OpenGL driver |
 | `plugin-backups/` | what the plug-in installer replaced or removed, and the previous prefix after an EXE or MSI installer |
 | `cache/` | the launcher's record of the extensions' signature checks, so that a start reads a signed extension again only after it changed |
-| `editing-copies/` | the copies that the Import dialog makes of files Premiere cannot import (when `PRNUX_MEDIA_OUTPUT` names no other folder); `uninstall.sh` keeps it, as projects link to these files |
+| `editing-copies/` | the copies that the Import dialog makes of files Premiere cannot import (when `PRNUX_MEDIA_OUTPUT` names no other folder); as projects link to these files, `uninstall.sh` moves them to `~/PremiereNux-user-files-<time>/` before it removes the install folder, and projects that use them then need them relinked |
 
 The installer also deletes menu entries that Wine's menu builder once made for a `--setup` prefix
 (`~/.local/share/applications/wine-*.desktop` and `wine/**/*.desktop` that name `~/.local/share/premierenux-setup/`);
@@ -94,10 +95,11 @@ too.
 
 ## What a start of Premiere changes
 
-The launcher writes into the install folder and the prefix only: Premiere's settings for Wine (in the prefix's
-registry and Premiere's preference files), the dark menu colors, `PlayerDebugMode` when an extension needs it, an entry
-in Adobe's list of UXP plug-ins for a plug-in that it leaves out, and the logs of the run in
-`logs/premiere_<time>/`. While Premiere runs it also:
+The launcher writes into the install folder and the prefix only, and into Premiere's preference files, which the
+prefix's link puts in your Documents folder (above): Premiere's settings for Wine (in the prefix's registry and those
+preference files), the dark menu colors, `PlayerDebugMode` when an extension needs it, an entry in Adobe's list of UXP
+plug-ins for a plug-in that it leaves out, and the logs of the run in `logs/premiere_<time>/`. While Premiere runs it
+also:
 
 - starts Premiere in a systemd scope of its own (`systemd-run --user --scope` with `CPUWeight=1000`,
   `IOWeight=1000`, `MemorySwapMax=2G`, `ManagedOOMPreference=avoid`, `OOMPolicy=continue`), which ends with Premiere. `PRNUX_PRIORITY=0`
@@ -201,7 +203,8 @@ It removes:
 - the three files in `/etc`, with `sudo`. What they set stays until the next boot or login.
 
 First it stops the runner's wineserver, and moves what the Windows users of the prefix (not `Public`) saved in their
-own Documents, Desktop, Videos, Music, Pictures and Downloads folders to `~/PremiereNux-user-files-<time>/`.
+own Documents, Desktop, Videos, Music, Pictures and Downloads folders, and the editing copies in `editing-copies/` of
+the install folder, to `~/PremiereNux-user-files-<time>/`.
 
 It keeps:
 

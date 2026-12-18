@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PremiereNux contributors
+name: Result on my system
+description: How PremiereNux and Premiere did on your machine, whether they worked or not
+body:
+  - type: markdown
+    attributes:
+      value: |
+        PremiereNux was measured on one machine. A result from yours, working or not, shows what holds elsewhere.
+        For a problem that you want fixed, the bug report form asks for more.
+  - type: dropdown
+    id: result
+    attributes:
+      label: Did Premiere work?
+      options:
+        - "Yes, what I tried worked"
+        - "Partly (see below)"
+        - "No (see below)"
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you tried
+      description: |
+        For example playback, masks, Object Mask, an export (which encoder), plug-ins, drag and drop, with or without
+        `--cuda`. Say what did not work.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of doctor.sh
+      description: |
+        Run `~/.local/share/premierenux/scripts/doctor.sh` (it changes nothing) and paste all of its output.
+        It shows your distribution, kernel, graphics, Wine runner and Premiere version. It also holds your user name,
+        folder paths and mount points: edit out what you do not want to share.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop and session
+      placeholder: "KDE Plasma 6.8, Wayland session"
+  - type: dropdown
+    id: source
+    attributes:
+      label: Where the Premiere files came from
+      options:
+        - A Windows installation (the installer's question or --windows / --premiere-dir)
+        - Adobe's Set-up.exe (--setup)
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: PremiereNux commit
+      description: "In your clone: `git log -1 --format='%h %cs'`"
+      placeholder: "21d3245 2026-12-18"

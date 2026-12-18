@@ -1,24 +1,92 @@
 # PremiereNux
 
-**Adobe Premiere Pro 2024, 2026 or 2027 on Linux, installed with one command.**
+**Your own Adobe Premiere Pro 2024, 2026 or 2027 on Linux, installed with one command.**
+
+[![tests](https://github.com/BuggingDev/PremiereNux/actions/workflows/tests.yml/badge.svg?branch=main&event=push)](https://github.com/BuggingDev/PremiereNux/actions/workflows/tests.yml?query=branch%3Amain)
+[![wine-speed](https://github.com/BuggingDev/PremiereNux/actions/workflows/wine-speed.yml/badge.svg?branch=main&event=push)](https://github.com/BuggingDev/PremiereNux/actions/workflows/wine-speed.yml?query=branch%3Amain)
+[![license](https://img.shields.io/github/license/BuggingDev/PremiereNux)](LICENSE)
 
 PremiereNux sets up Wine (TkG staging 11.17) with DXVK and vkd3d-proton, copies **your own** Premiere Pro and the few
 Adobe and Microsoft parts it needs from a Windows installation, and starts Premiere with the settings it needs under
 Wine. It follows the [MattKC forum guide](https://forum.mattkc.com/viewtopic.php?t=337), adds what Premiere Pro 24.4,
 2026 and 2027 need beyond it, and uses the GPU stack of [NuxFX](https://github.com/BuggingDev/NuxFX).
 
-> PremiereNux contains no Adobe software. Running Premiere Pro requires your own licence from Adobe.
+> PremiereNux contains no Adobe software and is not affiliated with Adobe. Running Premiere Pro requires your own
+> licence from Adobe.
 
-Everything the installer changes on your system, every download and how to check the prebuilt files:
-[docs/system-changes.md](docs/system-changes.md).
+**What was checked.** On one machine, an Intel Core i5-12400F with an NVIDIA GeForce RTX 4060 Ti, on CachyOS (based on
+Arch Linux) with KDE Plasma 6.8: with Premiere 26.5.2 and CUDA rendering, playback, masks, Object Mask tracking, and
+export with the software encoder and with NVENC; with 27.0.1, the effects of Sapphire and Continuum 2026.5 and most of
+their tools. GPU rendering was checked only with CUDA on an NVIDIA GPU (`--cuda`). On NVIDIA without `--cuda`, the
+launcher hides the CUDA bridge and Premiere renders in software. AMD and Intel GPUs were not checked. Read the
+[known limitations](#known-limitations), then the [quick start](#quick-start).
 
-![Premiere Pro 2026 under PremiereNux: an Ellipse Mask drawn in the Program monitor](docs/screenshots/04-mask-draw.png)
+<p>
+<img src="docs/screenshots/08-object-mask-tracked.png" alt="Premiere Pro 2026 under PremiereNux: Object Mask tracked to the last frame of a test clip" width="50%">
+<img src="docs/screenshots/09-object-mask-export.png" alt="A frame of the exported H.264 file: only the masked disc is left, in grey" width="47%">
+</p>
+
+*Object Mask tracked to the last frame of a test clip, and a frame of the H.264 export with that mask: Premiere Pro
+2026 (26.0) with the first version of PremiereNux, in October 2026, on Arch Linux under WSL with software rendering.
+The launcher now also makes the white menu bar dark.*
+
+## Before you run it
+
+- **Dry run first.** `./install.sh --dry-run` prints the plan for your machine and changes nothing. Every file the
+  installer writes, every `sudo` command and every download: [docs/system-changes.md](docs/system-changes.md).
+- **Runs as you.** The installer refuses to run as root. It uses `sudo` only for missing system packages and for three
+  files in `/etc`, each only when needed: `vm.max_map_count` raised to 1048576 and the `ntsync` module loaded at boot
+  (both also at once), and a nice limit of -11 for your user (from the next login). With `--no-packages`, nothing runs
+  with `sudo`. No services, setuid programs or autostart entries
+  ([details](docs/system-changes.md#what-runs-with-sudo)).
+- **Pinned downloads.** The Wine runner (Kron4ek's TkG staging build), DXVK, vkd3d-proton and winetricks come from their
+  projects on GitHub, at fixed versions checked by SHA-256; a mismatch stops the installer. winetricks checks its own
+  downloads (the Visual C++ runtime, `d3dcompiler_47`, the core fonts) but goes on after a mismatch
+  ([details](docs/system-changes.md#network-use)).
+- **No telemetry.** PremiereNux's scripts send nothing and look for no updates. Premiere and Adobe's components connect
+  to Adobe as they do on Windows ([details](docs/system-changes.md#network-use)).
+- **Six compiled files**, five patched Wine files in [wine-speed/](wine-speed/) and the JSON shim in
+  [winrt-json/](winrt-json/), pinned by SHA-256. [tools/verify-binaries.sh](tools/verify-binaries.sh) builds them
+  again from source to compare the bytes, which needs
+  [the same compilers](docs/system-changes.md#compiled-files-in-the-repository).
+  `./install.sh --stock-wine --build-shim` uses none of them.
+- **CI** ([runs](https://github.com/BuggingDev/PremiereNux/actions)): shellcheck, a syntax check of the Python files,
+  the pin check and [every test](docs/development.md#tests) on each push, and the patches of `wine-speed/` against
+  Wine 11.17's source when they change. None of it runs Premiere, which is checked on the machine named above.
+- **Uninstall.** [scripts/uninstall.sh](scripts/uninstall.sh) lists what it removes and asks first
+  ([what it keeps](#uninstalling)).
+- **Not a sandbox.** Premiere and its plug-ins run with your rights and reach your files through Wine's drive `Z:`.
+  The threat model, and how to report a security problem: [SECURITY.md](SECURITY.md).
+
+## Quick start
+
+You need x86_64 Linux with a Vulkan 1.3 GPU driver and a sound server, and Premiere Pro from your own Windows
+installation; a mounted Windows partition is found on its own. All of it: [Requirements](#requirements).
+
+```sh
+git clone https://github.com/BuggingDev/PremiereNux.git
+cd PremiereNux
+./install.sh --dry-run   # prints the plan for this machine and changes nothing
+./install.sh
+```
+
+The installer finds the Windows files or asks where they are, shows its plan and asks before it starts; it asks again
+before it installs missing system packages with `sudo` (`--yes` answers every question). When it is done, start
+Premiere from its menu entry or its desktop icon.
+
+- **Update:** `git pull && ./install.sh` keeps what is installed and puts the new scripts and files in place. After
+  you update Premiere on Windows, run `./install.sh --force`.
+- **Remove:** `scripts/uninstall.sh` ([what it keeps](#uninstalling)).
+- **Problems:** `~/.local/share/premierenux/scripts/doctor.sh` prints what a bug report needs and changes nothing.
+  Then see [Troubleshooting](#troubleshooting), or
+  [open an issue](https://github.com/BuggingDev/PremiereNux/issues/new/choose).
 
 ## Contents
 
+- [Before you run it](#before-you-run-it)
+- [Quick start](#quick-start)
 - [Features](#features)
 - [Requirements](#requirements)
-- [Quick start](#quick-start)
 - [Installing](#installing)
 - [Starting Premiere](#starting-premiere)
 - [Settings](#settings)
@@ -26,7 +94,6 @@ Everything the installer changes on your system, every download and how to check
 - [Speed and latency](#speed-and-latency)
 - [Troubleshooting](#troubleshooting)
 - [Known limitations](#known-limitations)
-- [What it changes on your system](#what-it-changes-on-your-system)
 - [Uninstalling](#uninstalling)
 - [More documentation](#more-documentation)
 - [Credits and license](#credits-and-license)
@@ -36,58 +103,69 @@ Everything the installer changes on your system, every download and how to check
 - **One installer** for Wine, DXVK, vkd3d-proton, fonts, the WebView2 runtime and the Windows parts that Premiere
   needs. Run it again at any time: finished parts are skipped, and an older installation gets the new scripts and DLLs.
 - **A launcher** that writes the settings Premiere needs under Wine, and works around what goes wrong without them:
-  a blank Program monitor, popups left behind as black boxes, dialogs that freeze after a file drop, a missing sound
-  device, a Turkish locale.
-- **Drag and drop from any desktop.** Files dropped from GTK 3, GTK 4 and Qt programs (the file managers of GNOME,
-  KDE, Xfce, Cinnamon and LXQt) arrive on X11 and Wayland desktops. Wine's own Wayland driver takes no drops; with
-  `PRNUX_DISPLAY=wayland` the one of `wine-speed/` takes them, and files on the clipboard.
+  a blank Program monitor, popups left behind as black boxes, dialogs that freeze after a file drop, a sound server
+  that does not answer (it picks one that does), a Turkish locale.
+- **Playback while the CPU is busy.** Premiere runs in a systemd scope of its own, ahead of other applications. While a
+  compiler kept about ten threads busy, Premiere 26.5.2 played 20 s of a 2880x1620, 60 fps H.264 clip from a hard disk
+  at ½ resolution without dropping a frame; with the CPU weight that the desktop gives every application, it dropped
+  798 of 1222 ([details](docs/performance.md#premiere-first-cpu-disk-and-memory)).
 - **A faster interface.** With the patched `gdiplus` and a larger font cache, Premiere's interface thread works two
-  thirds less during playback, and the window answers in 2 ms (95th percentile) in place of 12 to 85 ms.
-- **Low latency.** A frame that a display thread draws reaches the screen about 1.5 ms later, where Wine held it up to
-  50 ms or lost it (measured with a test program). The sound clock lets Premiere play with 20 ms of latency, and the
-  threads that a click or playback waits for run first.
-- **GPU rendering with CUDA** on NVIDIA, if you want it (`--cuda`).
-- **Plug-ins and extensions.** Extension panels (`.zxp`), UXP plug-ins (`.ccx`), VST3 and MediaCore plug-ins install
-  in place in a fraction of a second, with a backup, or are linked from your Windows disk (Sapphire, Voukoder, Motion
-  Bro, ...). The launcher turns on CEP's debug mode when an extension has no signature, which CEP needs to open it.
+  thirds less during playback, and the window answers in 2 ms (95th percentile) in place of 12 to 85 ms (Premiere
+  26.5.2, [details](docs/performance.md#the-interface)).
+- **Frames and sound on time.** A frame that a display thread draws reaches the screen after about 1.5 ms, where plain
+  Wine showed it 14 to 23 ms late or not at all (measured with a test program). With the even sound clock of
+  `wine-speed/` the launcher sets Premiere's MME latency (Premiere 2026 and 2027) to 20 ms in place of 30, and the
+  threads that a click or playback waits for get a shorter time slice and a lower nice value, so they run sooner.
+- **GPU rendering with CUDA** on NVIDIA, if you want it (`--cuda`). AMD and Intel GPUs were not checked.
+- **Plug-ins and extensions.** Extension panels (`.zxp`), UXP plug-ins (`.ccx`), VST3 plug-ins and single AEX or PRM
+  files install in place, with a backup; EXE and MSI installers run offline in a Bubblewrap sandbox on a copy of the
+  prefix; plug-ins on your Windows disk can be linked instead (Sapphire, Voukoder, ...). When an extension has no valid
+  signature, the launcher turns on CEP's PlayerDebugMode, which also lets CEP open extensions changed after signing
+  (`PRNUX_EXT_CHECK=0` leaves this out).
+- **Drag and drop.** A dialog that Premiere opens for dropped files takes input (checked with 26.5.2 on Wine's X11
+  driver, which runs on Xwayland under a Wayland desktop). With `PRNUX_DISPLAY=wayland`, the Wayland driver of
+  `wine-speed/` takes drops and files on the clipboard, which Wine's own ignores (checked under KWin 6.8 with GTK 3,
+  GTK 4 and Qt programs and a test window, not yet with Premiere).
+- **More file types.** *Import* also lists 84 types that Premiere 2027 does not import, or does not open under Wine
+  (WebM, FLAC, Opus, SVG, ASS subtitles and more), and hands Premiere editing copies made with FFmpeg
+  ([Media](#media)).
 
 <details>
-<summary>Screenshots</summary>
+<summary>More screenshots</summary>
 
-Premiere Pro 2026 after the install. Every image shows the Premiere window only.
+All of them were taken in October 2026 with the first version of PremiereNux and Premiere Pro 2026 (26.0), on Arch
+Linux under WSL with software rendering. Since then the launcher also writes the settings that keep the labels of
+Effect Controls apart and makes the menu bar dark, and the installer has more steps. The Premiere screenshots show its
+window only.
 
-![Home screen](docs/screenshots/03-home.png)
+An Ellipse Mask drawn in the Program monitor, with its settings in Effect Controls:
+
+![An Ellipse Mask in the Program monitor](docs/screenshots/04-mask-draw.png)
 
 After *Change to Opacity Mask*: the clip shows only inside the ellipse.
 
 ![The mask as an Opacity Mask](docs/screenshots/05-mask-opacity.png)
 
-A frame of the exported H.264 file (1920x1080, 20 s): the mask is in the output.
+A frame of the exported H.264 file (20 s, exported at 1920x1080 and shown here at 1280x720): the mask is in the output.
 
 ![Frame of the exported MP4](docs/screenshots/06-exported-frame.png)
 
-Object Mask (the AI tool) on a test clip, a red disc that crosses a gradient. One click on the disc makes the mask:
+Object Mask on a test clip, a red disc that crosses a gradient. One click on the disc makes the mask; after
+*Track forward* it sits on the disc at the last frame (the first image of this page):
 
 ![Object Mask on the first frame](docs/screenshots/07-object-mask.png)
 
-After *Track forward* the mask sits on the disc at the last frame:
-
-![Object Mask on the last frame](docs/screenshots/08-object-mask-tracked.png)
-
-A frame of the exported H.264 file (2.4 s, 1280x720) with the mask changed to an Opacity Mask and Black & White applied:
-only the disc is left, in grey, in the middle of the frame.
-
-![Frame of the exported MP4 with the Object Mask](docs/screenshots/09-object-mask-export.png)
-
-The installer's plan (`./install.sh --dry-run` shows it and changes nothing):
+The installer's plan (`./install.sh --dry-run` shows it and changes nothing). That host reached the GPU through
+Direct3D 12 (`/dev/dxg`), so the plan has Mesa's dzn driver; a host with its own GPU driver does without it:
 
 ![The installer's plan](docs/screenshots/01-installer-plan.png)
 
-The end of a second run, with everything already installed (finished parts are skipped):
+The end of a second run, with everything already installed (finished parts are skipped; the installer now has 18
+steps):
 
 ![The end of an installer run](docs/screenshots/02-installer-done.png)
 
-The test machine (`fastfetch`):
+That system (`fastfetch`):
 
 <img src="docs/screenshots/10-fastfetch.png" alt="fastfetch: Arch Linux x86_64, Intel Core i5-12400F, NVIDIA GeForce RTX 4060 Ti, Wine 11.17, Premiere Pro 2026" width="640">
 
@@ -97,26 +175,18 @@ The test machine (`fastfetch`):
 
 - x86_64 Linux, with an X11 or a Wayland session (Wine draws through Xwayland there, or through its own Wayland driver
   with `PRNUX_DISPLAY=wayland`)
-- a GPU driver with Vulkan 1.3
+- a GPU driver with Vulkan 1.3. GPU rendering was checked only with CUDA on an NVIDIA GPU (`--cuda`); AMD and Intel
+  GPUs were not checked
 - a sound server: PipeWire with `pipewire-pulse`, or PulseAudio
-- `sudo`, `curl` and `git` (the installer adds `python3`, python-xlib and a C compiler when they are missing)
-- about 15 GB of free disk space
-- Premiere Pro 2024, 2026 or 2027: the folders of a Windows installation, or Adobe's `Set-up.exe`
-
-## Quick start
-
-```sh
-git clone https://github.com/BuggingDev/PremiereNux.git
-cd PremiereNux
-./install.sh
-```
-
-The installer asks where the Windows files are, shows its plan and asks once. Then it installs without further
-questions: about 15 minutes, most of it downloads and copying. When it is done, start Premiere from its menu entry or
-its desktop icon.
-
-`sudo` is used only for system packages, `vm.max_map_count`, the `ntsync` module and a nice limit for your user.
-`./install.sh --dry-run` shows the plan and changes nothing.
+- `sudo`, `curl` and `git`. The installer adds what else it needs (Wine's libraries, `python3`, python-xlib, a C
+  compiler) with apt, dnf, pacman or zypper, and prints the list on other distributions
+- about 15 GB of free disk space, and room for a second copy of Premiere with `--setup`
+- Premiere Pro 2024 (24.4), 2026 or 2027, and your own Adobe licence: the folders of a Windows installation, or Adobe's
+  `Set-up.exe` (not checked end to end, and Premiere may not start from it: [below](#from-adobes-set-upexe)). Premiere
+  Pro 2025 (25) installs too; a contributor ran it ([#4](https://github.com/BuggingDev/PremiereNux/pull/4)). 2026 and
+  2027 get all of the launcher's settings for Premiere, 2025 the interface and monitor ones, and 2024 only the one that
+  turns off the start-up report ([details](docs/how-it-works.md#settings-the-launcher-writes-for-premiere)). Other
+  versions get a warning that they may not start.
 
 ## Installing
 
@@ -146,8 +216,10 @@ The folder keeps its name in the prefix, because Premiere's own data holds that 
 
 ### From Adobe's Set-up.exe
 
-Install Wine with its matching `wineserver` first. Mount or extract your Adobe media, keep its files together, and run
-one of these:
+This route was not checked end to end, and Premiere may not start from it: Premiere's start needs Windows' own
+`msxml3.dll` and `msxml3r.dll`, and Adobe's setup runs in a Wine prefix, which has neither (the installer's plan reports
+them as not found). Install Wine with its matching `wineserver` first. Mount or extract your Adobe media, keep its
+files together, and run one of these:
 
 ```sh
 ./install.sh --setup "/path/to/Adobe Media/Set-up.exe" --yes
@@ -235,10 +307,10 @@ plugins="$HOME/.local/share/premierenux/scripts/install_plugin.sh"
 ```
 
 Extensions, UXP plug-ins, VST3 plug-ins and single AEX or PRM files go in place: only what they replace moves to a
-backup in `plugin-backups`, and an install takes a fraction of a second. An extension goes where an older version of it
-is, else to `Program Files (x86)\Common Files\Adobe\CEP\extensions` as with Adobe's installers; a UXP plug-in to the
-user's `UXP\Plugins\External` folder, in place of its other versions, and into Adobe's list of UXP plug-ins when the
-prefix has one (a plug-in that the list leaves out does not load); a VST3 plug-in, a file or a bundle folder, to
+backup in `plugin-backups`. An extension goes where an older version of it is, else to
+`Program Files (x86)\Common Files\Adobe\CEP\extensions` as with Adobe's installers; a UXP plug-in to the user's
+`UXP\Plugins\External` folder, in place of its other versions, and into Adobe's list of UXP plug-ins when the prefix
+has one (a plug-in that the list leaves out does not load); a VST3 plug-in, a file or a bundle folder, to
 `Common Files\VST3`, where Premiere finds it after *Scan for Plug-Ins* in *Preferences > Audio > Audio Plug-in
 Manager*. A package for another app, a later Premiere or a newer CEP is refused before anything changes. `--remove`
 takes an extension or plug-in out by its id or folder name, and `--restore` with the printed backup undoes an install or
@@ -355,19 +427,21 @@ Under plain Wine, Premiere's interface thread was busy for nearly all of playbac
 | A frame that a display thread draws by GDI reaches the screen (test program) | 15 of 30 frames, or 14–23 ms late | 30 of 30, after 1.3–1.5 ms |
 | Frames that DXVK shows in a child window, of 30 (test program) | 20–25 | 30 |
 | The sound clock that Premiere times its video by moves in steps of | 10 ms, 5 to 16 ms apart | about 1 ms |
-| MME latency that Premiere's sound plays with | 30 ms | 20 ms |
+| MME latency that Premiere's sound plays with (Premiere 2026 and 2027) | 30 ms | 20 ms |
 | A thread that wakes up while every core is busy is late by (99th percentile, test program) | 1531 µs | 58 µs |
 
 The parts that do it:
 
-- `wine-speed/` replaces four files of the Wine runner for this: `gdiplus.dll` (faster drawing, and a thread that
-  hands what was drawn to the screen every 1 ms with the launcher), `win32u.so` (64 fonts kept in place of 10), and `winmm.dll` with
-  `winepulse.so` (an even sound clock). A fifth, `winewayland.so`, takes drops on Wine's Wayland driver and has the
-  compositor draw the window frames, and a sixth, `comdlg32.dll`, opens *Import* large, takes a selection of many
-  files at once, makes editing copies of files that Premiere does not import, and shows the *Import Folder* button
-  disabled when Premiere disables it.
+- `wine-speed/` replaces three files of the Wine runner for this: `gdiplus.dll` (faster drawing, and a thread that
+  hands what was drawn to the screen every 1 ms with the launcher), and `winmm.dll` with `winepulse.so` (an even sound
+  clock); the installer changes a fourth, `win32u.so`, to keep 64 fonts in place of 10 (`scripts/font_cache.py`). Two
+  more files of `wine-speed/` do other work: `winewayland.so` takes drops on Wine's Wayland driver and has the
+  compositor draw the window frames, and `comdlg32.dll` opens *Import* large, takes a selection of many files at once,
+  makes editing copies of files that Premiere does not import, and shows the *Import Folder* button disabled when
+  Premiere disables it ([wine-speed/README.md](wine-speed/README.md)).
 - `vk-present/` is a Vulkan layer that has a present to a child window return once its frame is drawn.
-- NTSync, a nice limit, thread hints and a systemd scope let the threads that a click or playback waits for run first.
+- NTSync, a nice limit, thread hints and a systemd scope let the threads that a click or playback waits for run
+  sooner.
 
 How each part works, and how it was measured: [docs/performance.md](docs/performance.md).
 
@@ -375,7 +449,9 @@ How each part works, and how it was measured: [docs/performance.md](docs/perform
 
 Start with `~/.local/share/premierenux/scripts/doctor.sh`. It prints what a bug report needs (installation, Wine, its
 drives and locale, plug-ins and extensions, graphics, waiting and scheduling, sound server, fonts, the last run) and
-changes nothing. Logs are in `~/.local/share/premierenux/logs/`.
+changes nothing. Logs are in `~/.local/share/premierenux/logs/`. When the table below does not help,
+[open an issue](https://github.com/BuggingDev/PremiereNux/issues/new/choose) with that output; for a security problem,
+read [SECURITY.md](SECURITY.md) first.
 
 | Problem | What to do |
 |---|---|
@@ -404,17 +480,32 @@ Keep the `<project name> Masks` folder next to the `.prproj` file when you move 
 ## Known limitations
 
 - **x86_64 only.** The installer stops on other processors.
-- **One test machine.** The measurements in this README and in `docs/` were made on one machine: Arch Linux, an
-  Intel Core i5-12400F and an NVIDIA GeForce RTX 4060 Ti. An early version of the installer also ran through on
-  Ubuntu 24.04, Debian 13, Fedora 44 and openSUSE Tumbleweed.
-- **GPU rendering only on NVIDIA**, with `--cuda`. Otherwise, and on AMD and Intel GPUs, Premiere renders in software.
-  Premiere 2024 with the CUDA bridge was not checked again.
-- **Premiere versions.** The installer and the launcher are made for Premiere Pro 2024, 2026 and 2027. With Premiere
-  2024, parts of the interface can stay undrawn after a resize or a selection change until the window is restored and
-  maximized again.
-- **No Creative Cloud app.** It is not installed, so Premiere is updated by installing it again: update it on Windows,
-  or get a newer `Set-up.exe`, and run `./install.sh --force`. UXP's *Browse Plugins* and *Manage Plugins* need
-  Creative Cloud, and the Learn panel needs the internet.
+- **One test machine.** The measurements in this README and in `docs/` were made on one machine, an Intel Core
+  i5-12400F with an NVIDIA GeForce RTX 4060 Ti: on CachyOS (based on Arch Linux) with KDE Plasma 6.8, and for the
+  first version (October 2026) and the screenshots on Arch Linux under WSL, where the installer adds Mesa's dzn driver
+  to reach the GPU through Direct3D 12. An early version of the installer also ran through on Ubuntu 24.04, Debian 13,
+  Fedora 44 and openSUSE Tumbleweed, with an empty stand-in for the Premiere folder. A result from your machine,
+  working or not, helps:
+  [Result on my system](https://github.com/BuggingDev/PremiereNux/issues/new?template=system_report.yml).
+- **GPU rendering checked only with CUDA on NVIDIA** (`--cuda`). On NVIDIA without `--cuda`, the launcher hides the
+  CUDA bridge and Premiere renders in software. AMD and Intel GPUs were not checked. Premiere 2024 with the CUDA bridge
+  was not checked again.
+- **Premiere versions.** The installer and the launcher are made for Premiere Pro 2024 (24.4), 2026 and 2027. 2026
+  and 2027 get all of the launcher's settings for Premiere, 2025 (25) the interface and monitor ones, and 2024 only the
+  one that turns off the start-up report ([details](docs/how-it-works.md#settings-the-launcher-writes-for-premiere)).
+  26.5.2 and 27.0.1 were checked as the top of this page says, and the first version was checked with 26.0, and with
+  24.4.1 up to the Home screen and the New Project and Import workspace. With Premiere 2024, parts of the interface
+  can stay undrawn after a resize or a selection change until the window is restored and maximized again, and some
+  labels of Effect Controls overlap.
+- **Adobe's Set-up.exe** (`--setup`) was not checked end to end, and Premiere may not start from it: the installer's
+  plan reports Windows' `msxml3.dll` and `msxml3r.dll`, which Premiere's start needs, as not found
+  ([details](#from-adobes-set-upexe)).
+- **Plug-ins not solved yet.** The Composite view of BCC Title Studio stays white, and the program of BCC Particle
+  Illusion grows by about 2 GB a second once its window is open
+  ([details](docs/how-it-works.md#sapphire-and-continuum)).
+- **No Creative Cloud app.** It is not installed, so Premiere is updated by installing it again: update it on Windows
+  and run `./install.sh --force`. UXP's *Browse Plugins* and *Manage Plugins* need Creative Cloud, and the Learn panel
+  needs the internet.
 - **Wayland.** On a Wayland desktop Premiere runs through Xwayland; it has not been checked on Wine's own Wayland
   driver (`PRNUX_DISPLAY=wayland`). Its eyedroppers read the windows of native Wayland programs as black.
 - **Media.** Some AV1 MP4 files import as sound only; `scripts/prepare_media.py` makes copies that import (see
@@ -423,30 +514,17 @@ Keep the `<project name> Masks` folder next to the `.prproj` file when you move 
 - **Wine is not a sandbox.** Premiere, its plug-ins and its extensions run with your rights and reach all your files
   through drive `Z:` ([SECURITY.md](SECURITY.md)).
 
-## What it changes on your system
-
-- **sudo** only for system packages and three files in `/etc` (`vm.max_map_count`, the `ntsync` module at boot, a
-  nice limit for your user), each only when it is needed; with `--no-packages` nothing runs with `sudo`.
-- **Your home folder:** the install folder `~/.local/share/premierenux`, the settings file
-  `~/.config/premierenux/premierenux.conf`, two menu entries, the file types of `.prproj`, `.zxp` and `.ccx` files,
-  and a shortcut on the desktop.
-- **Downloads:** pinned releases checked by SHA-256 (the Wine runner, DXVK, vkd3d-proton, winetricks; nvidia-libs
-  with `--cuda`; Mesa only on WSL), and what winetricks fetches: the Visual C++ runtime, `d3dcompiler_47` and the core
-  fonts. No telemetry: the launcher and the helper scripts make no network connections.
-- **Compiled files** in the repository: five patched Wine files in `wine-speed/` and the JSON shim, pinned in
-  `install.sh`. `tools/verify-binaries.sh` builds them again from source and compares the bytes.
-
-All of it, file by file: [docs/system-changes.md](docs/system-changes.md). How to report a security problem, and the
-threat model: [SECURITY.md](SECURITY.md).
-
 ## Uninstalling
 
 `scripts/uninstall.sh` (also in `~/.local/share/premierenux/scripts/`) shows what it will remove and asks once. It
-removes the install folder, the settings file, the menu entries, the file types, the desktop shortcut and the
-installer's files in `/etc` (what they set lasts until the next boot or login). Files that you saved inside the prefix
-(Documents, Desktop, ...) are moved to `~/PremiereNux-user-files-<time>/` first; the folders that Wine linked to your
-home folder stay where they are. System packages, your Windows files, winetricks' download cache and the prefixes of
-`--setup` are left alone.
+removes the install folder `~/.local/share/premierenux`, the settings file `~/.config/premierenux/premierenux.conf`,
+the two menu entries, the file types of `.prproj`, `.zxp` and `.ccx` files, the desktop shortcut and the installer's
+files in `/etc` (what they set lasts until the next boot or login). Files that you saved inside the prefix
+(Documents, Desktop, ...) and the editing copies in the install folder are moved to `~/PremiereNux-user-files-<time>/`
+first; projects that use those copies then need them relinked. The folders that Wine linked to your home folder stay
+where they are, Premiere's preferences in your Documents folder (under `Adobe/Premiere Pro/`) among them. System
+packages, your Windows files, winetricks' download cache (`~/.cache/winetricks`) and the prefixes of `--setup` are left
+alone. File by file: [docs/system-changes.md](docs/system-changes.md#what-uninstallsh-removes-and-keeps).
 
 ## More documentation
 
@@ -458,7 +536,10 @@ home folder stay where they are. System packages, your Windows files, winetricks
 - [docs/development.md](docs/development.md): rebuilding the binary parts, the tests, the logs
 - [docs/system-changes.md](docs/system-changes.md): what the installer and the launcher change, every download, and
   what `uninstall.sh` removes and keeps
-- [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md)
+- [wine-speed/README.md](wine-speed/README.md) and [winrt-json/README.md](winrt-json/README.md): the prebuilt files,
+  their patches and source, and how to check them
+- [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md),
+  [CHANGELOG.md](CHANGELOG.md)
 - [media-view/README.md](media-view/README.md): automatic conversion on drop for sandboxed launchers
 
 ## Credits and license

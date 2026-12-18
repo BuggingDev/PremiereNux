@@ -13,9 +13,10 @@ Wine (https://www.winehq.org), LGPL-2.1-or-later:
   dlls/winmm, dlls/comdlg32, dlls/winepulse.drv and dlls/winewayland.drv (Copyright (C) the Wine project) with
   wine-staging's patches in wine-speed/staging/ (by Dmitry Timoshkov, Sebastian Lackner, Michael Müller and Mohamad
   Al-Jaf) and the patches of wine-speed/ (gdiplus-fast, gdiplus-text, gdiplus-flush, gdiplus-draw, winmm-clock,
-  winepulse-clock, winewayland-dnd, winewayland-frame and comdlg32-state); wine-speed/check/gdipcheck.c copies parts
-  of gdiplus. The source is the Wine 11.17 tarball that wine-speed/build.sh downloads (checked by SHA-256) and the
-  patches in wine-speed/; build.sh rebuilds the five files (LICENSE-LGPL-2.1.txt).
+  winepulse-clock, winewayland-dnd, winewayland-frame, comdlg32-state and comdlg32-import);
+  wine-speed/check/gdipcheck.c copies parts of gdiplus. The source is the Wine 11.17 tarball that wine-speed/build.sh
+  downloads (checked by SHA-256) and the patches in wine-speed/; build.sh rebuilds the five files
+  (LICENSE-LGPL-2.1.txt).
 
 Downloaded at install time (checked by SHA-256, not part of this repository):
   Wine TkG staging builds by Kron4ek (https://github.com/Kron4ek/Wine-Builds), Wine: LGPL-2.1-or-later
@@ -24,7 +25,8 @@ Downloaded at install time (checked by SHA-256, not part of this repository):
   nvidia-libs (https://github.com/SveSop/nvidia-libs)
   winetricks (https://github.com/Winetricks/winetricks), LGPL-2.1-or-later
 
-Downloaded by winetricks at install time (checked by winetricks, not part of this repository):
+Downloaded by winetricks at install time (not part of this repository; winetricks checks them against its own SHA-256
+values, but in the unattended mode that install.sh uses it goes on after a mismatch):
   Microsoft Visual C++ 2015-2022 runtime (vcrun2022), Microsoft
   d3dcompiler_47.dll, Microsoft, from https://github.com/mozilla/fxc2
   Core fonts (corefonts: Andale Mono, Arial, Arial Black, Comic Sans MS, Courier New, Georgia, Impact,

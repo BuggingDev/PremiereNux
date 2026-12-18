@@ -291,7 +291,7 @@ latency depends on the audio server and hardware. The normal launch keeps the se
 `PRNUX_AUDIO_LATENCY=20` (or 10, 40) in `~/.config/premierenux/premierenux.conf` makes it ask for that. Checked on the
 RTX 4060 Ti host by recording the output sink's monitor during 15 s of a test tone: with an idle CPU 20 and 40 ms
 played without a gap; with Premiere held on four cores that also ran four busy loops, 20 ms left 10–36 ms of gaps per
-run and 40 ms none (three runs each). On a busy desktop (a chat client starting, a screen recorder, a coding agent,
+run and 40 ms none (three runs each). On a busy desktop (a chat client starting, a screen recorder and other programs,
 19 GB in swap) 20 ms left 13 gaps (252 ms) in 14 s, 40 ms none; a buffer does not cover the stalls of a host that
 swaps (one of 1.5 s in a second 40 ms run).
 

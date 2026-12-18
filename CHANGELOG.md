@@ -7,6 +7,16 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- The README starts with what was checked and on which machine, what to know before running the installer (each point
+  with a link to the details) and the quick start; the screenshots say when and on which system they were taken. The
+  README, `docs/system-changes.md`, `docs/media.md` and `NOTICE` now match the scripts where they had drifted:
+  `uninstall.sh` moves the editing copies out of the install folder (projects that use them need relinking), winetricks
+  goes on after a checksum mismatch in the unattended mode that the installer uses, `win32u.so` is changed by a script,
+  not shipped in `wine-speed/`, and Premiere 2025 and 2024 get fewer of the launcher's settings than 2026 and 2027. The
+  README no longer says how Premiere renders on AMD and Intel GPUs, which were not checked, and says that the
+  `Set-up.exe` route was not checked end to end. `wine-speed/README.md` and `winrt-json/README.md` describe the
+  prebuilt files and how to check them. New: a code of conduct, a pull request checklist and a *Result on my system*
+  issue form. Nothing that the scripts do changed.
 - Sapphire's Preset Browser no longer hangs Premiere: `scripts/window_text.py` makes the runner's `GetWindowTextA` give
   an empty text for a handle that is no window, as on Windows. Premiere's scope gets `OOMPolicy=continue`, so a plug-in
   tool that the kernel kills for its memory (Continuum's Particle Illusion) leaves Premiere running. Sapphire and

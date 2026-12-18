@@ -102,7 +102,8 @@ and waits. After 0.4 s a window shows the file being converted, a progress bar a
 editing copies in place of these files, and the other files as they are, in the order chosen. A file without a copy is
 named in a message with FFmpeg's reason; *Yes* imports the others, *No* goes back to the dialog. *Cancel* stops FFmpeg
 and leaves no partial copy. The copies go to `PRNUX_MEDIA_OUTPUT`, else to `~/.local/share/premierenux/editing-copies`
-(`uninstall.sh` keeps that folder), and are reused while the source file is unchanged.
+(`uninstall.sh` moves that folder to `~/PremiereNux-user-files-<time>/`; projects that use the copies then need them
+relinked), and are reused while the source file is unchanged.
 
 On an Intel Core i5-12400F, with Premiere 2027: a 90 s WebM in 1920x1080 (VP9 and Opus) became an H.264 copy in
 6.5 s, from the click on *Open* to the end of the wait. Outside Premiere, 11 short test files (WebM, FLV, AVIF, QOI,

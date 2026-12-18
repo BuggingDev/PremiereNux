@@ -2,7 +2,8 @@
 <!-- Copyright (C) 2026 PremiereNux contributors -->
 # Contributing
 
-Bug reports, results from other hardware and distributions, and fixes are welcome.
+Bug reports, results from other hardware and distributions, and fixes are welcome. Issues and pull requests follow
+the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Reporting a problem
 
@@ -10,6 +11,9 @@ Open an issue with the bug report form. It asks for the output of `doctor.sh`, w
 `~/.local/share/premierenux/scripts/doctor.sh` changes nothing and prints the installation, Wine, the graphics stack,
 the sound server and the last run. Logs are in `~/.local/share/premierenux/logs/`. Report security problems privately,
 as [SECURITY.md](SECURITY.md) describes.
+
+PremiereNux was measured on one machine. A result from yours, working or not, goes into the *Result on my system* form,
+which asks for the same output.
 
 ## Running the tests
 
@@ -58,6 +62,8 @@ ends up in the repository.
 - The documentation gives numbers only with how they were measured (the hardware, the program, the runs), and says
   so when something was not checked.
 - No Adobe or Microsoft files in the repository: the installer copies them from the user's own installation.
+
+A pull request opens with a checklist of these points (`.github/pull_request_template.md`).
 
 ## Changing a prebuilt file
 

@@ -152,7 +152,7 @@ the wlr one), and the libwayland of older versions by the symbols the driver nee
 
 ## Plug-ins and extensions
 
-Premiere plug-ins (Sapphire, Voukoder, ...) and CEP extensions (Motion Bro, ...) can stay on the mounted Windows disk.
+Premiere plug-ins (Sapphire, Voukoder, ...) and CEP extensions can stay on the mounted Windows disk.
 `--ext-location DIR` (repeatable) links them and their support folders into the prefix; nothing is copied:
 
 ```sh
