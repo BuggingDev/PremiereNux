@@ -307,6 +307,8 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_SCR_DIALOG=1` *(env)* | 0 | keep the *System Compatibility Report* at start |
 | `PRNUX_RESTART=1` *(env)* | 0 | stop a Premiere that runs in the prefix already, then start |
 | `PRNUX_MASK_ROOT=DIR` *(env)* | none | keep copies of the Object Mask data of the projects in DIR ([details](docs/how-it-works.md#object-mask)) |
+| `PRNUX_IMPORT_CONVERT=0` | 1 | *Import* lists only the files that Premiere imports itself, and makes no editing copies ([details](docs/media.md#files-that-premiere-does-not-import)) |
+| `PRNUX_MEDIA_OUTPUT=DIR` | `~/.local/share/premierenux/editing-copies` | where *Import* puts its editing copies |
 
 What the launcher writes into Premiere's own settings, and why: [docs/how-it-works.md](docs/how-it-works.md#settings-the-launcher-writes-for-premiere).
 
@@ -315,9 +317,16 @@ What the launcher writes into Premiere's own settings, and why: [docs/how-it-wor
 - Wine's drive `Z:` is the Linux root: Premiere's dialogs reach `/mnt/data/clips` as `Z:\mnt\data\clips`.
 - A removable disk (a USB disk) also gets a drive letter of its own while it is mounted. The paths in a project stay
   valid as long as the disk is mounted at the same place.
+- *File > Import* opens at 70% of the screen's width and 80% of its height, centered on Premiere, and keeps the size
+  that you give it. A selection of many files (Ctrl+A, Shift+click, Ctrl+click, a frame drawn with the mouse) imports
+  them together; Ctrl+A in a folder of 1000 files took 1.5 s, where it held Premiere for about 11 minutes.
+- *Import* also lists 84 types that Premiere 2027 does not import, or does not open under Wine: WebM, FLV, OGV, AVI,
+  WMV, FLAC, Opus, OGG, WMA, ASS, VTT, SVG, AVIF, JPEG XL, QOI and more. When you choose such files, a window with a
+  progress bar shows while FFmpeg makes editing copies (H.264 MP4, WAV, PNG or SRT), and Premiere gets the copies.
+  Copies are reused; a file that cannot be read is named in a message. This needs `ffmpeg`, `ffprobe` and `python3`.
 - Some files do not import as they are: some AV1 MP4 files came in as sound only. `scripts/prepare_media.py` (needs
-  FFmpeg) prints an importable path for each input, and makes a copy where one is needed (H.264 from AV1 or VP9, AAC
-  from Opus, PNG from WebP or AVIF):
+  FFmpeg) prints an importable path for each input, and makes a copy where one is needed (H.264 from AV1 or VP9, a WAV
+  from FLAC or Opus, PNG from WebP or AVIF, SRT from ASS or VTT):
 
   ```bash
   python3 scripts/prepare_media.py "$HOME/Videos/Editing copies" /mnt/data/clip.mp4 /mnt/data/photo.webp
@@ -349,8 +358,9 @@ The parts that do it:
 - `wine-speed/` replaces four files of the Wine runner for this: `gdiplus.dll` (faster drawing, and a thread that
   hands what was drawn to the screen every 1 ms with the launcher), `win32u.so` (64 fonts kept in place of 10), and `winmm.dll` with
   `winepulse.so` (an even sound clock). A fifth, `winewayland.so`, takes drops on Wine's Wayland driver and has the
-  compositor draw the window frames, and a sixth, `comdlg32.dll`, shows the *Import Folder* button of *Import* disabled
-  when Premiere disables it.
+  compositor draw the window frames, and a sixth, `comdlg32.dll`, opens *Import* large, takes a selection of many
+  files at once, makes editing copies of files that Premiere does not import, and shows the *Import Folder* button
+  disabled when Premiere disables it.
 - `vk-present/` is a Vulkan layer that has a present to a child window return once its frame is drawn.
 - NTSync, a nice limit, thread hints and a systemd scope let the threads that a click or playback waits for run first.
 

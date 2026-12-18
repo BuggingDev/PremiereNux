@@ -313,6 +313,24 @@ export PRNUX_SURFACE_FLUSH_MS="${PRNUX_SURFACE_FLUSH_MS:-1}"
 if [ -r /dev/ntsync ]; then echo "sync: ntsync (/dev/ntsync)" > "$LOGD/sync.log"
 else echo "sync: through the wineserver (no /dev/ntsync: sudo modprobe ntsync, or install.sh)" > "$LOGD/sync.log"; fi
 
+# Premiere's Import (Wine's file dialog with wine-speed/comdlg32-import.patch) also lists the files that Premiere does
+# not import itself (WebM, FLAC, Opus, ASS, SVG, ...; prepare_media.py --types) and returns editing copies of the ones
+# chosen, which prepare_media.py makes in PRNUX_MEDIA_OUTPUT, else in $PRNUX_HOME/editing-copies (docs/media.md,
+# "Files that Premiere does not import"). PRNUX_IMPORT_CONVERT=0 leaves the dialog as it is.
+if [ "${PRNUX_IMPORT_CONVERT:-1}" = 0 ]; then
+    unset PRNUX_IMPORT_CONVERT PRNUX_IMPORT_TYPES
+    echo "import: Premiere's Import lists the files that Premiere imports itself (PRNUX_IMPORT_CONVERT=0)" \
+        > "$LOGD/import.log"
+elif command -v ffmpeg > /dev/null 2>&1 && command -v ffprobe > /dev/null 2>&1 &&
+        PRNUX_IMPORT_TYPES=$(python3 -I "$HERE/prepare_media.py" --types 2> /dev/null) && [ -n "$PRNUX_IMPORT_TYPES" ]; then
+    export PRNUX_IMPORT_CONVERT="$HERE/import_media.sh" PRNUX_IMPORT_TYPES
+    echo "import: editing copies of ${PRNUX_IMPORT_TYPES//;/ } in ${PRNUX_MEDIA_OUTPUT:-$PRNUX_HOME/editing-copies}" \
+        > "$LOGD/import.log"
+else
+    unset PRNUX_IMPORT_CONVERT PRNUX_IMPORT_TYPES
+    echo "import: no editing copies in Premiere's Import: they need ffmpeg, ffprobe and python3" > "$LOGD/import.log"
+fi
+
 cd "$PP_DIR" || exit 1
 if [ "$SECS" -gt 0 ]; then
     timeout -s TERM "$SECS" "${SCOPE[@]}" env LD_PRELOAD="$PRELOAD" wine "Adobe Premiere Pro.exe" "${FILES[@]}" \

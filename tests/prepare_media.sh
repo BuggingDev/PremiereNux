@@ -55,6 +55,50 @@ echo broken > "$tmp/broken.mp4"
 if prepare "$tmp/broken.mp4" 2>/dev/null; then exit 1; fi
 [ -z "$(find "$out" -name '.converting-*' -print -quit)" ]
 
+# sound alone: a WAV that keeps the samples' format (16-bit FLAC: 16-bit PCM, Opus: 32-bit float)
+ffmpeg -v error -f lavfi -i sine=sample_rate=44100 -t 0.5 -c:a flac -sample_fmt s16 "$tmp/tone.flac"
+wav=$(prepare "$tmp/tone.flac")
+[ "${wav##*.}" = wav ] && [ "$(codec "$wav")" = pcm_s16le ]
+if ffmpeg -encoders 2>/dev/null | grep -q libopus; then
+    ffmpeg -v error -f lavfi -i sine=sample_rate=48000 -t 0.5 -c:a libopus "$tmp/tone.opus"
+    [ "$(codec "$(prepare "$tmp/tone.opus")")" = pcm_f32le ]
+fi
+# subtitles: SRT
+printf 'WEBVTT\n\n00:00:01.000 --> 00:00:02.500\nHello\n' > "$tmp/talk.vtt"
+srt=$(prepare "$tmp/talk.vtt")
+[ "${srt##*.}" = srt ] && grep -q '^00:00:01,000 --> 00:00:02,500' "$srt" && grep -q '^Hello' "$srt"
+printf '%s\n' '[Script Info]' 'ScriptType: v4.00+' '' '[Events]' \
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text' \
+    'Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Merhaba' > "$tmp/talk.ass"
+grep -q '^Merhaba' "$(prepare "$tmp/talk.ass")"
+# pictures that FFmpeg reads and Premiere does not: PNG
+if ffmpeg -encoders 2>/dev/null | grep -q ' qoi '; then
+    ffmpeg -v error -f lavfi -i testsrc2=size=32x32 -frames:v 1 "$tmp/pic.qoi"
+    [ "$(codec "$(prepare "$tmp/pic.qoi")")" = png ]
+fi
+if ffmpeg -decoders 2>/dev/null | grep -q librsvg; then
+    printf '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30"/></svg>' \
+        > "$tmp/pic.svg"
+    [ "$(codec "$(prepare "$tmp/pic.svg")")" = png ]
+fi
+
+# the types for Premiere's Import: those that Premiere lacks or does not open under Wine
+types=";$(python3 -I scripts/prepare_media.py --types);"
+[[ $types == *';webm;'* && $types == *';flac;'* && $types == *';avi;'* && $types == *';vtt;'* ]]
+[[ $types != *';mp4;'* && $types != *';wav;'* && $types != *';png;'* && $types != *';srt;'* ]]
+# --import: a line for each requested file, in order; a cancel file stops it
+job="$tmp/job"
+mkdir "$job"
+printf '%s\0' "$src" "$tmp/tone.flac" "$tmp/broken.mp4" > "$job/request"
+PRNUX_MEDIA_OUTPUT="$tmp/copies" python3 -I scripts/prepare_media.py --import "$job" 2> /dev/null
+mapfile -t lines < "$job/result"
+[ "${#lines[@]}" = 3 ] && [ "${lines[0]}" = same ] && [[ ${lines[1]} == copy$'\t'"$tmp/copies/tone-"*.wav ]]
+[[ ${lines[2]} == error$'\t'*'could not read it'* ]] && [ -f "${lines[1]#copy$'\t'}" ]
+rm "$job/result"
+touch "$job/cancel"
+PRNUX_MEDIA_OUTPUT="$tmp/copies" timeout 10 python3 -I scripts/prepare_media.py --import "$job" 2> /dev/null
+[ "$(cut -f1 "$job/result" | sort -u)" = error ]
+
 # Another process encoding in this output directory must not block a native probe.
 (
     flock -x 9

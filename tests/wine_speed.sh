@@ -230,11 +230,11 @@ if [ -n "$TARBALL" ] && [ -f "$TARBALL" ] && command -v patch > /dev/null 2>&1; 
     tar -xJf "$TARBALL" -C "$t/f" --strip-components=1 wine-11.17/dlls/comdlg32/filedlg.c \
         wine-11.17/dlls/comdlg32/itemdlg.c
     applied=1
-    for p in wine-speed/staging/*comdlg32*.patch wine-speed/comdlg32-state.patch; do
+    for p in wine-speed/staging/*comdlg32*.patch wine-speed/comdlg32-state.patch wine-speed/comdlg32-import.patch; do
         patch -d "$t/f" -p1 --quiet --forward < "$p" > /dev/null ||
             { echo "wine_speed: FAILED: $p does not apply"; applied=0; fail=1; }
     done
-    [ "$applied" = 0 ] || echo "wine_speed: comdlg32-state.patch applies to Wine 11.17 with staging/"
+    [ "$applied" = 0 ] || echo "wine_speed: comdlg32-state.patch and comdlg32-import.patch apply to Wine 11.17 with staging/"
 fi
 
 # the Wayland driver's patch applies, and its file lists give what check/uricheck.c expects

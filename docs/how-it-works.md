@@ -287,6 +287,17 @@ The `comdlg32.dll` of `wine-speed/` (`comdlg32-state.patch`) enables and disable
 shows and hides them with `ShowWindow`, which draw them anew; Wine's tests of the file dialogs give the same results
 with it as with the runner's own.
 
+Wine's dialog opened *Import* at the size of its template, 660 by 488 pixels, in the corner of Premiere's window, and
+a selection of many files held Premiere: each of the 1000 changes of Ctrl+A in a folder of 1000 files went through the
+whole selection, in the dialog and in Premiere, and Premiere's window did not answer for about 11 minutes.
+`comdlg32-import.patch` opens the dialog at 70% of the work area's width and 80% of its height (1331 by 832 pixels on a
+work area of 1920 by 1040), centered on Premiere, keeps a size that you give it in `HKCU\Software\Wine\FileDialog`,
+and gives the *Name* column the width that the other columns leave. The view's changes of the selection are handled
+once a burst is over: Ctrl+A on 1000 files took 1.5 s, with 4 selection events for Premiere. The same patch makes the
+editing copies of the files that Premiere does not import, with the converter that the launcher names in
+`PRNUX_IMPORT_CONVERT` ([docs/media.md](media.md#files-that-premiere-does-not-import)). Wine's tests of the file
+dialogs (itemdlg: 1315, filedlg: 294) give the same results with it as before.
+
 ## More notes
 
 - The forum reports that newer 24.x builds need a Wine with a working `Windows.Data.Json.JsonObject`; the shim provides

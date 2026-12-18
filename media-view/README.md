@@ -1,7 +1,10 @@
 # Media in a private Bubblewrap session
 
-The optional Linux media view lists directories and common video, image and audio extensions on demand.
-It hides dotfiles, symlinks and special files. Filtering uses file names. Only mount trees that you intend to
+The optional Linux media view lists directories and the files that Premiere Pro 2027 imports, or that
+`scripts/prepare_media.py` converts, on demand: 205 types of video, sound, pictures, subtitles and captions, and
+projects, graphics, LUTs and the metadata of camera cards (`prproj`, `aaf`, `xml`, `fcpxml`, `edl`, `otio`, `cube`,
+`mogrt`, `psd`, `ai`, ...). Any other file stays hidden. It hides dotfiles, symlinks and special files. Filtering uses
+file names. Only mount trees that you intend to
 share. Wine sees the ordinary Linux paths through Z: and any additional Wine drive letters.
 
 Build the helper on Linux with the FUSE 3 development files, pkg-config and a C compiler. The host needs
@@ -50,11 +53,12 @@ their original paths. The worker logs to `media.log` alongside the launcher's ot
 a private FIFO in `PRNUX_MEDIA_STATUS` for status codes.
 
 The worker remembers native inputs by path, size and modification time. A change to any of those invalidates
-the entry. File > Import uses Premiere's built-in importers. Mixed drops containing folders or unrecognized
-extensions, very large lists (over 128 KiB of Wine format data), timeouts and unavailable workers pass directly
-to Wine. Corrupt, encrypted or unsupported inputs can fail. Some formats require a separate manual conversion.
-Use `scripts/prepare_media.py` for the manual path. The initial conversion of long videos takes time and can
-use substantial disk space.
+the entry. File > Import makes its own editing copies of the types that Premiere does not import
+([docs/media.md](../docs/media.md#files-that-premiere-does-not-import)), in `PRNUX_MEDIA_OUTPUT` too. Mixed
+drops containing folders or unrecognized extensions, very large lists (over 128 KiB of Wine format data),
+timeouts and unavailable workers pass directly to Wine. Corrupt, encrypted or unsupported inputs can fail.
+Some formats require a separate manual conversion. Use `scripts/prepare_media.py` for the manual path. The
+initial conversion of long videos takes time and can use substantial disk space.
 
 Tests cover the filtered mount, Wine's file list and queue handshake, native pass-through, remuxed video,
 multiple audio tracks and cache invalidation. Run `tests/media_view.sh`, `tests/media_drop.sh` and
