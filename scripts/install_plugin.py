@@ -284,7 +284,8 @@ def install(package, prefix, runner, interactive):
     try:
         sp.run(["cp", "-a", "--reflink=auto", str(prefix) + "/.", stage], check=True)
         reg = stage.with_name(stage.name + ".reg")
-        reg.write_bytes(b"\xff\xfe" + ca.registry(os.environ.get("PP_DIR", "")).encode("utf-16-le"))
+        pp_dir = os.environ.get("PP_DIR") or pe.premiere_dir(prefix / "drive_c") or ""
+        reg.write_bytes(b"\xff\xfe" + ca.registry(str(pp_dir)).encode("utf-16-le"))
         try:
             run_setup(package, stage, runner, interactive, reg)
         finally:
