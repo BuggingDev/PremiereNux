@@ -15,7 +15,14 @@ command -v "$CC" > /dev/null 2>&1 || { echo "screen_read: skipped (no C compiler
 command -v Xvfb > /dev/null 2>&1 || { echo "screen_read: skipped (no Xvfb)"; exit 0; }
 t=$(mktemp -d)
 xvfb=
-trap '[ -z "$xvfb" ] || kill "$xvfb" 2> /dev/null; rm -rf "$t"' EXIT
+cleanup() {
+    if [ -n "$xvfb" ]; then
+        kill "$xvfb" 2> /dev/null || true
+        wait "$xvfb" 2> /dev/null || true
+    fi
+    rm -rf "$t"
+}
+trap cleanup EXIT
 cat > "$t/main.c" <<'C'
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -109,11 +116,31 @@ libs=$(pkg-config --libs x11 2> /dev/null || echo -lX11)
 "$CC" -O2 -Wall -o "$t/main" "$t/main.c" $cflags $libs 2> "$t/cc.log" || {
     echo "screen_read: skipped (no headers of libX11: $(head -n 1 "$t/cc.log"))"; exit 0; }
 CC=$CC bash x11-drop/build.sh "$t/premierenux_drop.so" > /dev/null
-Xvfb -displayfd 3 -screen 0 160x120x24 -br -nolisten tcp 3> "$t/display" 2> "$t/xvfb.log" &
+# Automatic display probing can unlink the desktop's X sockets when a sandbox
+# blocks bind(). Give Xvfb a single unused high display and let it take the lock.
+for _ in {1..32}; do
+    number=$((1000 + RANDOM))
+    lock="/tmp/.X$number-lock"
+    socket="/tmp/.X11-unix/X$number"
+    if [[ ! -e $lock && ! -L $lock && ! -e $socket && ! -L $socket ]]; then break; fi
+    number=
+done
+[ -n "$number" ] || { echo "screen_read: no free test display"; exit 1; }
+export DISPLAY=":$number"
+# This test uses only Xlib. Loading a GLX driver can fail on machines without GPU access.
+Xvfb "$DISPLAY" -screen 0 160x120x24 -br -nolisten tcp -extension GLX 2> "$t/xvfb.log" &
 xvfb=$!
-for _ in $(seq 50); do [ -s "$t/display" ] && break; sleep 0.1; done
-[ -s "$t/display" ] || { cat "$t/xvfb.log"; echo "screen_read: FAILED (Xvfb did not start)"; exit 1; }
-export DISPLAY=":$(head -n 1 "$t/display")"
+owner=
+for _ in {1..50}; do
+    kill -0 "$xvfb" 2> /dev/null || break
+    if [[ -S $socket && -f $lock ]] && read -r owner < "$lock" && [[ $owner == "$xvfb" ]]; then break; fi
+    sleep 0.1
+done
+if [[ ! -S $socket || $owner != "$xvfb" ]] || ! kill -0 "$xvfb" 2> /dev/null; then
+    cat "$t/xvfb.log"
+    echo "screen_read: FAILED (Xvfb did not start)"
+    exit 1
+fi
 failed=0
 check() {
     if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: $2, expected $3"; failed=1; fi
