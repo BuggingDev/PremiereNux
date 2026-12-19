@@ -299,12 +299,71 @@ it keeps the new prefix and writes a menu entry that starts the app with `script
 ## Menu entries and project files
 
 The menu entry also opens `.prproj` files (MIME type `application/x-premiere-project`), and `launch_premiere.sh FILE...`
-passes files to Premiere. `.zxp` and `.ccx` files (`application/x-adobe-zxp`, `application/x-adobe-ccx`) open with a
-hidden entry, `premierenux-plugin.desktop`, which runs `install_plugin.sh --gui` on them; the menu entry's actions
-install a plug-in and list the plug-ins and extensions. Wine's `winemenubuilder` is off, in the prefix and in the setup
+passes files to Premiere. `.zxp`, `.ccx`, `.aex`, `.prm` and `.vst3` files (`application/x-adobe-zxp`,
+`application/x-adobe-ccx`, `application/x-adobe-aex`, `application/x-adobe-prm`, `application/x-vst3`) open with a
+desktop entry, `premierenux-plugin.desktop`, that runs `install_plugin.sh --gui` with the selected file.
+Opening *Install in Premiere* from the applications menu starts the same installer with a file picker.
+Wine's `winemenubuilder` is off, in the prefix and in the setup
 prefix. In the setup prefix it had added a second "Adobe Premiere Pro 2026" menu entry and a `.prproj` type. Both
 started Premiere in the setup prefix with the system's Wine, without the launcher's settings, the drop library or the
 CUDA bridge. The installer removes such entries, and `doctor.sh` counts them.
+
+### Right-click install in file managers
+
+Close Premiere and select one local file you trust. Choose *Install in Premiere* (*Premiere’e kur* in Turkish).
+The installer takes `.zxp`, `.ccx`, `.aex`, `.prm`, `.vst3`, `.zip`, `.rar`, `.7z`, `.exe` and `.msi`. For a VST3 bundle,
+choose the `.vst3` folder where the manager allows it, or the `.vst3` file in its `Contents/x86_64-win` folder.
+Both install the whole bundle.
+
+**Open With** works in file managers that list desktop applications, including
+[Double Commander](https://doublecmd.github.io/doc/en/help.html). For an archive or Windows installer, use
+*Other Application* or *Show All Applications* and search for *Install in Premiere*. PremiereNux advertises only the
+five plug-in types in its desktop entry so that your usual archive and Windows file handlers stay in place.
+The [desktop association rules](https://specifications.freedesktop.org/mime-apps/latest/default.html) let a desktop
+choose a registered handler as the default when you have no preference.
+
+| File manager | Where to look |
+|---|---|
+| Dolphin, Konqueror, Krusader | The right-click menu for a single local file. KDE filters by file type. The menu excludes ZIP-based documents such as DOCX and ODT. Windows DLLs can share the EXE type. |
+| GNOME Files (Nautilus) | The right-click menu with `nautilus-python` or `python3-nautilus` installed. Restart Files with `nautilus -q`. Without that package, open *Scripts*. |
+| [Nemo](https://github.com/linuxmint/nemo/wiki/Nemo-Actions) | The right-click menu for a matching filename. |
+| [PCManFM and PCManFM-Qt](https://lubuntu.me/tip-actions/) | The right-click menu. Restart PCManFM-Qt to load new actions. |
+| Caja | The Caja-Actions submenu with `caja-actions` installed, otherwise *Scripts*. |
+| Thunar | A custom action. Quit with `thunar -q` and reopen Thunar to load it. |
+| elementary Files | A Contractor action for matching file types. |
+| Deepin File Manager | A context menu action for matching filenames on versions supporting custom menus. |
+| COSMIC Files | The [context actions](https://github.com/pop-os/cosmic-files/issues/1703) menu on versions that support it. The entry can appear on unrelated files too. |
+| [Xfe](https://github.com/roland65/xfe) | *Scripts → Install in Premiere*. |
+| [ROX-Filer](https://rox.sourceforge.net/Manual/Manual/Manual.html) | *Send To → Install in Premiere*. Shift-right-click opens *Send To* directly. |
+
+**Custom commands and terminal file managers.** If the file manager asks you to browse for an executable, choose
+`~/.local/share/file-manager/scripts/premierenux-install`. Pass one local path or a `file://` URI as its argument.
+The examples below assume the default data directory. The graphical installer
+requires Zenity and a desktop session. PremiereNux leaves your key bindings alone.
+
+| File manager | How to install the current file |
+|---|---|
+| [nnn](https://github.com/jarun/nnn/blob/master/plugins/README.md) | Press `;` then Enter and choose `premierenux-install` in the plug-in list. |
+| [ranger](https://github.com/ranger/ranger/blob/master/doc/ranger.pod) | Restart ranger and run `:premierenux_install`. |
+| [Yazi](https://yazi-rs.github.io/docs/plugins/overview/) | Bind `plugin premierenux-install` to a key of your choice in [keymap.toml](https://yazi-rs.github.io/docs/configuration/keymap/). |
+| [lf](https://github.com/gokcehan/lf/blob/master/doc.md) | Add `cmd premiere &"$HOME/.local/share/file-manager/scripts/premierenux-install" "$f"` to `lfrc` and run `:premiere`. |
+| [Vifm](https://vifm.info/docs/) | Run `:!~/.local/share/file-manager/scripts/premierenux-install %c`. |
+| [Midnight Commander](https://source.midnight-commander.org/man/mc.html) | Use `~/.local/share/file-manager/scripts/premierenux-install %f` as the command for an F2 user menu item. |
+
+**Refresh after adding a file manager.** The installer registers Open With and the custom command on every install.
+It adds the manager-specific actions it detects on `PATH` and removes stale PremiereNux actions. You can repeat this
+step without reinstalling Premiere. Adjust `scripts` if you used `--home`.
+
+```sh
+scripts="$HOME/.local/share/premierenux/scripts"
+"$scripts/file_menus.py" install "$scripts/install_plugin.sh"
+"$scripts/file_menus.py" status
+```
+
+Append `--all` to the install command to write all supported integrations in advance. Run
+`"$scripts/file_menus.py" remove` to remove the file manager actions, Open With entry and plug-in file types.
+The project launcher stays in place. The [list of files](system-changes.md#files-in-your-home-folder) uses the
+defaults for `XDG_DATA_HOME` and `XDG_CONFIG_HOME`.
 
 ## The sound server
 

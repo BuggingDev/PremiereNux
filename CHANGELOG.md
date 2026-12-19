@@ -7,6 +7,10 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- *Install in Premiere* is available from file managers through [right-click actions, Open With and custom
+  commands](docs/how-it-works.md#right-click-install-in-file-managers). The installer also adds plug-ins for nnn,
+  ranger and Yazi. AEX, PRM and VST3 files now have their own file types alongside ZXP and CCX. Archive and Windows
+  installer associations stay unchanged.
 - Mister Horse Product Manager (which installs Premiere Composer and the other Mister Horse products) installs and
   works: `install_plugin.sh` takes its setup as a companion app (`scripts/companion_apps.py`) and gives it a menu entry
   that also takes the `misterhorsepm://` link the browser hands back after sign-in (`scripts/run_app.sh`). Its window

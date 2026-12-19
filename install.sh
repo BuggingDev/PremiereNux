@@ -812,8 +812,7 @@ while IFS= read -r -d '' entry; do
     fi
 done < <(find "$APPS" -maxdepth 1 -name 'wine-*.desktop' -print0 2> /dev/null
          find "$APPS/wine" -name '*.desktop' -print0 2> /dev/null)
-# .prproj files open through the launcher; the glob outweighs a type that winemenubuilder made for them. Extension
-# panels (.zxp) and UXP plug-ins (.ccx) are ZIP files; types of their own open them with the plug-in installer.
+# .prproj files open through the launcher. The glob outweighs a type that winemenubuilder made for them.
 MIME_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/mime"
 mkdir -p "$MIME_DIR/packages"
 cat > "$MIME_DIR/packages/premierenux.xml" <<'XML'
@@ -823,19 +822,8 @@ cat > "$MIME_DIR/packages/premierenux.xml" <<'XML'
     <comment>Adobe Premiere Pro project</comment>
     <glob pattern="*.prproj" weight="60"/>
   </mime-type>
-  <mime-type type="application/x-adobe-zxp">
-    <comment>Adobe extension panel (CEP)</comment>
-    <sub-class-of type="application/zip"/>
-    <glob pattern="*.zxp" weight="60"/>
-  </mime-type>
-  <mime-type type="application/x-adobe-ccx">
-    <comment>Adobe UXP plug-in</comment>
-    <sub-class-of type="application/zip"/>
-    <glob pattern="*.ccx" weight="60"/>
-  </mime-type>
 </mime-info>
 XML
-if have update-mime-database; then update-mime-database "$MIME_DIR" > /dev/null 2>&1 || true; fi
 cat > "$APPS/premierenux.desktop" <<EOF
 [Desktop Entry]
 Type=Application
@@ -875,24 +863,21 @@ Exec=/usr/bin/env PULSE_LATENCY_MSEC=40 "$PRNUX_HOME/scripts/launch_premiere.sh"
 Name=Use software rendering
 Exec=/usr/bin/env PRNUX_DISABLE_CUDA=1 "$PRNUX_HOME/scripts/launch_premiere.sh"
 EOF
-cat > "$APPS/premierenux-plugin.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=Install in $PP_NAME
-Name[tr]=$PP_NAME için kur
-Comment=Installs an extension panel (.zxp) or UXP plug-in (.ccx) in Premiere (PremiereNux)
-Exec="$PRNUX_HOME/scripts/install_plugin.sh" --gui %f
-Icon=video-x-generic
-Terminal=false
-NoDisplay=true
-MimeType=application/x-adobe-zxp;application/x-adobe-ccx;
-EOF
-# a menu entry for each companion app in the prefix, which also takes the links that the browser hands back after sign-in
+# file_menus.py also registers the plug-in types and refreshes both databases after all entries are in place.
 if have python3; then
     while IFS= read -r entry; do good "menu entry: $entry"; done < <(python3 -I "$PRNUX_HOME/scripts/companion_apps.py" entries)
+    while IFS= read -r line; do
+        case "$line" in
+            *": left alone ("*) note "$line" ;;
+            *) good "file manager: $line" ;;
+        esac
+    done < <(python3 -I "$PRNUX_HOME/scripts/file_menus.py" install "$PRNUX_HOME/scripts/install_plugin.sh")
+else
+    note "python3 is missing: plug-in installation from file managers is unavailable"
+    if have update-mime-database; then update-mime-database "$MIME_DIR" > /dev/null 2>&1 || true; fi
+    if have update-desktop-database; then update-desktop-database -q "$APPS" 2> /dev/null || true; fi
 fi
-if have update-desktop-database; then update-desktop-database -q "$APPS" 2> /dev/null || true; fi
-good "menu entry: $APPS/premierenux.desktop (it also opens .prproj files; .zxp and .ccx files install)"
+good "menu entry: $APPS/premierenux.desktop (it also opens .prproj files)"
 # The same entry on the desktop. KDE and most file managers start a desktop file from there only when it is executable;
 # GNOME's desktop icons and Xfce also want it marked as trusted (gio metadata, ignored where gvfs does not run).
 if [ -n "$DESK" ]; then

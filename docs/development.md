@@ -41,7 +41,8 @@ for t in tests/*.sh; do bash "$t" || echo "FAILED: $t"; done
 | `install_plugin.sh` | a plug-in file installed and restored, the lock that the launcher holds, the refusals, and the choice of a file in an archive |
 | `premiere_extensions.sh` | extension, UXP and VST3 packages installed in place, refused, listed, removed and restored; the check for PlayerDebugMode and Adobe's list of UXP plug-ins |
 | `setup_media.sh` | the run of Adobe's setup |
-| `menu_entry.sh` | the installer's menu step, with the desktop shortcut |
+| `menu_entry.sh` | the installer's menu step, upgrade from the hidden plug-in entry, MIME types and desktop shortcut |
+| `file_menus.sh` | action files, argument quoting, language changes, existing user actions and cleanup in temporary XDG directories. Uses GIO and GLib when available, stand-ins for file manager APIs and optionally Lua for the Yazi plug-in. |
 | `uninstall.sh` | `scripts/uninstall.sh` on a made-up installation in a temporary home folder: what it removes, the files it moves out of the prefix first, that it leaves the targets of the prefix's links and other programs' entries alone, and its refusals (with a stand-in for `sudo`) |
 | `start_project.sh` | the launcher up to the start of Wine, with a stand-in for Wine |
 | `display_mode.sh` | the display driver that the launcher takes (`PRNUX_DISPLAY`), and the helpers it loads with each |

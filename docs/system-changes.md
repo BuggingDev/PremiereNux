@@ -19,7 +19,7 @@ full log in `~/.local/share/premierenux/logs/install_<time>.log`.
 - The installer runs as your user and refuses to run as root. It uses `sudo` for system packages and for three small
   files in `/etc`, each only when it is needed. `--no-packages` leaves all of them out: then nothing runs with `sudo`.
 - Everything else goes into your home folder: the install folder `~/.local/share/premierenux` (about 15 GB with
-  Premiere), a settings file, two menu entries, three file types and a shortcut on the desktop.
+  Premiere), a settings file, menu entries, six file types, file manager actions and a desktop shortcut.
 - It downloads pinned releases, each checked by SHA-256 before it is used, and winetricks downloads the Visual C++
   runtime, `d3dcompiler_47` and the core fonts. The installer only reads your Windows files.
 - The launcher and the helper scripts open no network connections, send nothing anywhere and look for no updates.
@@ -55,13 +55,33 @@ Why each one is needed: [docs/how-it-works.md](how-it-works.md) and [docs/perfor
 | `~/.local/share/premierenux/` | the install folder (`--home DIR` puts it elsewhere), below |
 | `~/.config/premierenux/premierenux.conf` | the settings file: where the parts are (`PRNUX_HOME`, `WINE_BIN_DIR`, `WINEPREFIX`, `PP_DIR`, `DZN_PREFIX`, `PRNUX_GL_PREFIX`), `PRNUX_DISABLE_CUDA=1` without `--cuda`, and the settings that you add |
 | `~/.local/share/applications/premierenux.desktop` | the menu entry, with its right-click actions; it opens `.prproj` files |
-| `~/.local/share/applications/premierenux-plugin.desktop` | a hidden entry that opens `.zxp` and `.ccx` files with the plug-in installer |
-| `~/.local/share/mime/packages/premierenux.xml` | the file types of `.prproj`, `.zxp` and `.ccx` files; the installer then runs `update-mime-database` and `update-desktop-database` when they are installed |
+| `~/.local/share/applications/premierenux-plugin.desktop` | *Install in Premiere* in Open With and the applications menu |
+| `~/.local/share/mime/packages/premierenux.xml` and `premierenux-plugins.xml` | The first registers `.prproj`. The second registers `.zxp`, `.ccx`, `.aex`, `.prm` and `.vst3`. The installer refreshes the MIME and desktop databases when the update tools are installed. |
+| `~/.local/share/file-manager/scripts/premierenux-install` | A command that takes the selected file as a single argument |
 | `<desktop folder>/premierenux.desktop` | a copy of the menu entry, executable, and marked as trusted with `gio` (`metadata::trusted`, `metadata::xfce-exe-checksum`) for GNOME's desktop icons and Xfce. `--no-desktop-icon` leaves it out |
 | `~/.local/share/premierenux-setup/pfx.*` | only with `--setup`: the Wine prefixes in which Adobe's `Set-up.exe` ran |
 | `~/.cache/winetricks/` | winetricks' download cache |
 
-The install folder holds:
+The [file manager actions](how-it-works.md#right-click-install-in-file-managers) depend on which programs the
+installer finds. A conflicting file or symbolic link at the target path is left alone. Files in the Scripts and
+Send To menus use the translated action name.
+
+| File manager | Files under the default data or configuration directory |
+|---|---|
+| Dolphin, Konqueror, Krusader | `~/.local/share/kio/servicemenus/premierenux-install.desktop` and a copy in `~/.local/share/kservices5/ServiceMenus/` for older KDE releases |
+| GNOME Files | `~/.local/share/nautilus-python/extensions/premierenux_install.py` and, without nautilus-python, a script in `~/.local/share/nautilus/scripts/` |
+| Nemo | `~/.local/share/nemo/actions/premierenux-install.nemo_action` |
+| PCManFM, PCManFM-Qt, Caja with caja-actions | `~/.local/share/file-manager/actions/premierenux-install.desktop` |
+| Caja without caja-actions, Xfe, ROX-Filer | A script in `~/.config/caja/scripts/`, `~/.config/xfe/scripts/` or `~/.config/rox.sourceforge.net/SendTo/`, respectively |
+| Thunar | A single action in `~/.config/Thunar/uca.xml`. If this file is missing, the installer starts from the system actions when available. |
+| elementary Files | `~/.local/share/contractor/premierenux-install.contract` |
+| Deepin File Manager | `~/.local/share/deepin/dde-file-manager/context-menus/premierenux-install.conf` |
+| COSMIC Files | One action between comment lines in `~/.config/cosmic/com.system76.CosmicFiles/v1/context_actions` |
+| nnn | `~/.config/nnn/plugins/premierenux-install` |
+| ranger | `~/.config/ranger/plugins/premierenux_install.py` |
+| Yazi | `~/.config/yazi/plugins/premierenux-install.yazi/main.lua` |
+
+The install folder contains the following files.
 
 | Folder | What |
 |---|---|
@@ -202,8 +222,8 @@ It removes:
 - the install folder. It refuses an empty path, `/` and your home folder, and a folder that has none of `runner/`,
   `wineprefix/` and `scripts/launch_premiere.sh`;
 - the settings file, and its folder when nothing else is in it;
-- the two menu entries and the desktop shortcut, when they start this installation's scripts;
-- the file types of `.prproj`, `.zxp` and `.ccx` files;
+- the menu entries, file manager actions and desktop shortcut for this installation
+- the file types of `.prproj`, `.zxp`, `.ccx`, `.aex`, `.prm` and `.vst3` files
 - the three files in `/etc`, with `sudo`. What they set stays until the next boot or login.
 
 First it stops the runner's wineserver, and moves what the Windows users of the prefix (not `Public`) saved in their

@@ -288,11 +288,14 @@ software.
 without quotes. It opens the same project each time, so use *Save As* for a new edit. A project named on the command
 line comes first, and a missing start project falls back to the Home screen.
 
-**Install a plug-in or extension.** Close Premiere, then double-click a `.zxp` or `.ccx` file, or right-click
-Premiere's launcher and choose *Install Premiere plug-in*. Pick an extension panel (ZXP), a UXP plug-in (CCX), a VST3
-audio plug-in, a single AEX or PRM, a trusted standalone Windows installer (EXE or MSI), or a ZIP, RAR or 7z archive
-containing one of these. *Premiere plug-ins and extensions* in the same menu lists what is installed and whether
-Premiere loads it. The command line also works.
+**Install a plug-in or extension.** Close Premiere. Right-click one trusted file and choose *Install in Premiere*.
+If you don't see that action, choose *Open With → Other Application* and search for *Install in Premiere*, or open
+it from the applications menu. [File manager instructions](docs/how-it-works.md#right-click-install-in-file-managers)
+cover the Scripts and Send To menus, terminal file managers and custom commands.
+
+The installer accepts ZXP, CCX, VST3, AEX and PRM plug-ins, standalone EXE and MSI installers, and ZIP, RAR or 7z
+archives containing one of these. Right-click Premiere's launcher and choose *Premiere plug-ins and extensions* to
+check what is installed and whether Premiere loads it. You can also use the command line.
 
 ```sh
 plugins="$HOME/.local/share/premierenux/scripts/install_plugin.sh"
@@ -538,7 +541,7 @@ Keep the `<project name> Masks` folder next to the `.prproj` file when you move 
 
 `scripts/uninstall.sh` (also in `~/.local/share/premierenux/scripts/`) shows what it will remove and asks once. It
 removes the install folder `~/.local/share/premierenux`, the settings file `~/.config/premierenux/premierenux.conf`,
-the two menu entries, the file types of `.prproj`, `.zxp` and `.ccx` files, the desktop shortcut and the installer's
+the menu entries, file manager actions, project and plug-in file types, desktop shortcut and the installer's
 files in `/etc` (what they set lasts until the next boot or login). Files that you saved inside the prefix
 (Documents, Desktop, ...) and the editing copies in the install folder are moved to `~/PremiereNux-user-files-<time>/`
 first; projects that use those copies then need them relinked. The folders that Wine linked to your home folder stay

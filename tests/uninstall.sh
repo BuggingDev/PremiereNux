@@ -40,7 +40,6 @@ printf 'PRNUX_HOME=%s\nWINE_BIN_DIR=%s\nWINEPREFIX=%s\n' "$prnux" "$prnux/runner
     > "$home/.config/premierenux/premierenux.conf"
 printf 'XDG_DESKTOP_DIR="$HOME/Masaüstü"\n' > "$home/.config/user-dirs.dirs"
 printf '[Desktop Entry]\nExec=%s/scripts/launch_premiere.sh %%f\n' "$prnux" > "$apps/premierenux.desktop"
-printf '[Desktop Entry]\nExec="%s/scripts/install_plugin.sh" --gui %%f\n' "$prnux" > "$apps/premierenux-plugin.desktop"
 cp "$apps/premierenux.desktop" "$desk/premierenux.desktop"
 printf '[Desktop Entry]\nExec=other %%f\n' > "$apps/other.desktop"
 printf '<mime-info><mime-type type="application/x-premiere-project"/></mime-info>\n' \
@@ -66,13 +65,31 @@ fi
 grep -q "does not look like a PremiereNux installation" "$tmp/out"
 [ -f "$tmp/other/file" ] && [ -d "$prnux/wineprefix" ] && [ ! -e "$tmp/sudo.log" ]
 
+# right-click actions of the file managers for this installation, and a user's own Thunar action that stays
+mkdir -p "$home/.config/Thunar"
+printf '<?xml version="1.0" encoding="UTF-8"?>\n<actions>\n<action>\n\t<name>Mine</name>\n\t<unique-id>1-1</unique-id>\n\t<command>true</command>\n</action>\n</actions>\n' \
+    > "$home/.config/Thunar/uca.xml"
+cp "$home/.config/Thunar/uca.xml" "$tmp/uca.orig"
+env -u XDG_DATA_HOME -u XDG_CONFIG_HOME XDG_CONFIG_DIRS="$tmp/none" HOME="$home" \
+    python3 -I scripts/file_menus.py install "$prnux/scripts/install_plugin.sh" --all > /dev/null
+[ -x "$data/kio/servicemenus/premierenux-install.desktop" ]
+
 uninstall "" || { cat "$tmp/out" >&2; exit 1; }
+grep -q "right-click .*kio/servicemenus/premierenux-install.desktop" "$tmp/out"
+grep -q "right-click .*Thunar/uca.xml" "$tmp/out"
+[ ! -e "$data/kio/servicemenus/premierenux-install.desktop" ] && [ ! -e "$data/nemo/actions" ]
+cmp -s "$tmp/uca.orig" "$home/.config/Thunar/uca.xml"
 grep -q "file types .*premierenux.xml" "$tmp/out"
 grep -q "premierenux-setup .*install.sh --setup ran" "$tmp/out"
 [ ! -e "$prnux" ] && [ ! -e "$home/.config/premierenux" ]
 [ ! -e "$apps/premierenux.desktop" ] && [ ! -e "$apps/premierenux-plugin.desktop" ] && [ -f "$apps/other.desktop" ]
 [ ! -e "$desk/premierenux.desktop" ]
 [ ! -e "$data/mime/packages/premierenux.xml" ] && [ -f "$data/mime/packages/other.xml" ]
+[ ! -e "$data/mime/packages/premierenux-plugins.xml" ]
+[ ! -e "$data/file-manager/scripts/premierenux-install" ]
+[ ! -e "$home/.config/nnn/plugins/premierenux-install" ]
+[ ! -e "$home/.config/yazi/plugins/premierenux-install.yazi/main.lua" ]
+[ ! -e "$home/.config/ranger/plugins/premierenux_install.py" ]
 [ -d "$data/premierenux-setup/pfx.test" ]
 # what the links pointed to is still there; the Wine user's own files were moved, empty folders and Public were not
 [ "$(cat "$home/Documents/mine.txt")" = mine ] && [ "$(cat "$tmp/outside/sentinel")" = outside ]
@@ -92,4 +109,9 @@ done
 # nothing left: nothing to do
 uninstall ""
 grep -q "nothing to remove" "$tmp/out"
+# An installation predating file_menus.py still has a hidden desktop entry.
+mkdir -p "$prnux/runner"
+printf '[Desktop Entry]\nExec="%s/scripts/install_plugin.sh" --gui %%f\nNoDisplay=true\n' "$prnux" > "$apps/premierenux-plugin.desktop"
+uninstall ""
+[ ! -e "$apps/premierenux-plugin.desktop" ]
 echo "uninstall: passed"

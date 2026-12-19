@@ -29,11 +29,18 @@ run_step() {
         note() { echo "note: $*" >&2; }
         have() { command -v "$1" > /dev/null 2>&1; }
         HERE=$PWD PRNUX_HOME="$tmp/home" PP_NAME="Adobe Premiere Pro 2026" DESK=$1
-        export XDG_DATA_HOME=$data
+        export XDG_DATA_HOME=$data XDG_CONFIG_HOME="$tmp/step-config" XDG_CONFIG_DIRS="$tmp/none"
         # shellcheck disable=SC1091
         . "$tmp/step.sh"
     )
 }
+# Upgrade the old hidden entry written by earlier releases.
+cat > "$apps/premierenux-plugin.desktop" <<EOF
+[Desktop Entry]
+Comment=Installs an extension panel (.zxp) or UXP plug-in (.ccx) in Premiere (PremiereNux)
+Exec="$tmp/home/scripts/install_plugin.sh" --gui %f
+NoDisplay=true
+EOF
 run_step ""
 [ ! -e "$desk/premierenux.desktop" ]
 run_step "$desk"
@@ -45,15 +52,24 @@ run_step "$desk"
 grep -qxF "Exec=$tmp/home/scripts/launch_premiere.sh %f" "$apps/premierenux.desktop"
 grep -qx 'MimeType=application/x-premiere-project;' "$apps/premierenux.desktop"
 grep -q 'pattern="\*.prproj" weight="60"' "$data/mime/packages/premierenux.xml"
-# .zxp and .ccx files open with the plug-in installer; the menu entry lists what is installed
-grep -q 'pattern="\*.zxp" weight="60"' "$data/mime/packages/premierenux.xml"
-grep -q 'pattern="\*.ccx" weight="60"' "$data/mime/packages/premierenux.xml"
+# .zxp, .ccx, .aex, .prm and .vst3 files open with the plug-in installer; the menu entry lists what is installed
+for ext in zxp ccx aex prm vst3; do
+    grep -qF "pattern=\"*.$ext\" weight=\"60\"" "$data/mime/packages/premierenux-plugins.xml"
+done
 grep -qxF "Exec=\"$tmp/home/scripts/install_plugin.sh\" --gui %f" "$apps/premierenux-plugin.desktop"
-grep -qx 'MimeType=application/x-adobe-zxp;application/x-adobe-ccx;' "$apps/premierenux-plugin.desktop"
-grep -qx 'NoDisplay=true' "$apps/premierenux-plugin.desktop"
+grep -qx 'MimeType=application/x-adobe-zxp;application/x-adobe-ccx;application/x-adobe-aex;application/x-adobe-prm;application/x-vst3;' \
+    "$apps/premierenux-plugin.desktop"
+if grep -qx 'NoDisplay=true' "$apps/premierenux-plugin.desktop"; then exit 1; fi
+[ -x "$data/file-manager/scripts/premierenux-install" ]
 grep -qxF "Exec=\"$tmp/home/scripts/install_plugin.sh\" --list --gui" "$apps/premierenux.desktop"
 [ -x "$tmp/home/scripts/premiere_extensions.py" ]
 [ -x "$tmp/home/scripts/launch_premiere.sh" ]
+# right-click actions go only to the scratch folders, and name this installation's plug-in installer
+[ -x "$tmp/home/scripts/file_menus.py" ]
+while IFS= read -r f; do
+    case "$f" in "$data"/*|"$tmp/step-config"/*) ;; *) echo "right-click action outside the test folders: $f" >&2; exit 1 ;; esac
+    [ "$f" = "$data/mime/packages/premierenux-plugins.xml" ] || grep -qF "$tmp/home/scripts/install_plugin.sh" "$f"
+done < <(XDG_DATA_HOME=$data XDG_CONFIG_HOME="$tmp/step-config" python3 -I scripts/file_menus.py status)
 # the desktop copy: the same entry, executable, and written again over an older one
 cmp -s "$apps/premierenux.desktop" "$desk/premierenux.desktop"
 [ "$(stat -c %a "$desk/premierenux.desktop")" = 755 ]

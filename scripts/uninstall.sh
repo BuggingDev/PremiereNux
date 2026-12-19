@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PremiereNux contributors
 # Removes what install.sh put on this machine: the install folder (Wine runner, prefix with Premiere, drivers, logs),
-# the menu entries (also the one that opens .zxp and .ccx files), the file types of .prproj, .zxp and .ccx files and
-# the copy on the desktop, the settings file and its files in /etc (vm.max_map_count, the ntsync module at boot, the
-# nice limit).
+# the menu entries (also the one that opens .zxp and .ccx files), the right-click actions of the file managers, the
+# file types of .prproj, .zxp, .ccx, .aex, .prm and .vst3 files and the copy on the desktop, the settings file and its
+# files in /etc (vm.max_map_count, the ntsync module at boot, the nice limit).
 # Files that Premiere's users saved in the prefix (Documents, Desktop, Videos, Music, Pictures, Downloads of the Wine
 # user) are moved to ~/PremiereNux-user-files-<time>/ first. Windows files, system packages, winetricks' download cache
 # and the prefixes of install.sh --setup are left alone.
@@ -40,16 +40,23 @@ done
 # the menu entry belongs to this installation when it starts a script from this install folder
 MENU=""
 grep -qF "Exec=$PRNUX_HOME/" "$APPS/premierenux.desktop" 2> /dev/null && MENU="$APPS/premierenux.desktop"
-# the entry that opens .zxp and .ccx files with this installation's plug-in installer
+# Older installations registered a hidden plug-in entry directly in install.sh.
 PLUGIN_MENU=""
-grep -qF "Exec=\"$PRNUX_HOME/scripts/install_plugin.sh\"" "$APPS/premierenux-plugin.desktop" 2> /dev/null \
+! grep -qF 'written by PremiereNux (scripts/file_menus.py)' "$APPS/premierenux-plugin.desktop" 2> /dev/null &&
+    grep -qF "Exec=\"$PRNUX_HOME/scripts/install_plugin.sh\"" "$APPS/premierenux-plugin.desktop" 2> /dev/null \
     && PLUGIN_MENU="$APPS/premierenux-plugin.desktop"
 # the entries of companion apps (scripts/companion_apps.py) that start them with this installation
 APP_MENUS=()
 for f in "$APPS"/premierenux-app-*.desktop; do
     grep -qF "Exec=\"$PRNUX_HOME/scripts/run_app.sh\"" "$f" 2> /dev/null && APP_MENUS+=("$f")
 done
-# the file types that install.sh added for .prproj, .zxp and .ccx files
+# the right-click actions of the file managers (scripts/file_menus.py)
+FILE_MENUS=()
+if command -v python3 > /dev/null 2>&1; then
+    while IFS= read -r f; do FILE_MENUS+=("$f"); done \
+        < <(python3 -I "$HERE/file_menus.py" status "$PRNUX_HOME/scripts/install_plugin.sh")
+fi
+# The project type and, on older releases, the ZXP and CCX types.
 MIME_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/mime"
 MIME_FILE=""
 grep -qF 'application/x-premiere-project' "$MIME_DIR/packages/premierenux.xml" 2> /dev/null \
@@ -63,6 +70,7 @@ say "  install folder   $PRNUX_HOME ($(du -sh "$PRNUX_HOME" 2> /dev/null | cut -
 [ -n "$MENU" ] && say "  menu entry       $MENU"
 [ -n "$PLUGIN_MENU" ] && say "  menu entry       $PLUGIN_MENU"
 for f in "${APP_MENUS[@]}"; do say "  menu entry       $f"; done
+for f in "${FILE_MENUS[@]}"; do say "  right-click      $f"; done
 [ -n "$ICON" ] && say "  desktop shortcut $ICON"
 [ -n "$MIME_FILE" ] && say "  file types       $MIME_FILE"
 [ -f "$PRNUX_CONFIG" ] && say "  settings         $PRNUX_CONFIG"
@@ -97,6 +105,10 @@ if [ -n "$KEEP" ]; then
         mv "$k" "$dest" || die "cannot move $k to $dest; nothing else was removed"
     done
     say "  ${G}ok${N}    user files are in $SAVE"
+fi
+if [ ${#FILE_MENUS[@]} -gt 0 ]; then
+    python3 -I "$HERE/file_menus.py" remove "$PRNUX_HOME/scripts/install_plugin.sh" > /dev/null \
+        || say "  ${Y}warn${N}  a file manager action could not be removed"
 fi
 rm -rf "$PRNUX_HOME"
 rm -f "$PRNUX_CONFIG"
