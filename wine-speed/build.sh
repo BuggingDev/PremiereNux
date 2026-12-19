@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Builds the files of wine-speed/ from the source of Wine 11.17, with the patches of wine-staging 11.17 that the TkG
 # staging runner has for them (staging/: gdiplus-Performance-Improvements, winepulse-PulseAudio_Support,
-# winepulse-aux_channels, winmm-mciSendCommandA and comdlg32-lpstrFileTitle):
+# winepulse-aux_channels, winmm-mciSendCommandA, comdlg32-lpstrFileTitle, winex11-Window_Style and
+# wintab32-improvements):
 #   gdiplus.dll    with gdiplus-fast.patch, gdiplus-text.patch, gdiplus-flush.patch and gdiplus-draw.patch
 #   winmm.dll      with winmm-clock.patch
 #   comdlg32.dll   with comdlg32-state.patch (the controls that a program adds to the file dialog look as enabled or
@@ -12,18 +13,25 @@
 #                  than the runner's own libraries
 #   winewayland.so with winewayland-dnd.patch (drag and drop and files on the clipboard for Wine's Wayland driver) and
 #                  winewayland-frame.patch (window frames from the compositor); Linux code, compiled as winepulse.so is
+#   winex11.so     with winex11-alpha.patch (OpenGL window formats with alpha on Wine's X11 driver); Linux code,
+#                  compiled as winepulse.so is, in a second build folder that is configured with X11 as the runner is
 # It downloads the Wine source (checked by SHA-256), and needs make, a C compiler, flex, bison, the development files of
 # libpulse, Wayland, xkbcommon and EGL (Debian and Ubuntu: libpulse-dev libwayland-dev libxkbcommon-dev
 # libxkbregistry-dev libegl-dev; Fedora: pulseaudio-libs-devel wayland-devel libxkbcommon-devel mesa-libEGL-devel;
-# Arch Linux: libpulse wayland libxkbcommon libglvnd) and a compiler for Windows code: the MinGW-w64 cross compiler
+# Arch Linux: libpulse wayland libxkbcommon libglvnd), of X11, OpenGL and Vulkan (Debian and Ubuntu: libx11-dev
+# libxext-dev libxrender-dev libxcomposite-dev libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev libxfixes-dev
+# libxxf86vm-dev libgl-dev libvulkan-dev; Fedora: libX11-devel libXext-devel libXrender-devel libXcomposite-devel
+# libXrandr-devel libXi-devel libXinerama-devel libXcursor-devel libXfixes-devel libXxf86vm-devel mesa-libGL-devel
+# vulkan-loader-devel; Arch Linux: libx11 libxext libxrender libxcomposite libxrandr libxi libxinerama libxcursor
+# libxfixes libxxf86vm libglvnd vulkan-icd-loader) and a compiler for Windows code: the MinGW-w64 cross compiler
 # (Arch Linux: mingw-w64-gcc; Debian and Ubuntu: gcc-mingw-w64-x86-64) or clang with lld.
-#   build.sh [DIR]     (default: this folder; the five files are written there)
+#   build.sh [DIR]     (default: this folder; the six files are written there)
 # WORK=DIR keeps the download there for the next run (a path without spaces; the source and the build are made there
 # too and removed at the end, unless they fail). Default: a temporary folder. JOBS=N sets the parallel jobs of make.
 # CHECK_EXE=FILE also builds check/gdipdiff.c into FILE, a Windows program for check/gdipdiff.sh; BENCH_EXE=FILE builds
 # check/gdipbench.c, for check/gdipbench.sh; AVCLOCK_EXE=FILE builds check/avclock.c, for check/avclock.sh.
-# The SHA-256 values that it prints belong into GDIPLUS_SHA, WINMM_SHA, COMDLG32_SHA, WINEPULSE_SHA and
-# WINEWAYLAND_SHA of ../install.sh when the shipped files are replaced; they depend on the compilers.
+# The SHA-256 values that it prints belong into GDIPLUS_SHA, WINMM_SHA, COMDLG32_SHA, WINEPULSE_SHA,
+# WINEWAYLAND_SHA and WINEX11_SHA of ../install.sh when the shipped files are replaced; they depend on the compilers.
 set -eu
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 OUT=${1:-$HERE}
@@ -54,6 +62,10 @@ for m in wayland-client wayland-egl xkbcommon xkbregistry egl; do
         "libxkbcommon libglvnd)"
 done
 command -v wayland-scanner > /dev/null 2>&1 || die "wayland-scanner not found (Debian and Ubuntu: libwayland-bin)"
+for m in x11 xext xrender xcomposite xrandr xi xinerama xcursor xfixes xxf86vm gl vulkan; do
+    pkg-config --exists "$m" || die "no development files of $m (see the X11, OpenGL and Vulkan packages at the top" \
+        "of $0)"
+done
 
 if [ -n "${WORK:-}" ]; then
     mkdir -p "$WORK"
@@ -80,7 +92,8 @@ mkdir -p "$src" "$bld"
 tar -xJf "$tarball" -C "$src" --strip-components=1
 for p in "$HERE"/staging/*.patch "$HERE/gdiplus-fast.patch" "$HERE/gdiplus-text.patch" "$HERE/gdiplus-flush.patch" \
     "$HERE/gdiplus-draw.patch" "$HERE/winmm-clock.patch" "$HERE/winepulse-clock.patch" "$HERE/winewayland-dnd.patch" \
-    "$HERE/winewayland-frame.patch" "$HERE/comdlg32-state.patch" "$HERE/comdlg32-import.patch"; do
+    "$HERE/winewayland-frame.patch" "$HERE/comdlg32-state.patch" "$HERE/comdlg32-import.patch" \
+    "$HERE/winex11-alpha.patch"; do
     patch -d "$src" -p1 --quiet --forward < "$p" || die "$(basename "$p") does not apply"
 done
 
@@ -112,6 +125,32 @@ make -j"${JOBS:-$(nproc)}" CFLAGS="-O2 -g0 -std=gnu17 -include $HERE/glibc-compa
     LDFLAGS="-Wl,--no-as-needed -l:libpthread.so.0" dlls/winepulse.drv/winepulse.so \
     dlls/winewayland.drv/winewayland.so >> make.log 2>&1 || { tail -n 30 make.log >&2; die "make failed"; }
 
+# winex11.so in a build folder of its own, configured with X11, OpenGL and Vulkan as the runner's is (the other files
+# keep the configuration above), and compiled as winepulse.so is; libdl.so.2 among its libraries too, as the runner's
+# own winex11.so has it
+bx="$run/build-x11"
+mkdir -p "$bx"
+cd "$bx"
+echo "configuring Wine with X11 for winex11.so (log: $bx/configure.log)"
+../src/configure CC="$CC" CROSSCFLAGS=-O2 --enable-archs=x86_64 --disable-tests --with-x --with-xcomposite \
+    --with-opengl --with-vulkan --without-wayland --without-freetype --without-gstreamer --without-pulse --without-alsa \
+    --without-oss --without-cups --without-dbus --without-fontconfig --without-gnutls --without-gphoto --without-gssapi \
+    --without-krb5 --without-netapi --without-opencl --without-pcap --without-pcsclite --without-sane --without-sdl \
+    --without-udev --without-usb --without-v4l2 --without-capi --without-inotify --without-ffmpeg \
+    > configure.log 2>&1 || { tail -n 20 configure.log >&2; die "configure with X11 failed"; }
+# the libraries that the runner's winex11.so loads
+for l in LIBGL LIBEGL LIBVULKAN LIBXCOMPOSITE LIBXCURSOR LIBXFIXES LIBXI LIBXINERAMA LIBXRANDR LIBXRENDER LIBXXF86VM \
+    LIBXKBREGISTRY; do
+    grep -q "^#define SONAME_$l " include/config.h || die "configure left out $l for winex11.so (see $bx/configure.log)"
+done
+echo "building winex11.so (log: $bx/make.log)"
+make -j"${JOBS:-$(nproc)}" CFLAGS="-O2 -g0 -std=gnu17 -include $HERE/glibc-compat.h" \
+    LDFLAGS="-Wl,--no-as-needed -l:libpthread.so.0 -l:libdl.so.2" dlls/winex11.drv/winex11.so > make.log 2>&1 ||
+    { tail -n 30 make.log >&2; die "make failed"; }
+mkdir -p "$bld/dlls/winex11.drv"
+cp -f dlls/winex11.drv/winex11.so "$bld/dlls/winex11.drv/winex11.so"
+cd "$bld"
+
 strip_pe() {
     if command -v x86_64-w64-mingw32-strip > /dev/null 2>&1; then
         x86_64-w64-mingw32-strip --strip-debug "$1"
@@ -122,7 +161,7 @@ strip_pe() {
 strip_pe dlls/gdiplus/x86_64-windows/gdiplus.dll
 strip_pe dlls/winmm/x86_64-windows/winmm.dll
 strip_pe dlls/comdlg32/x86_64-windows/comdlg32.dll
-for so in dlls/winepulse.drv/winepulse.so dlls/winewayland.drv/winewayland.so; do
+for so in dlls/winepulse.drv/winepulse.so dlls/winewayland.drv/winewayland.so dlls/winex11.drv/winex11.so; do
     if command -v strip > /dev/null 2>&1; then strip --strip-debug "$so"
     elif command -v llvm-strip > /dev/null 2>&1; then llvm-strip --strip-debug "$so"; fi
     if command -v objdump > /dev/null 2>&1; then
@@ -134,7 +173,7 @@ for so in dlls/winepulse.drv/winepulse.so dlls/winewayland.drv/winewayland.so; d
     fi
 done
 for f in gdiplus/x86_64-windows/gdiplus.dll winmm/x86_64-windows/winmm.dll comdlg32/x86_64-windows/comdlg32.dll \
-    winepulse.drv/winepulse.so winewayland.drv/winewayland.so; do
+    winepulse.drv/winepulse.so winewayland.drv/winewayland.so winex11.drv/winex11.so; do
     cp -f "dlls/$f" "$OUT/${f##*/}.new"
     mv -f "$OUT/${f##*/}.new" "$OUT/${f##*/}"
 done
@@ -172,6 +211,6 @@ if [ -n "$CHECK_EXE$BENCH_EXE$AVCLOCK_EXE" ]; then
 fi
 cd "$w"
 [ -z "${WORK:-}" ] || rm -rf "$run"
-for f in gdiplus.dll winmm.dll comdlg32.dll winepulse.so winewayland.so; do
+for f in gdiplus.dll winmm.dll comdlg32.dll winepulse.so winewayland.so winex11.so; do
     echo "built $OUT/$f ($(stat -c %s "$OUT/$f") bytes, sha256 $(sha256sum "$OUT/$f" | cut -c1-64))"
 done

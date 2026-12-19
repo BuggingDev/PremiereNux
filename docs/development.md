@@ -11,13 +11,13 @@ The installer uses a shipped file when its SHA-256 is the one that `install.sh` 
 | JSON shim, `winrt-json/premierenux_json.dll` | `winrt-json/build.sh`; `winrt-json/test_json.c` is its self-test (`wine test_json.exe`) | the MinGW-w64 cross compiler |
 | Drop library, `x11-drop/premierenux_drop.so` | `x11-drop/build.sh` | a C compiler |
 | Present layer, `vk-present/premierenux_present.so` | `vk-present/build.sh [OUTPUT.so [MANIFEST_DIR]]`, which also writes the Vulkan loader's manifest | a C compiler |
-| `wine-speed/`: `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so` | `wine-speed/build.sh` (downloads Wine's source); the same compiler gives the same bytes, and the script prints the hashes for `install.sh` | flex, bison, the development files of libpulse, wayland (with `wayland-scanner`), libxkbcommon and EGL, and the MinGW-w64 cross compiler or clang with lld |
+| `wine-speed/`: `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so`, `winex11.so` | `wine-speed/build.sh` (downloads Wine's source); the same compiler gives the same bytes, and the script prints the hashes for `install.sh` | flex, bison, the development files of libpulse, wayland (with `wayland-scanner`), libxkbcommon, EGL, X11 (libX11, libXext, libXrender, libXcomposite, libXrandr, libXi, libXinerama, libXcursor, libXfixes, libXxf86vm), OpenGL and Vulkan, and the MinGW-w64 cross compiler or clang with lld |
 
 The present layer works only with `PREMIERENUX_PRESENT=1` in the environment (the launcher sets it).
 `PREMIERENUX_PRESENT_DEBUG=1` prints each wait, and `PREMIERENUX_PRESENT_WAIT=all` or `off` makes it wait for every
 present, or for none.
 
-**Checking the shipped files.** `tools/verify-binaries.sh` compares the six shipped files with the pins of
+**Checking the shipped files.** `tools/verify-binaries.sh` compares the seven shipped files with the pins of
 `install.sh`, makes sure that git holds no other binary file than them and the screenshots, and builds the files again
 to compare them byte for byte (`--no-build` leaves the build out; `WORK=DIR` keeps the Wine source for the next run).
 The same bytes need the same compilers: the versions that gave the shipped `wine-speed/` files, and what the script

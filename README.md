@@ -45,7 +45,7 @@ The launcher now also makes the white menu bar dark.*
   ([details](docs/system-changes.md#network-use)).
 - **No telemetry.** PremiereNux's scripts send nothing and look for no updates. Premiere and Adobe's components connect
   to Adobe as they do on Windows ([details](docs/system-changes.md#network-use)).
-- **Six compiled files**, five patched Wine files in [wine-speed/](wine-speed/) and the JSON shim in
+- **Seven compiled files**, six patched Wine files in [wine-speed/](wine-speed/) and the JSON shim in
   [winrt-json/](winrt-json/), pinned by SHA-256. [tools/verify-binaries.sh](tools/verify-binaries.sh) builds them
   again from source to compare the bytes, which needs
   [the same compilers](docs/system-changes.md#compiled-files-in-the-repository).
@@ -254,7 +254,7 @@ files together, and run one of these:
 | `--no-dzn` | no dzn and Mesa OpenGL (the default when `/dev/dxg` is missing) |
 | `--build-shim` | build the JSON shim from `winrt-json/` (needs MinGW-w64) |
 | `--build-wine-speed` | build the files of `wine-speed/` from Wine's source in place of the shipped ones |
-| `--stock-wine` | keep, or put back, the runner's own `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so`, font cache and `user32.dll` |
+| `--stock-wine` | keep, or put back, the runner's own `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so`, `winex11.so`, font cache and `user32.dll` |
 | `--force` | redo parts that look finished |
 | `--dry-run` | show the plan and change nothing |
 
@@ -435,9 +435,10 @@ The parts that do it:
 
 - `wine-speed/` replaces three files of the Wine runner for this: `gdiplus.dll` (faster drawing, and a thread that
   hands what was drawn to the screen every 1 ms with the launcher), and `winmm.dll` with `winepulse.so` (an even sound
-  clock); the installer changes a fourth, `win32u.so`, to keep 64 fonts in place of 10 (`scripts/font_cache.py`). Two
+  clock); the installer changes a fourth, `win32u.so`, to keep 64 fonts in place of 10 (`scripts/font_cache.py`). Three
   more files of `wine-speed/` do other work: `winewayland.so` takes drops on Wine's Wayland driver and has the
-  compositor draw the window frames, and `comdlg32.dll` opens *Import* large, takes a selection of many files at once,
+  compositor draw the window frames, `winex11.so` gives Wine's X11 driver OpenGL window formats with alpha (BCC Title
+  Studio's Composite view needs one), and `comdlg32.dll` opens *Import* large, takes a selection of many files at once,
   has buttons for your folders and a path box, opens where you chose a file the last time, makes editing copies of
   files that Premiere does not import, takes all your preset files at once in *Import Presets*, and shows the
   *Import Folder* button disabled when Premiere disables it ([wine-speed/README.md](wine-speed/README.md)).
@@ -468,7 +469,8 @@ read [SECURITY.md](SECURITY.md) first.
 | A plug-in is missing | link it with `--ext-location` (see [Starting Premiere](#starting-premiere)), or install it (*Install Premiere plug-in*) |
 | An extension in *Window > Extensions* opens nothing | `extensions.log` in the run's log folder says why: one without a signature, or with changed files, opens after the next start, for which the launcher turns PlayerDebugMode on. `install_plugin.sh --list` shows each extension and plug-in and whether Premiere loads it |
 | Sapphire's Preset Browser hands nothing back, and Premiere keeps waiting at "... is starting the Preset Browser..." | run `install.sh` again without `--stock-wine`: it changes `GetWindowTextA` in the runner's `user32.dll` (`scripts/window_text.py`), and `doctor.sh` says whether the runner has the change ([details](docs/how-it-works.md#sapphire-and-continuum)) |
-| BCC Title Studio's Composite view stays white ("Unable to apply valid pixel format"), or BCC Particle Illusion's window fills the memory | not solved yet ([details](docs/how-it-works.md#sapphire-and-continuum)). When memory runs out, the kernel ends `Particle Illusion.exe` and Premiere keeps running (`OOMPolicy=continue` on its scope); save the project before opening that window all the same |
+| BCC Title Studio's Composite view stays white ("Unable to apply valid pixel format") | on Wine's X11 driver, the runner lacks the `winex11.so` of `wine-speed/`, which gives Wine's X11 driver OpenGL window formats with alpha: run `install.sh` without `--stock-wine` ([details](docs/how-it-works.md#sapphire-and-continuum)) |
+| BCC Particle Illusion's window fills the memory | not solved yet ([details](docs/how-it-works.md#sapphire-and-continuum)). When memory runs out, the kernel ends `Particle Illusion.exe` and Premiere keeps running (`OOMPolicy=continue` on its scope); save the project before opening that window all the same |
 | Parts of panels stay undrawn (Premiere 2024) | restore the window and maximize it again |
 | A white menu bar (File, Edit, Clip, ...), or a white strip under the Program monitor | the launcher makes it dark at the next start (`menu.log` in the run's log folder); it is a Windows menu that Wine draws in the prefix's system colors |
 | A blue or grey Windows title bar over Premiere | Wine's Wayland driver draws it (`display.log` says which driver ran): `install.sh` puts in the `winewayland.so` of `wine-speed/`, which has the compositor draw the frame, and `PRNUX_DISPLAY=x11` goes back to the X11 driver |
@@ -502,9 +504,8 @@ Keep the `<project name> Masks` folder next to the `.prproj` file when you move 
 - **Adobe's Set-up.exe** (`--setup`) was not checked end to end, and Premiere may not start from it: the installer's
   plan reports Windows' `msxml3.dll` and `msxml3r.dll`, which Premiere's start needs, as not found
   ([details](#from-adobes-set-upexe)).
-- **Plug-ins not solved yet.** The Composite view of BCC Title Studio stays white, and the program of BCC Particle
-  Illusion grows by about 2 GB a second once its window is open
-  ([details](docs/how-it-works.md#sapphire-and-continuum)).
+- **A plug-in not solved yet.** The program of BCC Particle Illusion grows by about 2 GB a second once its window is
+  open ([details](docs/how-it-works.md#sapphire-and-continuum)).
 - **No Creative Cloud app.** It is not installed, so Premiere is updated by installing it again: update it on Windows
   and run `./install.sh --force`. UXP's *Browse Plugins* and *Manage Plugins* need Creative Cloud, and the Learn panel
   needs the internet.

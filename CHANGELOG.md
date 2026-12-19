@@ -7,6 +7,9 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- BCC Title Studio's Composite view draws: `wine-speed/winex11.so` (`winex11-alpha.patch`, with the runner's staging
+  patches of Wine's X11 driver) gives the X11 driver OpenGL window formats with alpha, which it had none of with
+  NVIDIA's EGL; programs that do not ask for alpha get the formats they got before (`docs/how-it-works.md`).
 - *Import Presets* leaves out presets that the *Presets* bin has already (by PresetUID, or by name, effects and
   settings), with a message naming them, so a pack imported again no longer adds *name_1* copies; with nothing new it
   says so and stays open, for one file too. In the file dialog Ctrl+A selects the text of the path and *File name*

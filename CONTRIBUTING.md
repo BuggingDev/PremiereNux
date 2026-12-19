@@ -67,13 +67,13 @@ A pull request opens with a checklist of these points (`.github/pull_request_tem
 
 ## Changing a prebuilt file
 
-The repository holds six compiled files (`wine-speed/*.dll`, `wine-speed/*.so`, `winrt-json/premierenux_json.dll`);
+The repository holds seven compiled files (`wine-speed/*.dll`, `wine-speed/*.so`, `winrt-json/premierenux_json.dll`);
 nothing else in it may be binary except the screenshots, and `tools/verify-binaries.sh` fails on any other.
 
 1. Change the patch or the source, and build: `wine-speed/build.sh` (with `WORK=DIR` to keep Wine's source) or
    `winrt-json/build.sh`. Both print the SHA-256 of what they built.
 2. Put the new hashes into `install.sh` (`GDIPLUS_SHA`, `WINMM_SHA`, `COMDLG32_SHA`, `WINEPULSE_SHA`,
-   `WINEWAYLAND_SHA`, `SHIM_SHA`).
+   `WINEWAYLAND_SHA`, `WINEX11_SHA`, `SHIM_SHA`).
 3. Run `tools/verify-binaries.sh` and `bash tests/wine_speed.sh <wine-11.17.tar.xz>`.
 4. Name the compiler versions in the commit message (the script prints them), so that others can build the same bytes.
 

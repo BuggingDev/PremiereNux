@@ -21,7 +21,7 @@ What the installer puts in place, what the launcher does at each start of Premie
 | Step | Why |
 |---|---|
 | Wine TkG staging 11.17, DXVK 3.0.1, vkd3d-proton 3.0.1 (nvidia-libs 1.0.2 only with `--cuda`) | the NuxFX stack (it was tested with Wine 11.12; 11.17 is needed for Premiere Pro 2026: Wine 11.12's gdiplus replaces the family name of a private font by its full name, so 2026 stops with "FontFamilyNotFound Font: Adobe Clean"); every download is pinned by SHA-256 |
-| `wine-speed/`: Wine's `gdiplus.dll` with three speed patches, Wine keeping 64 unused fonts in place of 10 (`win32u.so`), and Wine's `winmm.dll` and `winepulse.so` with an even sound clock; that `gdiplus.dll` also hands what was drawn to the screen every 2 ms; Wine's Wayland driver (`winewayland.so`) with drag and drop; Wine's `comdlg32.dll`, whose file dialog draws the controls that a program adds anew when the program enables or disables them; Wine's `user32.dll` with one instruction changed by `scripts/window_text.py` | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, text is measured and drawn 4 to 10 times faster, and images 2 to 20 times. The clock of the sound that Premiere plays (MME) moves on in steps of 1 ms in place of 10 ms steps that came 5 to 16 ms apart, its buffers go to the sound server at once and come back as soon as they have played, so Premiere's sound needs 20 ms of latency in place of 30, and Wine's sound threads get the priority they ask for. A frame that a display thread draws reaches the screen about 1.5 ms later, where it could wait 50 ms or never show (see [Speed and latency](performance.md)). Wine 11.17's Wayland driver takes no drops; the one of `wine-speed/` does (see [Drag and drop](#drag-and-drop)). The *Import Folder* button of Premiere's *Import* dialog went on looking enabled while Premiere had disabled it (see [Eyedroppers and Windows' dialogs](#eyedroppers-and-windows-dialogs)). Sapphire's Preset Browser hands its choice back to Premiere (see [Sapphire and Continuum](#sapphire-and-continuum)). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
+| `wine-speed/`: Wine's `gdiplus.dll` with three speed patches, Wine keeping 64 unused fonts in place of 10 (`win32u.so`), and Wine's `winmm.dll` and `winepulse.so` with an even sound clock; that `gdiplus.dll` also hands what was drawn to the screen every 2 ms; Wine's Wayland driver (`winewayland.so`) with drag and drop; Wine's X11 driver (`winex11.so`) with OpenGL window formats with alpha; Wine's `comdlg32.dll`, whose file dialog draws the controls that a program adds anew when the program enables or disables them; Wine's `user32.dll` with one instruction changed by `scripts/window_text.py` | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, text is measured and drawn 4 to 10 times faster, and images 2 to 20 times. The clock of the sound that Premiere plays (MME) moves on in steps of 1 ms in place of 10 ms steps that came 5 to 16 ms apart, its buffers go to the sound server at once and come back as soon as they have played, so Premiere's sound needs 20 ms of latency in place of 30, and Wine's sound threads get the priority they ask for. A frame that a display thread draws reaches the screen about 1.5 ms later, where it could wait 50 ms or never show (see [Speed and latency](performance.md)). Wine 11.17's Wayland driver takes no drops; the one of `wine-speed/` does (see [Drag and drop](#drag-and-drop)). The *Import Folder* button of Premiere's *Import* dialog went on looking enabled while Premiere had disabled it (see [Eyedroppers and Windows' dialogs](#eyedroppers-and-windows-dialogs)). Sapphire's Preset Browser hands its choice back to Premiere (see [Sapphire and Continuum](#sapphire-and-continuum)). BCC Title Studio's Composite view finds the OpenGL format that it asks for (same section). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
 | The `ntsync` module, loaded now and at each boot (`/etc/modules-load.d/premierenux-ntsync.conf`), when the kernel has it and does not load it | Wine waits on events, mutexes and semaphores in the kernel through `/dev/ntsync`; without it each wait is a round trip to the wineserver (see [Waiting and scheduling](performance.md#waiting-and-scheduling)) |
 | A nice limit of -11 for the user (`/etc/security/limits.d/99-premierenux.conf`, from the next login), when the user may set no nice value below 0 | Wine gives a thread the nice value of its Windows priority only when it may lower nice values: then Premiere's playback and audio threads come before its background work (see [Waiting and scheduling](performance.md#waiting-and-scheduling)) |
 | On hosts that reach the GPU through Direct3D 12 (`/dev/dxg`): Mesa 25.2.8 dzn and OpenGL driver | prebuilt by NuxFX (Vulkan on Direct3D 12), with its patch 28 that Object Mask needs (the DirectML kernel of the tool crashed the Direct3D 12 driver of an NVIDIA GPU); a package of another build is replaced. Other hosts use their own Vulkan and OpenGL and skip this (`--no-dzn`) |
@@ -233,21 +233,30 @@ the Preset Browser's answer, and Premiere and the Preset Browser waited for each
 changes the runner's `user32.dll` so (pinned by SHA-256; `--stock-wine` puts the runner's own back), and `doctor.sh`
 shows which one the runner has.
 
+BCC Title Studio's Composite view is an OpenGL window. For it the plug-in asks `wglChoosePixelFormatARB` for a
+double-buffered window format with 8 bits each of red, green, blue and alpha, a 24-bit depth buffer and 8 samples (read
+from `Continuum_3DObjects_AE.dll`). Wine 11.17's X11 driver takes its OpenGL formats from EGL, and NVIDIA's EGL gives
+alpha only to configs with a 32-bit X visual. The X11 driver let no format draw to a window when its visual's depth
+differs from the screen's (24), so no window format had alpha (on an RTX 4060 Ti with driver 620.85.02: 69 configs, the
+20 with alpha only for pbuffers and bitmaps). The plug-in got no format, called `SetPixelFormat` with format 0, said
+"Unable to apply valid pixel format", and the view stayed white. NVIDIA's GLX has such a format, but with Wine's GLX path
+(`UseEGL=N` in `HKCU\Software\Wine\X11 Driver`) Premiere 27.0.1 stops at "Initializing Application...". The
+`winex11.so` of `wine-speed/` (`winex11-alpha.patch`) adds a double-buffered window format for each config with such a
+visual, after the formats that were there; those keep their numbers, and only the formats that draw to pbuffers alone
+move back. The new formats give their color bits without alpha (24), so a program that does not ask for alpha gets the
+format it got before, also from `ChoosePixelFormat`. A window with one of them has an X window of that visual. When Wine
+draws the window off screen (a child window, as this view is), it copies it into its top-level window through XRender,
+which leaves the alpha out, since `XCopyArea` copies only between windows of the same depth. The Composite view draws,
+and Premiere's own OpenGL windows keep their formats. `install.sh` puts the file into the runner as the other files of
+`wine-speed/` (pinned by SHA-256; `--stock-wine` puts the runner's own back). It is built with the runner's two
+wine-staging patch sets of the X11 driver (`winex11-Window_Style` and `wintab32-improvements`, in
+`wine-speed/staging/`), so the rest of the driver is the runner's. Checked in Premiere 27.0.1 on the RTX 4060 Ti: the
+Composite view showed the default title with its handles, *Apply* put the title into Premiere's Program monitor, and a
+test program got the format of Title Studio's request (8 samples), drew into it, and read back alpha 127 of 128, in a
+top-level window and in a child window.
+
 Not solved:
 
-- **BCC Title Studio**: its window opens and edits text, but its Composite view stays white after the message "Unable
-  to apply valid pixel format". The effect itself renders in Premiere. For that view the plug-in asks
-  `wglChoosePixelFormatARB` for a double-buffered window format with 8 bits each of red, green, blue and alpha, a
-  24-bit depth buffer and 8 samples (read from `Continuum_3DObjects_AE.dll`; Wine's `+opengl` trace shows the call). It
-  gets no format, and then calls `SetPixelFormat` with format 0. Wine 11.17's X11 driver takes its OpenGL formats from
-  EGL, and NVIDIA's EGL offers alpha only with a 32-bit X visual. The X11 driver does not let a format draw to a window
-  when its visual's depth differs from the screen's (24), so no window format has alpha bits at all (checked on an RTX
-  4060 Ti with driver 620.85.02: 69 configs, the 20 with alpha draw only to pbuffers and bitmaps). The same request
-  without alpha finds two formats. NVIDIA's GLX has the format the plug-in wants (alpha with a 24-bit visual), but with
-  Wine's GLX path (`UseEGL=N` in `HKCU\Software\Wine\X11 Driver`) Premiere 27.0.1 stops at "Initializing
-  Application..." with every thread waiting, right after three threads create OpenGL contexts at once. A fix belongs in
-  the X11 driver (for example a window format with alpha drawn into an offscreen buffer). Formats that draw to a bitmap
-  are not the problem: a memory DC gets 207 of them, and a context on one draws into the bitmap.
 - **BCC Particle Illusion**: its window opens and draws, then its program (`Particle Illusion.exe`) grows by about 2 GB
   a second. Started on its own, outside Premiere, it does the same. A `+relay` trace shows one thread looping: it
   allocates 260,506,504 bytes (`malloc` through `operator new`, never freed), then several 1,144-byte blocks, then 16

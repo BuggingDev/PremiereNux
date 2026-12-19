@@ -22,10 +22,11 @@
 #     --no-desktop-icon      do not put a shortcut to Premiere on the desktop (the menu entry is made anyway)
 #     --no-dzn               do not install dzn and Mesa's OpenGL driver (default when /dev/dxg is missing)
 #     --build-shim           build the JSON shim from winrt-json/ instead of using the shipped one (needs mingw-w64)
-#     --build-wine-speed     build gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so and winewayland.so from
-#                            wine-speed/ in place of the shipped ones (downloads Wine's source; also --build-gdiplus)
+#     --build-wine-speed     build gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so and winex11.so
+#                            from wine-speed/ in place of the shipped ones (downloads Wine's source; also
+#                            --build-gdiplus)
 #     --stock-wine           keep the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so,
-#                            font cache and user32.dll (puts them back after wine-speed/)
+#                            winex11.so, font cache and user32.dll (puts them back after wine-speed/)
 #     --force                redo parts that look finished
 #     --dry-run              show the plan and change nothing
 #     -h, --help             this text
@@ -85,8 +86,8 @@ GL_ASSET=nuxfx-mesa-gl-25.2.8-sc92933ff732a-x86_64.tar.zst
 GL_SHA=3f77277a007cedbb9403a1980d745f2b413486ddf7c48003dfd3dedc85be6b32
 # winrt-json/premierenux_json.dll as built from winrt-json/premierenux_json.c (build.sh prints the hash)
 SHIM_SHA=9beafdb145d4ff27de9624cef9dccf98fddc8a164f451a9c88ae7114723c84af
-# wine-speed/: gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so and win32u.so as the runner above has
-# them, the first five as wine-speed/build.sh builds them (it prints the hashes), and win32u.so after
+# wine-speed/: gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so and win32u.so as the
+# runner above has them, the first six as wine-speed/build.sh builds them (it prints the hashes), and win32u.so after
 # scripts/font_cache.py (64 unused fonts)
 GDIPLUS_STOCK_SHA=24e93266ecd45c576931f6f363446f651f00b562019d17ab98323478068ab7bd
 GDIPLUS_SHA=533c188eaf4098480a77347f6b4a59efab74a5b75f4c5857d82c17b9d87a4664
@@ -98,6 +99,8 @@ WINEPULSE_STOCK_SHA=d27baefb40e6f67207de3d5a1e24ffbd5d18191be4d8425c7a9ad0f85972
 WINEPULSE_SHA=6871e68e00390ed5776b8aabb8fb002b8f458a5e107e592a7ccb9d8487145208
 WINEWAYLAND_STOCK_SHA=09551d399652a500e968617ee463801ef6bd32b3795f1aa7316e568bbc583d7d
 WINEWAYLAND_SHA=9411ca3a6b36a65077ab28821bcc8c9c85f70b293b66bab83f5cfe9e321aa98d
+WINEX11_STOCK_SHA=8801fcefdd442a59a6cc5ac892f51144a9c39b4cfc851b62a33130fa67345306
+WINEX11_SHA=09ce94cd1c12c2b9a1f66d0f1bdc357a261232b68a7e5ec0ee9b77ba4a996a3a
 WIN32U_STOCK_SHA=3938b040e1db56a760bddcb185083ea1912c2ad11a5f60a779081fb4b7f748f1
 WIN32U_FAST_SHA=c522bc34d50d77292340b832ad9a72adb77433d886165dcc174374b7a6092628
 # user32.dll as the runner above has it, and after scripts/window_text.py (GetWindowTextA of a handle that is no window)
@@ -325,7 +328,7 @@ say "  Memory mappings   vm.max_map_count $MAPS$([ "$RAISE_MAPS" = 1 ] && echo "
 say "  NTSync            $(ntsync_plan)"
 say "  Thread priority   $(nice_plan)"
 say "  Wine runner       $WINE_VER (Wine TkG staging, checked by SHA-256)"
-say "  wine-speed/       $([ "$STOCK_WINE" = 1 ] && echo "off: the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, font cache and user32.dll (--stock-wine)" || echo "faster drawing and frames on time (gdiplus.dll, font cache of 64), an even sound clock (winmm.dll, winepulse.so), the file dialog's own controls in their state (comdlg32.dll), drops on Wine's Wayland driver (winewayland.so)$([ "$BUILD_SPEED" = 1 ] && echo ", built here"), Sapphire's Preset Browser that hands its choice back (user32.dll)")"
+say "  wine-speed/       $([ "$STOCK_WINE" = 1 ] && echo "off: the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, font cache and user32.dll (--stock-wine)" || echo "faster drawing and frames on time (gdiplus.dll, font cache of 64), an even sound clock (winmm.dll, winepulse.so), the file dialog's own controls in their state (comdlg32.dll), drops on Wine's Wayland driver (winewayland.so), OpenGL windows with alpha on Wine's X11 driver (winex11.so)$([ "$BUILD_SPEED" = 1 ] && echo ", built here"), Sapphire's Preset Browser that hands its choice back (user32.dll)")"
 say "  dzn + OpenGL      $([ "$DZN" = 1 ] && echo "Mesa 25.2.8 prebuilt packages of NuxFX" || echo skipped)"
 say "  DXVK / vkd3d      3.0.1 / 3.0.1"
 say "  CUDA bridge       $([ "$CUDA" = 1 ] && echo "nvidia-libs 1.0.2" || echo "off (Premiere renders in software; --cuda for its CUDA renderer on an NVIDIA GPU)")"
@@ -471,7 +474,7 @@ else
 fi
 [ -e "$WINE_BIN_DIR/wine64" ] || ln -s wine "$WINE_BIN_DIR/wine64"
 
-step "Faster drawing, an even sound clock, drops on Wayland and Sapphire's tools (wine-speed/)"
+step "Faster drawing, an even sound clock, drops on Wayland, OpenGL windows with alpha and Sapphire's tools (wine-speed/)"
 # Premiere draws its interface through gdiplus, on one thread that also handles the input: Wine's gdiplus with the speed
 # patch of wine-speed/, and win32u.so keeping 64 unused fonts in place of 10, take away two thirds of that thread's
 # work during playback. That gdiplus also hands what was drawn to the X server every 2 ms (a thread that Wine lacks,
@@ -484,7 +487,9 @@ step "Faster drawing, an even sound clock, drops on Wayland and Sapphire's tools
 # docs/how-it-works.md). comdlg32.dll of wine-speed/ draws the controls that a program adds to the file dialog anew when
 # it enables or disables them (the Import Folder button of Premiere's Import dialog looked enabled while it was not),
 # opens the dialog large, takes a selection of many files at once, and makes editing copies of the files that Premiere
-# does not import when the launcher names a converter (docs/media.md).
+# does not import when the launcher names a converter (docs/media.md). With NVIDIA's EGL, Wine's X11 driver has no
+# OpenGL window format with alpha; winex11.so of wine-speed/ adds them, after the formats that programs got before, so
+# that BCC Title Studio's Composite view draws (docs/how-it-works.md).
 # scripts/window_text.py changes one instruction of user32.dll: GetWindowTextA gives an empty text for a handle that is
 # no window, as on Windows, in place of a text that an earlier call left in the heap. Sapphire's plug-ins find the box
 # that they show while their Preset Browser is open by its title; with the stale text they took handle 0 for it, and
@@ -500,7 +505,8 @@ SPEED_FILES="gdiplus.dll x86_64-windows $GDIPLUS_STOCK_SHA $GDIPLUS_SHA
 winmm.dll x86_64-windows $WINMM_STOCK_SHA $WINMM_SHA
 comdlg32.dll x86_64-windows $COMDLG32_STOCK_SHA $COMDLG32_SHA
 winepulse.so x86_64-unix $WINEPULSE_STOCK_SHA $WINEPULSE_SHA
-winewayland.so x86_64-unix $WINEWAYLAND_STOCK_SHA $WINEWAYLAND_SHA"
+winewayland.so x86_64-unix $WINEWAYLAND_STOCK_SHA $WINEWAYLAND_SHA
+winex11.so x86_64-unix $WINEX11_STOCK_SHA $WINEX11_SHA"
 sha_of() { sha256sum "$1" 2> /dev/null | cut -c1-64; }
 # put_file SRC DEST: a new file renamed over the old one, so that a Wine that runs keeps the one it has open
 put_file() { cp -f "$1" "$2.prnux-new" && chmod --reference="$2" "$2.prnux-new" && mv -f "$2.prnux-new" "$2"; }
@@ -518,7 +524,7 @@ elif [ "$STOCK_WINE" = 1 ]; then
     if [ "$(sha_of "$U32")" != "$USER32_STOCK_SHA" ] && [ "$(sha_of "$STOCK/user32.dll")" = "$USER32_STOCK_SHA" ]; then
         run "putting the runner's own user32.dll back" put_file "$STOCK/user32.dll" "$U32"
     fi
-    good "the runner keeps its own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, font cache and user32.dll (--stock-wine)"
+    good "the runner keeps its own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, font cache and user32.dll (--stock-wine)"
 else
     mkdir -p "$STOCK"
     built=0
@@ -533,7 +539,7 @@ else
         elif [ "$BUILD_SPEED" = 1 ]; then
             if [ "$built" = 0 ]; then
                 mkdir -p "$DL/wine-speed"
-                run "building gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so and winewayland.so from wine-speed/ (downloads Wine's source)" \
+                run "building gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so and winex11.so from wine-speed/ (downloads Wine's source)" \
                     env WORK="$DL/wine-speed" bash "$HERE/wine-speed/build.sh" "$DL/wine-speed"
                 built=1
             fi

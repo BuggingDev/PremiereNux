@@ -1,0 +1,189 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+Copyright (C) 2026 PremiereNux contributors
+
+OpenGL window formats with alpha for Wine's X11 driver with EGL (PremiereNux, wine-speed/). Applies to Wine 11.17, with
+or without the staging patches of the X11 driver in staging/ (they change other files).
+With EGL, Wine 11.17's X11 driver lets a format draw to a window only when the X visual of its EGL config has the
+depth of the screen (24). NVIDIA's EGL gives alpha only to configs with a 32-bit visual, so no window format has
+alpha there, and a program that asks wglChoosePixelFormatARB for one (BCC Title Studio's Composite view) gets none.
+
+opengl.c
+  - x11drv_egl_init_pixel_formats: after the double-buffered formats (and before the formats that draw only to
+    pbuffers, which move back by as many) comes a block with one format per EGL config: a double-buffered window format
+    for each config whose visual has 32 bits, 8 of them alpha, and the screen's red, green and blue (the configs that
+    the other blocks keep from windows), and a format that supports nothing for each other config. The block is left
+    out when no config gets a window format from it. The formats before it keep their numbers and descriptions.
+  - The formats of the block draw only to windows, and their color bits leave out alpha (24), as Windows documents
+    cColorBits. wglChoosePixelFormatARB and ChoosePixelFormat put formats with more color bits first, so with 32 they
+    would come before the formats without alpha for programs that do not ask for alpha; with 24 those programs get the
+    format they got before, as the formats of the block come later.
+
+init.c, x11drv.h
+  - A client surface keeps the visual of its X window. When the window is drawn off screen (a child window, or one
+    scaled for DPI), Wine copies it into its top-level window from a display DC. For a visual of another depth than
+    the screen's, that DC now gets the visual, so that its copy goes through XRender (from a picture with alpha to one
+    without: the alpha is left out, the window stays opaque) and not through XCopyArea, which can't copy between
+    depths. A top-level window on screen has its client window as an X child window of another depth, which the X
+    server composites into it.
+
+--- a/dlls/winex11.drv/init.c
++++ b/dlls/winex11.drv/init.c
+@@ -228,7 +228,7 @@
+     return FALSE;
+ }
+ 
+-void set_dc_drawable( HDC hdc, Drawable drawable, const RECT *rect, int mode )
++static void set_dc_drawable_visual( HDC hdc, Drawable drawable, const RECT *rect, int mode, const XVisualInfo *visual )
+ {
+     struct x11drv_escape_set_drawable escape =
+     {
+@@ -237,9 +237,15 @@
+         .dc_rect = *rect,
+         .mode = mode,
+     };
++    if (visual) escape.visual = *visual;
+     NtGdiExtEscape( hdc, NULL, 0, X11DRV_ESCAPE, sizeof(escape), (LPSTR)&escape, 0, NULL );
+ }
+ 
++void set_dc_drawable( HDC hdc, Drawable drawable, const RECT *rect, int mode )
++{
++    set_dc_drawable_visual( hdc, drawable, rect, mode, NULL );
++}
++
+ Drawable get_dc_drawable( HDC hdc, RECT *rect )
+ {
+     struct x11drv_escape_get_drawable escape = {.code = X11DRV_GET_DRAWABLE};
+@@ -354,7 +360,10 @@
+         OffsetRect( &rect, -rect.left, -rect.top );
+         surface->hdc_dst = NtGdiOpenDCW( &device_str, NULL, NULL, 0, TRUE, NULL, NULL, NULL );
+         surface->hdc_src = NtGdiOpenDCW( &device_str, NULL, NULL, 0, TRUE, NULL, NULL, NULL );
+-        set_dc_drawable( surface->hdc_src, surface->window, &rect, IncludeInferiors );
++        /* a client window with another depth than the screen (an OpenGL format with alpha) is copied
++         * with XRender, which needs to know its visual */
++        set_dc_drawable_visual( surface->hdc_src, surface->window, &rect, IncludeInferiors,
++                                surface->visual.depth != default_visual.depth ? &surface->visual : NULL );
+ 
+ #ifdef SONAME_LIBXCOMPOSITE
+         if (usexcomposite) pXCompositeRedirectWindow( gdi_display, surface->window, CompositeRedirectManual );
+@@ -442,6 +451,7 @@
+ 
+     if (!(surface = client_surface_create( sizeof(*surface), &x11drv_client_surface_funcs, hwnd, format, raw ))) goto failed;
+     surface->colormap = colormap;
++    surface->visual = visual;
+     rect = raw ? surface->client.monitor_rect : surface->client.virtual_rect;
+     if (!(surface->window = create_client_window( hwnd, rect, &visual, colormap ))) goto failed;
+ 
+--- a/dlls/winex11.drv/opengl.c
++++ b/dlls/winex11.drv/opengl.c
+@@ -213,7 +213,11 @@
+ static struct glx_pixel_format *pixel_formats;
+ static int nb_pixel_formats;
+ static const struct egl_platform *egl;
++static UINT (*p_egl_init_pixel_formats)( UINT *onscreen_count );
+ static BOOL (*p_egl_describe_pixel_format)( int format, struct wgl_pixel_format *pf );
++/* number of EGL configs when a block of window formats with alpha follows the
++ * double-buffered formats, 0 when there is no such block */
++static UINT egl_alpha_block;
+ 
+ /* Selects the preferred GLX swap control method for use by wglSwapIntervalEXT */
+ static enum glx_swap_control_method swap_control_method = GLX_SWAP_CONTROL_NONE;
+@@ -499,10 +503,79 @@
+     }
+ }
+ 
++/* A visual with 8 bits of alpha over the screen's 24-bit RGB layout. Windows with such
++ * a visual can be copied to the screen with XRender, which drops the alpha. */
++static BOOL is_alpha_window_visual( const XVisualInfo *visual )
++{
++    if (!client_side_with_render) return FALSE;
++    if (default_visual.depth != 24 || default_visual.class != TrueColor) return FALSE;
++    if (visual->depth != 32 || visual->class != TrueColor) return FALSE;
++    return visual->red_mask == default_visual.red_mask && visual->green_mask == default_visual.green_mask &&
++           visual->blue_mask == default_visual.blue_mask;
++}
++
++/* Describes the formats of the block that follows the double-buffered formats: a
++ * double-buffered window format for each EGL config whose visual has alpha (these
++ * configs can't draw to windows in the other blocks), and a format that supports
++ * nothing for each other config. They draw only to windows, and report the colour
++ * bits without alpha, so that they come after the formats without alpha whenever
++ * a program does not ask for alpha. */
++static BOOL describe_alpha_window_format( int format, struct wgl_pixel_format *pf )
++{
++    XVisualInfo visual;
++
++    if (!p_egl_describe_pixel_format( format - egl_alpha_block, pf )) return FALSE;
++    pf->pfd.dwFlags &= ~PFD_DRAW_TO_BITMAP;
++    pf->draw_to_pbuffer = FALSE;
++
++    if (!(pf->pfd.dwFlags & PFD_DRAW_TO_WINDOW) || !pf->pfd.cAlphaBits ||
++        !visual_from_pixel_format( format, &visual ) || !is_alpha_window_visual( &visual ))
++    {
++        pf->pfd.dwFlags &= ~(PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL);
++        return TRUE;
++    }
++
++    pf->pfd.cColorBits = pf->pfd.cRedBits + pf->pfd.cGreenBits + pf->pfd.cBlueBits;
++    return TRUE;
++}
++
++static UINT x11drv_egl_init_pixel_formats( UINT *onscreen_count )
++{
++    UINT i, count = p_egl_init_pixel_formats( onscreen_count ), configs = egl->config_count;
++    struct wgl_pixel_format pf;
++
++    egl_alpha_block = 0;
++    if (!configs || count != 3 * configs || *onscreen_count != 2 * configs) return count;
++
++    /* add the block only when some config gets a window format from it */
++    egl_alpha_block = configs;
++    for (i = 0; i < configs; i++)
++    {
++        if (!describe_alpha_window_format( 2 * configs + i + 1, &pf )) continue;
++        if (pf.pfd.dwFlags & PFD_DRAW_TO_WINDOW) break;
++    }
++    if (i == configs)
++    {
++        egl_alpha_block = 0;
++        return count;
++    }
++
++    TRACE( "Adding %u formats, window formats with alpha from format %u\n", configs, 2 * configs + 1 );
++    *onscreen_count += configs;
++    return count + configs;
++}
++
+ static BOOL x11drv_egl_describe_pixel_format( int format, struct wgl_pixel_format *pf )
+ {
+     XVisualInfo visual;
+ 
++    if (egl_alpha_block && format > 2 * egl_alpha_block)
++    {
++        if (format <= 3 * egl_alpha_block) return describe_alpha_window_format( format, pf );
++        /* the offscreen formats follow the added block */
++        return p_egl_describe_pixel_format( format - egl_alpha_block, pf );
++    }
++
+     if (!p_egl_describe_pixel_format( format, pf )) return FALSE;
+     if (!visual_from_pixel_format( format, &visual ) || visual.depth != default_visual.depth)
+     {
+@@ -561,7 +634,9 @@
+         x11drv_driver_funcs = **driver_funcs;
+         x11drv_driver_funcs.p_init_egl_platform = x11drv_init_egl_platform;
+         x11drv_driver_funcs.p_surface_create = x11drv_egl_surface_create;
++        x11drv_driver_funcs.p_init_pixel_formats = x11drv_egl_init_pixel_formats;
+         x11drv_driver_funcs.p_describe_pixel_format = x11drv_egl_describe_pixel_format;
++        p_egl_init_pixel_formats = (*driver_funcs)->p_init_pixel_formats;
+         p_egl_describe_pixel_format = (*driver_funcs)->p_describe_pixel_format;
+         *driver_funcs = &x11drv_driver_funcs;
+         return STATUS_SUCCESS;
+--- a/dlls/winex11.drv/x11drv.h
++++ b/dlls/winex11.drv/x11drv.h
+@@ -371,6 +371,7 @@
+     XWindowChanges changes;
+     Colormap colormap;
+     Window window;
++    XVisualInfo visual;
+ 
+     HDC hdc_src;
+     HDC hdc_dst;

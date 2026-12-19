@@ -1,4 +1,5 @@
-# build output (the shipped shim and wine-speed's gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so and winewayland.so
+# build output (the shipped shim and wine-speed's gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so and
+# winex11.so
 # are the exceptions)
 *.dll
 !winrt-json/premierenux_json.dll
@@ -10,4 +11,5 @@
 *.so
 !wine-speed/winepulse.so
 !wine-speed/winewayland.so
+!wine-speed/winex11.so
 /media-view/media-view
