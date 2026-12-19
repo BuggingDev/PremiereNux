@@ -1,0 +1,1070 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+Copyright (C) 2026 PremiereNux contributors
+
+Composition swapchains and a DirectComposition device for Wine's dxgi (PremiereNux, wine-speed/). Applies to Wine 11.17,
+with or without the staging patches in staging/ (they change other files).
+A program that draws with Direct2D through DirectComposition (JUCE 8: Mister Horse Product Manager) makes its swapchain
+with IDXGIFactory2::CreateSwapChainForComposition and shows it with a DirectComposition target for its window. Wine
+11.17 has neither, so the window stays white. DXVK has no composition swapchains either: such a program takes Wine's
+own dxgi, d3d11 and d3d10core (wined3d), which companion_apps.py sets for it alone (AppDefaults).
+
+include/wine/winedxgi.idl
+  - IWineDXGICompositionSwapChain, with set_target_window(): the private interface by which dcomp hands a swapchain
+    the window of its target.
+
+dlls/dxgi
+  - CreateSwapChainForComposition (factory.c): a d3d11 swapchain (by the device's IWineDXGISwapChainFactory) on a
+    hidden window of its own, which it destroys with the swapchain. It takes a flip swap effect and a size, as on
+    Windows; a device without that factory (Direct3D 12) gets E_NOTIMPL, as before.
+  - Such a swapchain answers IWineDXGICompositionSwapChain (swapchain.c); with a target window, Present shows the frame
+    there (wined3d's destination window, as d3d9's Present takes one), else on its hidden window. A target window that
+    is minimized gets DXGI_STATUS_OCCLUDED.
+  - IDXGIFactory::IsCurrent returns TRUE: the adapters of a factory do not change here, and a factory that never is
+    current makes a program that checks it (JUCE before each window) make new ones without end.
+  - IDXGIOutput::WaitForVBlank returns at the start of the next refresh period of the display mode: JUCE repaints on
+    it, and with E_NOTIMPL its windows never repaint.
+
+dlls/dcomp
+  - DCompositionCreateDevice makes a device on a Wine dxgi device (others get E_NOTIMPL, as before, so DXVK programs
+    are not changed): targets for windows, visuals with content and child visuals. Commit gives each target's window to
+    the first composition swapchain in its tree of visuals (depth first) and takes it from the swapchain shown before;
+    releasing the target takes it too. Transforms, clips, effects and offsets are accepted and not drawn; surfaces,
+    transforms and animations are not made (E_NOTIMPL).
+
+--- a/include/wine/winedxgi.idl
++++ b/include/wine/winedxgi.idl
+@@ -37,6 +37,18 @@
+     );
+ }
+ 
++/* A swapchain made by CreateSwapChainForComposition() shows its frames in
++ * the window of the DirectComposition target whose visual holds it. */
++[
++    object,
++    local,
++    uuid(8d4a73c2-5e1f-4b6a-9c3d-2f7e81a05b64)
++]
++interface IWineDXGICompositionSwapChain : IUnknown
++{
++    HRESULT set_target_window([in] HWND window);
++}
++
+ [
+     object,
+     local,
+--- a/dlls/dxgi/dxgi_private.h
++++ b/dlls/dxgi/dxgi_private.h
+@@ -185,6 +185,12 @@
+     IDXGIOutput *target;
+     LONG present_count;
+     LONG in_set_fullscreen_state;
++
++    /* A composition swapchain is made on a hidden window of its own and
++     * shows its frames in the window of its DirectComposition target. */
++    IWineDXGICompositionSwapChain IWineDXGICompositionSwapChain_iface;
++    HWND composition_window;
++    HWND composition_target;
+ };
+ 
+ HRESULT d3d11_swapchain_init(struct d3d11_swapchain *swapchain, struct dxgi_device *device,
+@@ -195,6 +201,9 @@
+         IDXGISwapChain1 **swapchain);
+ 
+ BOOL dxgi_validate_swapchain_desc(const DXGI_SWAP_CHAIN_DESC1 *desc);
++BOOL d3d11_swapchain_set_composition_window(IDXGISwapChain1 *iface, HWND window);
++HWND dxgi_composition_window_create(unsigned int width, unsigned int height);
++void dxgi_composition_window_destroy(HWND window);
+ BOOL dxgi_validate_swapchain_fullscreen_desc(const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *desc);
+ 
+ /* IDXGISurface/IDXGIResource */
+--- a/dlls/dxgi/factory.c
++++ b/dlls/dxgi/factory.c
+@@ -250,13 +250,10 @@
+ 
+ static BOOL STDMETHODCALLTYPE dxgi_factory_IsCurrent(IWineDXGIFactory *iface)
+ {
+-    static BOOL once = FALSE;
+-
+-    if (!once++)
+-        FIXME("iface %p stub!\n", iface);
+-    else
+-        WARN("iface %p stub!\n", iface);
++    TRACE("iface %p.\n", iface);
+ 
++    /* The adapters of a factory do not change while it lives here. A factory
++     * that never is current makes programs that check it make new ones without end. */
+     return TRUE;
+ }
+ 
+@@ -387,13 +384,110 @@
+     FIXME("iface %p, cookie %#lx stub!\n", iface, cookie);
+ }
+ 
++static LRESULT CALLBACK dxgi_composition_window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
++{
++    return DefWindowProcW(window, message, wparam, lparam);
++}
++
++static BOOL WINAPI dxgi_composition_class_init(INIT_ONCE *once, void *param, void **context)
++{
++    WNDCLASSW wc = {0};
++
++    wc.lpfnWndProc = dxgi_composition_window_proc;
++    wc.hInstance = GetModuleHandleW(L"dxgi.dll");
++    wc.lpszClassName = L"WineDXGICompositionSwapChain";
++    return RegisterClassW(&wc) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
++}
++
++HWND dxgi_composition_window_create(unsigned int width, unsigned int height)
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++
++    if (!InitOnceExecuteOnce(&once, dxgi_composition_class_init, NULL, NULL))
++        return NULL;
++
++    /* Never shown: the frames go to the window of the composition target. */
++    return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"WineDXGICompositionSwapChain", L"",
++            WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, 0, 0, width, height,
++            NULL, NULL, GetModuleHandleW(L"dxgi.dll"), NULL);
++}
++
++void dxgi_composition_window_destroy(HWND window)
++{
++    if (GetWindowThreadProcessId(window, NULL) == GetCurrentThreadId())
++        DestroyWindow(window);
++    else
++        PostMessageW(window, WM_CLOSE, 0, 0);
++}
++
+ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForComposition(IWineDXGIFactory *iface,
+         IUnknown *device, const DXGI_SWAP_CHAIN_DESC1 *desc, IDXGIOutput *output, IDXGISwapChain1 **swapchain)
+ {
+-    FIXME("iface %p, device %p, desc %p, output %p, swapchain %p stub!\n",
++    DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen_desc = {0};
++    IWineDXGISwapChainFactory *swapchain_factory;
++    HWND window;
++    HRESULT hr;
++
++    TRACE("iface %p, device %p, desc %p, output %p, swapchain %p.\n",
+             iface, device, desc, output, swapchain);
+ 
+-    return E_NOTIMPL;
++    if (!device || !desc || !swapchain)
++    {
++        WARN("Invalid pointer.\n");
++        return DXGI_ERROR_INVALID_CALL;
++    }
++    *swapchain = NULL;
++
++    if (desc->Stereo)
++    {
++        FIXME("Stereo swapchains are not supported.\n");
++        return DXGI_ERROR_UNSUPPORTED;
++    }
++
++    if (!desc->Width || !desc->Height || (desc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL
++            && desc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_DISCARD))
++    {
++        WARN("A composition swapchain needs a size and a flip swap effect.\n");
++        return DXGI_ERROR_INVALID_CALL;
++    }
++
++    if (!dxgi_validate_swapchain_desc(desc))
++        return DXGI_ERROR_INVALID_CALL;
++
++    if (FAILED(IUnknown_QueryInterface(device, &IID_IWineDXGISwapChainFactory, (void **)&swapchain_factory)))
++    {
++        FIXME("Composition swapchains for device %p are not implemented.\n", device);
++        return E_NOTIMPL;
++    }
++
++    if (!(window = dxgi_composition_window_create(desc->Width, desc->Height)))
++    {
++        ERR("Failed to create a window for the swapchain, error %lu.\n", GetLastError());
++        IWineDXGISwapChainFactory_Release(swapchain_factory);
++        return E_FAIL;
++    }
++
++    fullscreen_desc.Windowed = TRUE;
++    hr = IWineDXGISwapChainFactory_create_swapchain(swapchain_factory,
++            (IDXGIFactory *)iface, window, desc, &fullscreen_desc, output, swapchain);
++    IWineDXGISwapChainFactory_Release(swapchain_factory);
++    if (FAILED(hr))
++    {
++        dxgi_composition_window_destroy(window);
++        return hr;
++    }
++
++    if (!d3d11_swapchain_set_composition_window(*swapchain, window))
++    {
++        FIXME("Swapchain %p cannot follow a composition target.\n", *swapchain);
++        IDXGISwapChain1_Release(*swapchain);
++        *swapchain = NULL;
++        dxgi_composition_window_destroy(window);
++        return E_NOTIMPL;
++    }
++
++    TRACE("Created composition swapchain %p on window %p.\n", *swapchain, window);
++    return S_OK;
+ }
+ 
+ static UINT STDMETHODCALLTYPE dxgi_factory_GetCreationFlags(IWineDXGIFactory *iface)
+--- a/dlls/dxgi/swapchain.c
++++ b/dlls/dxgi/swapchain.c
+@@ -227,6 +227,14 @@
+         return S_OK;
+     }
+ 
++    if (IsEqualGUID(riid, &IID_IWineDXGICompositionSwapChain)
++            && d3d11_swapchain_from_IDXGISwapChain4(iface)->composition_window)
++    {
++        IUnknown_AddRef(iface);
++        *object = &d3d11_swapchain_from_IDXGISwapChain4(iface)->IWineDXGICompositionSwapChain_iface;
++        return S_OK;
++    }
++
+     WARN("%s not implemented, returning E_NOINTERFACE\n", debugstr_guid(riid));
+ 
+     *object = NULL;
+@@ -256,6 +264,7 @@
+     if (!refcount)
+     {
+         IWineDXGIDevice *device = swapchain->device;
++        HWND composition_window = swapchain->composition_window;
+         if (swapchain->target)
+         {
+             WARN("Releasing fullscreen swapchain.\n");
+@@ -264,6 +273,8 @@
+         IWineDXGIFactory_Release(swapchain->factory);
+         wined3d_swapchain_decref(swapchain->wined3d_swapchain);
+         IWineDXGIDevice_Release(device);
++        if (composition_window)
++            dxgi_composition_window_destroy(composition_window);
+     }
+ 
+     return refcount;
+@@ -326,6 +337,7 @@
+ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
+         unsigned int sync_interval, unsigned int flags)
+ {
++    HWND target = swapchain->composition_target;
+     HRESULT hr;
+ 
+     if (sync_interval > 4)
+@@ -334,7 +346,7 @@
+         return DXGI_ERROR_INVALID_CALL;
+     }
+ 
+-    if (IsIconic(d3d11_swapchain_get_hwnd(swapchain)))
++    if (IsIconic(target ? target : d3d11_swapchain_get_hwnd(swapchain)))
+         return DXGI_STATUS_OCCLUDED;
+ 
+     if (flags & ~(DXGI_PRESENT_TEST | DXGI_PRESENT_ALLOW_TEARING))
+@@ -345,7 +357,8 @@
+         return S_OK;
+     }
+ 
+-    if (SUCCEEDED(hr = wined3d_swapchain_present(swapchain->wined3d_swapchain, NULL, NULL, NULL, sync_interval, 0)))
++    if (SUCCEEDED(hr = wined3d_swapchain_present(swapchain->wined3d_swapchain, NULL, NULL,
++            target, sync_interval, 0)))
+         InterlockedIncrement(&swapchain->present_count);
+     return hr;
+ }
+@@ -918,6 +931,60 @@
+     return E_NOTIMPL;
+ }
+ 
++/* IWineDXGICompositionSwapChain methods */
++
++static inline struct d3d11_swapchain *d3d11_swapchain_from_IWineDXGICompositionSwapChain(
++        IWineDXGICompositionSwapChain *iface)
++{
++    return CONTAINING_RECORD(iface, struct d3d11_swapchain, IWineDXGICompositionSwapChain_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE d3d11_composition_swapchain_QueryInterface(
++        IWineDXGICompositionSwapChain *iface, REFIID riid, void **object)
++{
++    struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IWineDXGICompositionSwapChain(iface);
++
++    return d3d11_swapchain_QueryInterface(&swapchain->IDXGISwapChain4_iface, riid, object);
++}
++
++static ULONG STDMETHODCALLTYPE d3d11_composition_swapchain_AddRef(IWineDXGICompositionSwapChain *iface)
++{
++    struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IWineDXGICompositionSwapChain(iface);
++
++    return d3d11_swapchain_AddRef(&swapchain->IDXGISwapChain4_iface);
++}
++
++static ULONG STDMETHODCALLTYPE d3d11_composition_swapchain_Release(IWineDXGICompositionSwapChain *iface)
++{
++    struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IWineDXGICompositionSwapChain(iface);
++
++    return d3d11_swapchain_Release(&swapchain->IDXGISwapChain4_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE d3d11_composition_swapchain_set_target_window(
++        IWineDXGICompositionSwapChain *iface, HWND window)
++{
++    struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IWineDXGICompositionSwapChain(iface);
++
++    TRACE("iface %p, window %p.\n", iface, window);
++
++    if (window && !IsWindow(window))
++        return E_INVALIDARG;
++
++    /* The next present shows the frame there. */
++    InterlockedExchangePointer((void **)&swapchain->composition_target, window);
++
++    return S_OK;
++}
++
++static const struct IWineDXGICompositionSwapChainVtbl d3d11_composition_swapchain_vtbl =
++{
++    d3d11_composition_swapchain_QueryInterface,
++    d3d11_composition_swapchain_AddRef,
++    d3d11_composition_swapchain_Release,
++    d3d11_composition_swapchain_set_target_window,
++};
++
+ static const struct IDXGISwapChain4Vtbl d3d11_swapchain_vtbl =
+ {
+     /* IUnknown methods */
+@@ -1043,6 +1110,19 @@
+     return hr;
+ }
+ 
++BOOL d3d11_swapchain_set_composition_window(IDXGISwapChain1 *iface, HWND window)
++{
++    struct d3d11_swapchain *swapchain;
++
++    if (iface->lpVtbl != (const IDXGISwapChain1Vtbl *)&d3d11_swapchain_vtbl)
++        return FALSE;
++
++    swapchain = d3d11_swapchain_from_IDXGISwapChain4((IDXGISwapChain4 *)iface);
++    swapchain->IWineDXGICompositionSwapChain_iface.lpVtbl = &d3d11_composition_swapchain_vtbl;
++    swapchain->composition_window = window;
++    return TRUE;
++}
++
+ HRESULT d3d11_swapchain_init(struct d3d11_swapchain *swapchain, struct dxgi_device *device,
+         struct wined3d_swapchain_desc *desc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc)
+ {
+--- a/dlls/dxgi/output.c
++++ b/dlls/dxgi/output.c
+@@ -363,14 +363,28 @@
+ 
+ static HRESULT STDMETHODCALLTYPE dxgi_output_WaitForVBlank(IDXGIOutput6 *iface)
+ {
+-    static BOOL once = FALSE;
++    struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
++    struct wined3d_display_mode mode;
++    LARGE_INTEGER now, frequency;
++    unsigned int refresh_rate = 60;
++    ULONGLONG period, left;
+ 
+-    if (!once++)
+-        FIXME("iface %p stub!\n", iface);
+-    else
+-        TRACE("iface %p stub!\n", iface);
++    TRACE("iface %p.\n", iface);
+ 
+-    return E_NOTIMPL;
++    wined3d_mutex_lock();
++    if (SUCCEEDED(wined3d_output_get_display_mode(output->wined3d_output, &mode, NULL)) && mode.refresh_rate)
++        refresh_rate = mode.refresh_rate;
++    wined3d_mutex_unlock();
++
++    /* There is no vertical blank to wait for: return at the start of the
++     * next refresh period of the display mode. */
++    QueryPerformanceFrequency(&frequency);
++    QueryPerformanceCounter(&now);
++    period = frequency.QuadPart / refresh_rate;
++    left = period - now.QuadPart % period;
++    Sleep((left * 1000 + frequency.QuadPart - 1) / frequency.QuadPart);
++
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE dxgi_output_TakeOwnership(IDXGIOutput6 *iface, IUnknown *device, BOOL exclusive)
+--- a/dlls/dcomp/Makefile.in
++++ b/dlls/dcomp/Makefile.in
+@@ -2,5 +2,7 @@
+ 
+ VER_PRODUCTVERSION = 10,0,14393,0
+ 
++IMPORTS   = uuid
++
+ SOURCES = \
+ 	device.c
+--- a/dlls/dcomp/device.c
++++ b/dlls/dcomp/device.c
+@@ -16,22 +16,665 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ #include <stdarg.h>
++#include <stdlib.h>
+ 
++#define COBJMACROS
+ #include "windef.h"
+ #include "winbase.h"
+ #include "objidl.h"
+ #include "dxgi.h"
++#include "initguid.h"
++#include "dcomp.h"
++struct wined3d_resource;
++struct wined3d_texture;
++#include "wine/winedxgi.h"
++#include "wine/list.h"
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
+ 
+-HRESULT WINAPI DCompositionCreateDevice(IDXGIDevice *dxgi_device, REFIID iid, void **device)
++/* A device made on a Wine dxgi device shows what a target's visuals hold in
++ * the target's window: a swapchain made with CreateSwapChainForComposition()
++ * presents its frames there. Transforms, clips, effects and surfaces are not
++ * drawn. */
++
++struct composition_device
++{
++    IDCompositionDevice IDCompositionDevice_iface;
++    LONG refcount;
++    CRITICAL_SECTION cs;
++    struct list targets;
++};
++
++struct composition_visual
++{
++    IDCompositionVisual IDCompositionVisual_iface;
++    LONG refcount;
++    IUnknown *content;
++    struct list children;  /* struct composition_child */
++};
++
++struct composition_child
++{
++    struct list entry;
++    struct composition_visual *visual;
++};
++
++struct composition_target
++{
++    IDCompositionTarget IDCompositionTarget_iface;
++    LONG refcount;
++    struct list entry;
++    struct composition_device *device;
++    HWND window;
++    struct composition_visual *root;
++    IWineDXGICompositionSwapChain *shown;
++};
++
++static const IDCompositionVisualVtbl composition_visual_vtbl;
++
++static struct composition_visual *unsafe_impl_from_IDCompositionVisual(IDCompositionVisual *iface)
+ {
+-    FIXME("%p, %s, %p.\n", dxgi_device, debugstr_guid(iid), device);
++    if (!iface || iface->lpVtbl != &composition_visual_vtbl)
++        return NULL;
++    return CONTAINING_RECORD(iface, struct composition_visual, IDCompositionVisual_iface);
++}
++
++/* IDCompositionVisual */
+ 
++static inline struct composition_visual *impl_from_IDCompositionVisual(IDCompositionVisual *iface)
++{
++    return CONTAINING_RECORD(iface, struct composition_visual, IDCompositionVisual_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE visual_QueryInterface(IDCompositionVisual *iface, REFIID iid, void **out)
++{
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualGUID(iid, &IID_IDCompositionVisual) || IsEqualGUID(iid, &IID_IUnknown))
++    {
++        IDCompositionVisual_AddRef(iface);
++        *out = iface;
++        return S_OK;
++    }
++
++    WARN("%s not implemented.\n", debugstr_guid(iid));
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE visual_AddRef(IDCompositionVisual *iface)
++{
++    struct composition_visual *visual = impl_from_IDCompositionVisual(iface);
++    ULONG refcount = InterlockedIncrement(&visual->refcount);
++
++    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
++    return refcount;
++}
++
++static ULONG STDMETHODCALLTYPE visual_Release(IDCompositionVisual *iface)
++{
++    struct composition_visual *visual = impl_from_IDCompositionVisual(iface);
++    ULONG refcount = InterlockedDecrement(&visual->refcount);
++    struct composition_child *child, *next;
++
++    TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
++
++    if (!refcount)
++    {
++        LIST_FOR_EACH_ENTRY_SAFE(child, next, &visual->children, struct composition_child, entry)
++        {
++            IDCompositionVisual_Release(&child->visual->IDCompositionVisual_iface);
++            free(child);
++        }
++        if (visual->content)
++            IUnknown_Release(visual->content);
++        free(visual);
++    }
++    return refcount;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_SetOffsetXAnimation(IDCompositionVisual *iface, IDCompositionAnimation *animation)
++{
++    FIXME("iface %p, animation %p, not drawn.\n", iface, animation);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_SetOffsetX(IDCompositionVisual *iface, float offset_x)
++{
++    if (offset_x) FIXME("iface %p, offset_x %.8e, not drawn.\n", iface, offset_x);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_SetOffsetYAnimation(IDCompositionVisual *iface, IDCompositionAnimation *animation)
++{
++    FIXME("iface %p, animation %p, not drawn.\n", iface, animation);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_SetOffsetY(IDCompositionVisual *iface, float offset_y)
++{
++    if (offset_y) FIXME("iface %p, offset_y %.8e, not drawn.\n", iface, offset_y);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_SetTransformObject(IDCompositionVisual *iface, IDCompositionTransform *transform)
++{
++    FIXME("iface %p, transform %p, not drawn.\n", iface, transform);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_SetTransform(IDCompositionVisual *iface, const D2D_MATRIX_3X2_F *matrix)
++{
++    FIXME("iface %p, matrix %p, not drawn.\n", iface, matrix);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_SetTransformParent(IDCompositionVisual *iface, IDCompositionVisual *visual)
++{
++    FIXME("iface %p, visual %p, not drawn.\n", iface, visual);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_SetEffect(IDCompositionVisual *iface, IDCompositionEffect *effect)
++{
++    FIXME("iface %p, effect %p, not drawn.\n", iface, effect);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_SetBitmapInterpolationMode(IDCompositionVisual *iface,
++        enum DCOMPOSITION_BITMAP_INTERPOLATION_MODE mode)
++{
++    TRACE("iface %p, mode %#x.\n", iface, mode);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_SetBorderMode(IDCompositionVisual *iface, enum DCOMPOSITION_BORDER_MODE mode)
++{
++    TRACE("iface %p, mode %#x.\n", iface, mode);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_SetClipObject(IDCompositionVisual *iface, IDCompositionClip *clip)
++{
++    FIXME("iface %p, clip %p, not drawn.\n", iface, clip);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_SetClip(IDCompositionVisual *iface, const D2D_RECT_F *rect)
++{
++    FIXME("iface %p, rect %p, not drawn.\n", iface, rect);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_SetContent(IDCompositionVisual *iface, IUnknown *content)
++{
++    struct composition_visual *visual = impl_from_IDCompositionVisual(iface);
++    IUnknown *old;
++
++    TRACE("iface %p, content %p.\n", iface, content);
++
++    if (content)
++        IUnknown_AddRef(content);
++    if ((old = InterlockedExchangePointer((void **)&visual->content, content)))
++        IUnknown_Release(old);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_AddVisual(IDCompositionVisual *iface, IDCompositionVisual *child_iface,
++        BOOL insert_above, IDCompositionVisual *reference)
++{
++    struct composition_visual *visual = impl_from_IDCompositionVisual(iface);
++    struct composition_visual *child_visual = unsafe_impl_from_IDCompositionVisual(child_iface);
++    struct composition_child *child;
++
++    TRACE("iface %p, visual %p, insert_above %d, reference %p.\n", iface, child_iface, insert_above, reference);
++
++    if (!child_visual || child_visual == visual)
++        return E_INVALIDARG;
++    if (!(child = malloc(sizeof(*child))))
++        return E_OUTOFMEMORY;
++    IDCompositionVisual_AddRef(child_iface);
++    child->visual = child_visual;
++    list_add_tail(&visual->children, &child->entry);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_RemoveVisual(IDCompositionVisual *iface, IDCompositionVisual *child_iface)
++{
++    struct composition_visual *visual = impl_from_IDCompositionVisual(iface);
++    struct composition_child *child;
++
++    TRACE("iface %p, visual %p.\n", iface, child_iface);
++
++    LIST_FOR_EACH_ENTRY(child, &visual->children, struct composition_child, entry)
++    {
++        if (&child->visual->IDCompositionVisual_iface != child_iface)
++            continue;
++        list_remove(&child->entry);
++        IDCompositionVisual_Release(child_iface);
++        free(child);
++        return S_OK;
++    }
++    return E_INVALIDARG;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_RemoveAllVisuals(IDCompositionVisual *iface)
++{
++    struct composition_visual *visual = impl_from_IDCompositionVisual(iface);
++    struct composition_child *child, *next;
++
++    TRACE("iface %p.\n", iface);
++
++    LIST_FOR_EACH_ENTRY_SAFE(child, next, &visual->children, struct composition_child, entry)
++    {
++        list_remove(&child->entry);
++        IDCompositionVisual_Release(&child->visual->IDCompositionVisual_iface);
++        free(child);
++    }
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE visual_SetCompositeMode(IDCompositionVisual *iface,
++        enum DCOMPOSITION_COMPOSITE_MODE mode)
++{
++    TRACE("iface %p, mode %#x.\n", iface, mode);
++    return S_OK;
++}
++
++static const IDCompositionVisualVtbl composition_visual_vtbl =
++{
++    visual_QueryInterface,
++    visual_AddRef,
++    visual_Release,
++    visual_SetOffsetXAnimation,
++    visual_SetOffsetX,
++    visual_SetOffsetYAnimation,
++    visual_SetOffsetY,
++    visual_SetTransformObject,
++    visual_SetTransform,
++    visual_SetTransformParent,
++    visual_SetEffect,
++    visual_SetBitmapInterpolationMode,
++    visual_SetBorderMode,
++    visual_SetClipObject,
++    visual_SetClip,
++    visual_SetContent,
++    visual_AddVisual,
++    visual_RemoveVisual,
++    visual_RemoveAllVisuals,
++    visual_SetCompositeMode,
++};
++
++/* The first swapchain of ours in the tree of a visual, depth first. */
++static IWineDXGICompositionSwapChain *visual_find_swapchain(struct composition_visual *visual, unsigned int depth)
++{
++    IWineDXGICompositionSwapChain *swapchain;
++    struct composition_child *child;
++
++    if (!visual || depth > 64)
++        return NULL;
++    if (visual->content && SUCCEEDED(IUnknown_QueryInterface(visual->content,
++            &IID_IWineDXGICompositionSwapChain, (void **)&swapchain)))
++        return swapchain;
++    LIST_FOR_EACH_ENTRY(child, &visual->children, struct composition_child, entry)
++    {
++        if ((swapchain = visual_find_swapchain(child->visual, depth + 1)))
++            return swapchain;
++    }
++    return NULL;
++}
++
++/* IDCompositionTarget */
++
++static inline struct composition_target *impl_from_IDCompositionTarget(IDCompositionTarget *iface)
++{
++    return CONTAINING_RECORD(iface, struct composition_target, IDCompositionTarget_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE target_QueryInterface(IDCompositionTarget *iface, REFIID iid, void **out)
++{
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualGUID(iid, &IID_IDCompositionTarget) || IsEqualGUID(iid, &IID_IUnknown))
++    {
++        IDCompositionTarget_AddRef(iface);
++        *out = iface;
++        return S_OK;
++    }
++
++    WARN("%s not implemented.\n", debugstr_guid(iid));
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE target_AddRef(IDCompositionTarget *iface)
++{
++    struct composition_target *target = impl_from_IDCompositionTarget(iface);
++    ULONG refcount = InterlockedIncrement(&target->refcount);
++
++    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
++    return refcount;
++}
++
++static ULONG STDMETHODCALLTYPE target_Release(IDCompositionTarget *iface)
++{
++    struct composition_target *target = impl_from_IDCompositionTarget(iface);
++    ULONG refcount = InterlockedDecrement(&target->refcount);
++    struct composition_device *device = target->device;
++
++    TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
++
++    if (!refcount)
++    {
++        EnterCriticalSection(&device->cs);
++        list_remove(&target->entry);
++        if (target->shown)
++        {
++            target->shown->lpVtbl->set_target_window(target->shown, NULL);
++            target->shown->lpVtbl->Release(target->shown);
++        }
++        LeaveCriticalSection(&device->cs);
++        if (target->root)
++            IDCompositionVisual_Release(&target->root->IDCompositionVisual_iface);
++        free(target);
++        IDCompositionDevice_Release(&device->IDCompositionDevice_iface);
++    }
++    return refcount;
++}
++
++static HRESULT STDMETHODCALLTYPE target_SetRoot(IDCompositionTarget *iface, IDCompositionVisual *visual_iface)
++{
++    struct composition_target *target = impl_from_IDCompositionTarget(iface);
++    struct composition_visual *visual = unsafe_impl_from_IDCompositionVisual(visual_iface);
++
++    TRACE("iface %p, visual %p.\n", iface, visual_iface);
++
++    if (visual_iface && !visual)
++        return E_INVALIDARG;
++
++    EnterCriticalSection(&target->device->cs);
++    if (visual)
++        IDCompositionVisual_AddRef(visual_iface);
++    if (target->root)
++        IDCompositionVisual_Release(&target->root->IDCompositionVisual_iface);
++    target->root = visual;
++    LeaveCriticalSection(&target->device->cs);
++    return S_OK;
++}
++
++static const IDCompositionTargetVtbl composition_target_vtbl =
++{
++    target_QueryInterface,
++    target_AddRef,
++    target_Release,
++    target_SetRoot,
++};
++
++/* IDCompositionDevice */
++
++static inline struct composition_device *impl_from_IDCompositionDevice(IDCompositionDevice *iface)
++{
++    return CONTAINING_RECORD(iface, struct composition_device, IDCompositionDevice_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE device_QueryInterface(IDCompositionDevice *iface, REFIID iid, void **out)
++{
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualGUID(iid, &IID_IDCompositionDevice) || IsEqualGUID(iid, &IID_IUnknown))
++    {
++        IDCompositionDevice_AddRef(iface);
++        *out = iface;
++        return S_OK;
++    }
++
++    WARN("%s not implemented.\n", debugstr_guid(iid));
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE device_AddRef(IDCompositionDevice *iface)
++{
++    struct composition_device *device = impl_from_IDCompositionDevice(iface);
++    ULONG refcount = InterlockedIncrement(&device->refcount);
++
++    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
++    return refcount;
++}
++
++static ULONG STDMETHODCALLTYPE device_Release(IDCompositionDevice *iface)
++{
++    struct composition_device *device = impl_from_IDCompositionDevice(iface);
++    ULONG refcount = InterlockedDecrement(&device->refcount);
++
++    TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
++
++    if (!refcount)
++    {
++        device->cs.DebugInfo->Spare[0] = 0;
++        DeleteCriticalSection(&device->cs);
++        free(device);
++    }
++    return refcount;
++}
++
++static HRESULT STDMETHODCALLTYPE device_Commit(IDCompositionDevice *iface)
++{
++    struct composition_device *device = impl_from_IDCompositionDevice(iface);
++    IWineDXGICompositionSwapChain *swapchain;
++    struct composition_target *target;
++
++    TRACE("iface %p.\n", iface);
++
++    EnterCriticalSection(&device->cs);
++    LIST_FOR_EACH_ENTRY(target, &device->targets, struct composition_target, entry)
++    {
++        swapchain = visual_find_swapchain(target->root, 0);
++        if (target->shown && target->shown != swapchain)
++            target->shown->lpVtbl->set_target_window(target->shown, NULL);
++        if (swapchain)
++            swapchain->lpVtbl->set_target_window(swapchain, target->window);
++        if (target->shown)
++            target->shown->lpVtbl->Release(target->shown);
++        target->shown = swapchain;
++    }
++    LeaveCriticalSection(&device->cs);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE device_WaitForCommitCompletion(IDCompositionDevice *iface)
++{
++    TRACE("iface %p.\n", iface);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE device_GetFrameStatistics(IDCompositionDevice *iface,
++        DCOMPOSITION_FRAME_STATISTICS *statistics)
++{
++    FIXME("iface %p, statistics %p stub!\n", iface, statistics);
+     return E_NOTIMPL;
+ }
+ 
++static HRESULT STDMETHODCALLTYPE device_CreateTargetForHwnd(IDCompositionDevice *iface, HWND window,
++        BOOL topmost, IDCompositionTarget **out)
++{
++    struct composition_device *device = impl_from_IDCompositionDevice(iface);
++    struct composition_target *target, *other;
++
++    TRACE("iface %p, window %p, topmost %d, out %p.\n", iface, window, topmost, out);
++
++    if (!out)
++        return E_INVALIDARG;
++    *out = NULL;
++    if (!window)
++        return E_INVALIDARG;
++
++    if (!(target = calloc(1, sizeof(*target))))
++        return E_OUTOFMEMORY;
++    target->IDCompositionTarget_iface.lpVtbl = &composition_target_vtbl;
++    target->refcount = 1;
++    target->window = window;
++    target->device = device;
++
++    EnterCriticalSection(&device->cs);
++    LIST_FOR_EACH_ENTRY(other, &device->targets, struct composition_target, entry)
++    {
++        if (other->window == window)
++        {
++            LeaveCriticalSection(&device->cs);
++            free(target);
++            /* A window has one target at a time. */
++            return DCOMPOSITION_ERROR_WINDOW_ALREADY_COMPOSED;
++        }
++    }
++    list_add_tail(&device->targets, &target->entry);
++    LeaveCriticalSection(&device->cs);
++
++    IDCompositionDevice_AddRef(iface);
++    *out = &target->IDCompositionTarget_iface;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE device_CreateVisual(IDCompositionDevice *iface, IDCompositionVisual **out)
++{
++    struct composition_visual *visual;
++
++    TRACE("iface %p, out %p.\n", iface, out);
++
++    if (!out)
++        return E_INVALIDARG;
++    if (!(visual = calloc(1, sizeof(*visual))))
++    {
++        *out = NULL;
++        return E_OUTOFMEMORY;
++    }
++    visual->IDCompositionVisual_iface.lpVtbl = &composition_visual_vtbl;
++    visual->refcount = 1;
++    list_init(&visual->children);
++    *out = &visual->IDCompositionVisual_iface;
++    return S_OK;
++}
++
++#define DEVICE_STUB(name, args, ...) \
++static HRESULT STDMETHODCALLTYPE device_##name args \
++{ \
++    FIXME("iface %p stub!\n", iface); \
++    __VA_ARGS__; \
++    return E_NOTIMPL; \
++}
++
++DEVICE_STUB(CreateSurface, (IDCompositionDevice *iface, UINT width, UINT height, DXGI_FORMAT format,
++        DXGI_ALPHA_MODE alpha_mode, IDCompositionSurface **out), if (out) *out = NULL)
++DEVICE_STUB(CreateVirtualSurface, (IDCompositionDevice *iface, UINT width, UINT height, DXGI_FORMAT format,
++        DXGI_ALPHA_MODE alpha_mode, IDCompositionVirtualSurface **out), if (out) *out = NULL)
++DEVICE_STUB(CreateSurfaceFromHandle, (IDCompositionDevice *iface, HANDLE handle, IUnknown **out),
++        if (out) *out = NULL)
++DEVICE_STUB(CreateSurfaceFromHwnd, (IDCompositionDevice *iface, HWND window, IUnknown **out),
++        if (out) *out = NULL)
++DEVICE_STUB(CreateTranslateTransform, (IDCompositionDevice *iface, IDCompositionTranslateTransform **out),
++        if (out) *out = NULL)
++DEVICE_STUB(CreateScaleTransform, (IDCompositionDevice *iface, IDCompositionScaleTransform **out),
++        if (out) *out = NULL)
++DEVICE_STUB(CreateRotateTransform, (IDCompositionDevice *iface, IDCompositionRotateTransform **out),
++        if (out) *out = NULL)
++DEVICE_STUB(CreateSkewTransform, (IDCompositionDevice *iface, IDCompositionSkewTransform **out),
++        if (out) *out = NULL)
++DEVICE_STUB(CreateMatrixTransform, (IDCompositionDevice *iface, IDCompositionMatrixTransform **out),
++        if (out) *out = NULL)
++DEVICE_STUB(CreateTransformGroup, (IDCompositionDevice *iface, IDCompositionTransform **transforms,
++        UINT count, IDCompositionTransform **out), if (out) *out = NULL)
++DEVICE_STUB(CreateTranslateTransform3D, (IDCompositionDevice *iface, IDCompositionTranslateTransform3D **out),
++        if (out) *out = NULL)
++DEVICE_STUB(CreateScaleTransform3D, (IDCompositionDevice *iface, IDCompositionScaleTransform3D **out),
++        if (out) *out = NULL)
++DEVICE_STUB(CreateRotateTransform3D, (IDCompositionDevice *iface, IDCompositionRotateTransform3D **out),
++        if (out) *out = NULL)
++DEVICE_STUB(CreateMatrixTransform3D, (IDCompositionDevice *iface, IDCompositionMatrixTransform3D **out),
++        if (out) *out = NULL)
++DEVICE_STUB(CreateTransform3DGroup, (IDCompositionDevice *iface, IDCompositionTransform3D **transforms,
++        UINT count, IDCompositionTransform3D **out), if (out) *out = NULL)
++DEVICE_STUB(CreateEffectGroup, (IDCompositionDevice *iface, IDCompositionEffectGroup **out),
++        if (out) *out = NULL)
++DEVICE_STUB(CreateRectangleClip, (IDCompositionDevice *iface, IDCompositionRectangleClip **out),
++        if (out) *out = NULL)
++DEVICE_STUB(CreateAnimation, (IDCompositionDevice *iface, IDCompositionAnimation **out),
++        if (out) *out = NULL)
++
++static HRESULT STDMETHODCALLTYPE device_CheckDeviceState(IDCompositionDevice *iface, BOOL *valid)
++{
++    TRACE("iface %p, valid %p.\n", iface, valid);
++
++    if (!valid)
++        return E_INVALIDARG;
++    *valid = TRUE;
++    return S_OK;
++}
++
++static const IDCompositionDeviceVtbl composition_device_vtbl =
++{
++    device_QueryInterface,
++    device_AddRef,
++    device_Release,
++    device_Commit,
++    device_WaitForCommitCompletion,
++    device_GetFrameStatistics,
++    device_CreateTargetForHwnd,
++    device_CreateVisual,
++    device_CreateSurface,
++    device_CreateVirtualSurface,
++    device_CreateSurfaceFromHandle,
++    device_CreateSurfaceFromHwnd,
++    device_CreateTranslateTransform,
++    device_CreateScaleTransform,
++    device_CreateRotateTransform,
++    device_CreateSkewTransform,
++    device_CreateMatrixTransform,
++    device_CreateTransformGroup,
++    device_CreateTranslateTransform3D,
++    device_CreateScaleTransform3D,
++    device_CreateRotateTransform3D,
++    device_CreateMatrixTransform3D,
++    device_CreateTransform3DGroup,
++    device_CreateEffectGroup,
++    device_CreateRectangleClip,
++    device_CreateAnimation,
++    device_CheckDeviceState,
++};
++
++HRESULT WINAPI DCompositionCreateDevice(IDXGIDevice *dxgi_device, REFIID iid, void **out)
++{
++    struct composition_device *device;
++    IWineDXGIDevice *wine_device;
++    HRESULT hr;
++
++    TRACE("%p, %s, %p.\n", dxgi_device, debugstr_guid(iid), out);
++
++    if (!out)
++        return E_INVALIDARG;
++    *out = NULL;
++
++    /* Only a swapchain of Wine's dxgi can show its frames in a target window. */
++    if (!dxgi_device || FAILED(IDXGIDevice_QueryInterface(dxgi_device, &IID_IWineDXGIDevice, (void **)&wine_device)))
++    {
++        FIXME("%p, %s, %p: not a Wine dxgi device.\n", dxgi_device, debugstr_guid(iid), out);
++        return E_NOTIMPL;
++    }
++    IWineDXGIDevice_Release(wine_device);
++
++    if (!(device = calloc(1, sizeof(*device))))
++        return E_OUTOFMEMORY;
++    device->IDCompositionDevice_iface.lpVtbl = &composition_device_vtbl;
++    device->refcount = 1;
++    InitializeCriticalSectionEx(&device->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
++    device->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": composition_device.cs");
++    list_init(&device->targets);
++
++    hr = IDCompositionDevice_QueryInterface(&device->IDCompositionDevice_iface, iid, out);
++    IDCompositionDevice_Release(&device->IDCompositionDevice_iface);
++    return hr;
++}
++
+ HRESULT WINAPI DCompositionCreateDevice2(IUnknown *rendering_device, REFIID iid, void **device)
+ {
+     FIXME("%p, %s, %p.\n", rendering_device, debugstr_guid(iid), device);

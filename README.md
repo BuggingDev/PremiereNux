@@ -45,7 +45,7 @@ The launcher now also makes the white menu bar dark.*
   ([details](docs/system-changes.md#network-use)).
 - **No telemetry.** PremiereNux's scripts send nothing and look for no updates. Premiere and Adobe's components connect
   to Adobe as they do on Windows ([details](docs/system-changes.md#network-use)).
-- **Seven compiled files**, six patched Wine files in [wine-speed/](wine-speed/) and the JSON shim in
+- **Nine compiled files**, eight patched Wine files in [wine-speed/](wine-speed/) and the JSON shim in
   [winrt-json/](winrt-json/), pinned by SHA-256. [tools/verify-binaries.sh](tools/verify-binaries.sh) builds them
   again from source to compare the bytes, which needs
   [the same compilers](docs/system-changes.md#compiled-files-in-the-repository).
@@ -254,7 +254,7 @@ files together, and run one of these:
 | `--no-dzn` | no dzn and Mesa OpenGL (the default when `/dev/dxg` is missing) |
 | `--build-shim` | build the JSON shim from `winrt-json/` (needs MinGW-w64) |
 | `--build-wine-speed` | build the files of `wine-speed/` from Wine's source in place of the shipped ones |
-| `--stock-wine` | keep, or put back, the runner's own `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so`, `winex11.so`, font cache and `user32.dll` |
+| `--stock-wine` | keep, or put back, the runner's own `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so`, `winex11.so`, `dxgi.dll`, `dcomp.dll`, font cache and `user32.dll` |
 | `--force` | redo parts that look finished |
 | `--dry-run` | show the plan and change nothing |
 
@@ -333,6 +333,22 @@ An installer (EXE or MSI) works in a copy of the configured prefix, using copy-o
 prefixes only after setup succeeds and finds new or updated plug-ins or extensions (MediaCore, CEP, UXP or VST3). The
 previous prefix stays in `plugin-backups` next to the live prefix. Restoring it swaps **the entire prefix**, including
 later changes. Check the Effects panel after restarting Premiere to verify compatibility.
+
+**Mister Horse products (Premiere Composer and others).** Mister Horse installs them with its own app, Mister Horse
+Product Manager. Install its setup like a plug-in, then start the app from your menu and sign in:
+
+```sh
+"$plugins" MisterHorseProductManagerSetup_3.8.1.msi
+~/.local/share/premierenux/scripts/run_app.sh misterhorse
+```
+
+The installer takes a setup that adds a known companion app (a program that installs plug-ins,
+[scripts/companion_apps.py](scripts/companion_apps.py)) even when it adds no plug-in itself, and gives the app a menu
+entry. *Log in with browser* opens your browser; after you sign in, it hands a `misterhorsepm://` link back, which the
+menu entry passes to the app. Then the app installs what you choose into the prefix, as on Windows (*Window >
+Extensions > Premiere Composer* after a restart of Premiere). The app draws with Direct2D through DirectComposition,
+which DXVK does not have: it alone runs on Wine's own Direct3D with `dxgi.dll` and `dcomp.dll` of `wine-speed/`. It
+needs the network, Premiere does not.
 
 **Plug-ins and extensions** can stay on the mounted Windows disk:
 
@@ -435,8 +451,9 @@ The parts that do it:
 
 - `wine-speed/` replaces three files of the Wine runner for this: `gdiplus.dll` (faster drawing, and a thread that
   hands what was drawn to the screen every 1 ms with the launcher), and `winmm.dll` with `winepulse.so` (an even sound
-  clock); the installer changes a fourth, `win32u.so`, to keep 64 fonts in place of 10 (`scripts/font_cache.py`). Three
-  more files of `wine-speed/` do other work: `winewayland.so` takes drops on Wine's Wayland driver and has the
+  clock); the installer changes a fourth, `win32u.so`, to keep 64 fonts in place of 10 (`scripts/font_cache.py`). Five
+  more files of `wine-speed/` do other work: `dxgi.dll` and `dcomp.dll` give Wine's own Direct3D what Mister Horse
+  Product Manager draws through (DirectComposition), `winewayland.so` takes drops on Wine's Wayland driver and has the
   compositor draw the window frames, `winex11.so` gives Wine's X11 driver OpenGL window formats with alpha (BCC Title
   Studio's Composite view needs one), and `comdlg32.dll` opens *Import* large, takes a selection of many files at once,
   has buttons for your folders and a path box, opens where you chose a file the last time, makes editing copies of

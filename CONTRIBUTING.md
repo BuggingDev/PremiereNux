@@ -67,7 +67,7 @@ A pull request opens with a checklist of these points (`.github/pull_request_tem
 
 ## Changing a prebuilt file
 
-The repository holds seven compiled files (`wine-speed/*.dll`, `wine-speed/*.so`, `winrt-json/premierenux_json.dll`);
+The repository holds nine compiled files (`wine-speed/*.dll`, `wine-speed/*.so`, `winrt-json/premierenux_json.dll`);
 nothing else in it may be binary except the screenshots, and `tools/verify-binaries.sh` fails on any other.
 
 1. Change the patch or the source, and build: `wine-speed/build.sh` (with `WORK=DIR` to keep Wine's source) or

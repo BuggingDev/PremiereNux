@@ -4,8 +4,10 @@
 
 A CEP extension (.zxp), a UXP plug-in (.ccx), a VST3 plug-in (.vst3 file or bundle folder) and a MediaCore plug-in
 (.prm, .aex) go in place: only what one replaces goes to a backup in plugin-backups. An installer (.exe, .msi) runs in
-an offline copy of the prefix, which takes the place of the prefix when it added or updated plug-ins or extensions;
-the old prefix is the backup. A ZIP, RAR or 7z archive gives one of these. --restore BACKUP undoes an install or a
+an offline copy of the prefix, which takes the place of the prefix when it added or updated plug-ins or extensions, or
+a companion app (companion_apps.py: a program that installs plug-ins, such as Mister Horse Product Manager, which then
+gets a menu entry); the old prefix is the backup. Before it runs, the copy gets the registry values by which
+installers find Premiere. A ZIP, RAR or 7z archive gives one of these. --restore BACKUP undoes an install or a
 removal (a second --restore undoes that)."""
 import argparse
 import ctypes
@@ -22,6 +24,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import companion_apps as ca  # noqa: E402
 import premiere_extensions as pe  # noqa: E402
 
 MEDIA = Path("drive_c/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore")
@@ -190,7 +193,7 @@ def inventory(prefix):
     return result
 
 
-def run_setup(installer, stage, runner, interactive):
+def run_setup(installer, stage, runner, interactive, reg):
     with installer.open("rb") as f:
         inno = b"Inno Setup Setup Data" in f.read(4 * 1024 * 1024)
     msi = installer.suffix.lower() == ".msi"
@@ -206,7 +209,7 @@ def run_setup(installer, stage, runner, interactive):
            "--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc", "--ro-bind", "/sys", "/sys",
            "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run",
            "--dir", guest, "--bind", stage, "/prefix", "--ro-bind", runner, "/runner",
-           "--ro-bind", installer, "/kit/" + name, "--chdir", "/kit",
+           "--ro-bind", installer, "/kit/" + name, "--ro-bind", reg, "/kit/premierenux.reg", "--chdir", "/kit",
            "--setenv", "HOME", guest, "--setenv", "USER", os.environ["USER"],
            "--setenv", "LANG", "en_US.UTF-8", "--setenv", "WINEPREFIX", "/prefix",
            "--setenv", "WINEDEBUG", "-all", "--setenv", "WINEDLLOVERRIDES", "winemenubuilder.exe=d",
@@ -242,6 +245,7 @@ def run_setup(installer, stage, runner, interactive):
             done
             [ -s /tmp/ready ] || exit 1
         fi
+        wine regedit /S 'Z:\\kit\\premierenux.reg'
         wine "$@"
         timeout 60 wineserver -w
     """
@@ -258,6 +262,14 @@ def exchange(src, dst):
         raise OSError(err, os.strerror(err))
 
 
+def app_state(prefix):
+    result = {}
+    for app in ca.found(prefix):
+        st = app.program(prefix).stat()
+        result[app.ident] = (st.st_size, st.st_mtime_ns)
+    return result
+
+
 def install(package, prefix, runner, interactive):
     if pe.vst3_bundle(package).suffix.lower() in PACKAGES | MODULES:
         return pe.install(pe.Prefix(prefix, os.environ.get("PP_DIR")), package, prefix.parent / "plugin-backups")
@@ -265,24 +277,40 @@ def install(package, prefix, runner, interactive):
         if package.suffix.lower() != ".msi" and f.read(2) != b"MZ":
             raise ValueError("Expected a Windows executable or plug-in")
     before = inventory(prefix)
+    apps_before = app_state(prefix)
     backups = prefix.parent / "plugin-backups"
     backups.mkdir(mode=0o700, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=backups))
     try:
         sp.run(["cp", "-a", "--reflink=auto", str(prefix) + "/.", stage], check=True)
-        run_setup(package, stage, runner, interactive)
+        reg = stage.with_name(stage.name + ".reg")
+        reg.write_bytes(b"\xff\xfe" + ca.registry(os.environ.get("PP_DIR", "")).encode("utf-16-le"))
+        try:
+            run_setup(package, stage, runner, interactive, reg)
+        finally:
+            reg.unlink()
         after = inventory(stage)
+        apps = [a for a in ca.found(stage) if app_state(stage)[a.ident] != apps_before.get(a.ident)]
         modules = MEDIA.parts
         if any(key.parts[:len(modules)] == modules for key in before.keys() - after.keys()):
             raise ValueError("Setup removed existing plug-ins. Original prefix retained")
         changed = sum(before.get(key) != value for key, value in after.items())
-        if not changed:
+        if not changed and not apps:
             raise ValueError("No new or updated plug-ins or extensions found. Original prefix retained")
     except BaseException:
         shutil.rmtree(stage)
         raise
     exchange(stage, prefix)
-    return f"Installed or updated {changed} plug-in files. Backup\n{stage}"
+    lines = []
+    if changed:
+        lines.append(f"Installed or updated {changed} plug-in files.")
+    if apps:
+        scripts = Path(__file__).resolve().parent
+        apps_dir = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "applications"
+        ca.entries(prefix, scripts, apps_dir)
+        for app in apps:
+            lines.append(f"Installed {app.name}: start it from the menu, or with {scripts}/run_app.sh {app.ident}.")
+    return "\n".join(lines) + f" Backup\n{stage}"
 
 
 def main(args):
@@ -347,7 +375,8 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("source", nargs="?", help="a .zxp, .ccx, .vst3, .prm, .aex, .exe, .msi, .zip, .rar or .7z")
+    parser.add_argument("source", nargs="?", help="a .zxp, .ccx, .vst3, .prm, .aex, .exe, .msi, .zip, .rar or .7z "
+                        "(an .exe or .msi may also be the setup of a companion app, see companion_apps.py)")
     parser.add_argument("--member", help="exact package path inside an archive")
     parser.add_argument("--inspect", action="store_true", help="print the selected filename without installing")
     parser.add_argument("--interactive", action="store_true", help="show Inno Setup or MSI instead of quiet setup")

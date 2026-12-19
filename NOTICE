@@ -9,14 +9,15 @@ Wine (https://www.winehq.org), LGPL-2.1-or-later:
   winrt-json/premierenux_json.c (and the DLL built from it) is derived from dlls/windows.web/json_object.c.
   Copyright (C) 2024 Mohamad Al-Jaf, Copyright (C) 2026 Olivia Ryan (and the Wine project).
   The source is in winrt-json/, build.sh rebuilds the DLL (LICENSE-LGPL-2.1.txt).
-  wine-speed/gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so and winex11.so are Wine 11.17's
-  dlls/gdiplus, dlls/winmm, dlls/comdlg32, dlls/winepulse.drv, dlls/winewayland.drv and dlls/winex11.drv (Copyright (C)
+  wine-speed/gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll and dcomp.dll
+  are Wine 11.17's dlls/gdiplus, dlls/winmm, dlls/comdlg32, dlls/winepulse.drv, dlls/winewayland.drv,
+  dlls/winex11.drv, dlls/dxgi and dlls/dcomp (Copyright (C)
   the Wine project) with wine-staging's patches in wine-speed/staging/ (by Dmitry Timoshkov, Sebastian Lackner, Michael
   Müller, Mohamad Al-Jaf and Alistair Leslie-Hughes) and the patches of wine-speed/ (gdiplus-fast, gdiplus-text,
   gdiplus-flush, gdiplus-draw, winmm-clock, winepulse-clock, winewayland-dnd, winewayland-frame, comdlg32-state,
-  comdlg32-import and winex11-alpha);
+  comdlg32-import, winex11-alpha and dxgi-composition);
   wine-speed/check/gdipcheck.c copies parts of gdiplus. The source is the Wine 11.17 tarball that wine-speed/build.sh
-  downloads (checked by SHA-256) and the patches in wine-speed/; build.sh rebuilds the six files
+  downloads (checked by SHA-256) and the patches in wine-speed/; build.sh rebuilds the eight files
   (LICENSE-LGPL-2.1.txt).
 
 Downloaded at install time (checked by SHA-256, not part of this repository):

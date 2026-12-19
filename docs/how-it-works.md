@@ -21,7 +21,7 @@ What the installer puts in place, what the launcher does at each start of Premie
 | Step | Why |
 |---|---|
 | Wine TkG staging 11.17, DXVK 3.0.1, vkd3d-proton 3.0.1 (nvidia-libs 1.0.2 only with `--cuda`) | the NuxFX stack (it was tested with Wine 11.12; 11.17 is needed for Premiere Pro 2026: Wine 11.12's gdiplus replaces the family name of a private font by its full name, so 2026 stops with "FontFamilyNotFound Font: Adobe Clean"); every download is pinned by SHA-256 |
-| `wine-speed/`: Wine's `gdiplus.dll` with three speed patches, Wine keeping 64 unused fonts in place of 10 (`win32u.so`), and Wine's `winmm.dll` and `winepulse.so` with an even sound clock; that `gdiplus.dll` also hands what was drawn to the screen every 2 ms; Wine's Wayland driver (`winewayland.so`) with drag and drop; Wine's X11 driver (`winex11.so`) with OpenGL window formats with alpha; Wine's `comdlg32.dll`, whose file dialog draws the controls that a program adds anew when the program enables or disables them; Wine's `user32.dll` with one instruction changed by `scripts/window_text.py` | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, text is measured and drawn 4 to 10 times faster, and images 2 to 20 times. The clock of the sound that Premiere plays (MME) moves on in steps of 1 ms in place of 10 ms steps that came 5 to 16 ms apart, its buffers go to the sound server at once and come back as soon as they have played, so Premiere's sound needs 20 ms of latency in place of 30, and Wine's sound threads get the priority they ask for. A frame that a display thread draws reaches the screen about 1.5 ms later, where it could wait 50 ms or never show (see [Speed and latency](performance.md)). Wine 11.17's Wayland driver takes no drops; the one of `wine-speed/` does (see [Drag and drop](#drag-and-drop)). The *Import Folder* button of Premiere's *Import* dialog went on looking enabled while Premiere had disabled it (see [Eyedroppers and Windows' dialogs](#eyedroppers-and-windows-dialogs)). Sapphire's Preset Browser hands its choice back to Premiere (see [Sapphire and Continuum](#sapphire-and-continuum)). BCC Title Studio's Composite view finds the OpenGL format that it asks for (same section). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
+| `wine-speed/`: Wine's `gdiplus.dll` with three speed patches, Wine keeping 64 unused fonts in place of 10 (`win32u.so`), and Wine's `winmm.dll` and `winepulse.so` with an even sound clock; that `gdiplus.dll` also hands what was drawn to the screen every 2 ms; Wine's Wayland driver (`winewayland.so`) with drag and drop; Wine's X11 driver (`winex11.so`) with OpenGL window formats with alpha; Wine's `dxgi.dll` and `dcomp.dll` with composition swapchains and DirectComposition; Wine's `comdlg32.dll`, whose file dialog draws the controls that a program adds anew when the program enables or disables them; Wine's `user32.dll` with one instruction changed by `scripts/window_text.py` | Premiere draws its interface through gdiplus on the thread that also takes the input: with these that thread works two thirds less during playback and three quarters less while scrubbing or zooming, the window answers sooner, text is measured and drawn 4 to 10 times faster, and images 2 to 20 times. The clock of the sound that Premiere plays (MME) moves on in steps of 1 ms in place of 10 ms steps that came 5 to 16 ms apart, its buffers go to the sound server at once and come back as soon as they have played, so Premiere's sound needs 20 ms of latency in place of 30, and Wine's sound threads get the priority they ask for. A frame that a display thread draws reaches the screen about 1.5 ms later, where it could wait 50 ms or never show (see [Speed and latency](performance.md)). Wine 11.17's Wayland driver takes no drops; the one of `wine-speed/` does (see [Drag and drop](#drag-and-drop)). The *Import Folder* button of Premiere's *Import* dialog went on looking enabled while Premiere had disabled it (see [Eyedroppers and Windows' dialogs](#eyedroppers-and-windows-dialogs)). Sapphire's Preset Browser hands its choice back to Premiere (see [Sapphire and Continuum](#sapphire-and-continuum)). BCC Title Studio's Composite view finds the OpenGL format that it asks for (same section). Mister Horse Product Manager draws its window (see [Companion apps](#companion-apps)). Only files known by SHA-256 change, the runner's own stay in `backups/runner-stock`, and `--stock-wine` puts them back |
 | The `ntsync` module, loaded now and at each boot (`/etc/modules-load.d/premierenux-ntsync.conf`), when the kernel has it and does not load it | Wine waits on events, mutexes and semaphores in the kernel through `/dev/ntsync`; without it each wait is a round trip to the wineserver (see [Waiting and scheduling](performance.md#waiting-and-scheduling)) |
 | A nice limit of -11 for the user (`/etc/security/limits.d/99-premierenux.conf`, from the next login), when the user may set no nice value below 0 | Wine gives a thread the nice value of its Windows priority only when it may lower nice values: then Premiere's playback and audio threads come before its background work (see [Waiting and scheduling](performance.md#waiting-and-scheduling)) |
 | On hosts that reach the GPU through Direct3D 12 (`/dev/dxg`): Mesa 25.2.8 dzn and OpenGL driver | prebuilt by NuxFX (Vulkan on Direct3D 12), with its patch 28 that Object Mask needs (the DirectML kernel of the tool crashed the Direct3D 12 driver of an NVIDIA GPU); a package of another build is replaced. Other hosts use their own Vulkan and OpenGL and skip this (`--no-dzn`) |
@@ -266,6 +266,35 @@ Not solved:
   starts that scope with `OOMPolicy=continue` ([performance](performance.md#premiere-first-cpu-disk-and-memory)): in a
   test scope capped at 12 GB the OOM killer ended `Particle Illusion.exe` at 6 GB, the plug-in reported "Particle
   Illusion exited unexpectedly", and Premiere went on playing. The window itself still does not work.
+
+### Companion apps
+
+Some plug-ins come with a Windows program that installs them: Mister Horse Product Manager downloads Premiere Composer
+and the other Mister Horse products and copies them into the prefix (its CEP panel, its MediaCore importer). Its setup
+adds no plug-in, so `install_plugin.sh` takes it as a companion app ([scripts/companion_apps.py](../scripts/companion_apps.py)):
+it keeps the new prefix and writes a menu entry that starts the app with `scripts/run_app.sh`.
+
+- **Its window.** The app is built with JUCE 8, which draws with Direct2D into a swapchain made by
+  `CreateSwapChainForComposition` and shows it through a DirectComposition target for its window. DXVK has no
+  composition swapchains, and Wine 11.17 neither them nor DirectComposition: the window stayed white. `dxgi.dll` and
+  `dcomp.dll` of `wine-speed/` (`dxgi-composition.patch`) give Wine's own Direct3D both: the swapchain is made on a
+  hidden window and presents into the target's window once the app commits its visual tree. The registry gives the
+  app (and its issue reporter) Wine's `dxgi`, `d3d11` and `d3d10core` (`AppDefaults`); every other program keeps DXVK.
+  Two more things kept JUCE from drawing on Wine's dxgi: `IDXGIFactory::IsCurrent` never returned TRUE, so it made a
+  new factory before each window, and `WaitForVBlank` returned `E_NOTIMPL`, so the repaints it times by it never
+  came.
+- **Sign-in.** *Log in with browser* opens the browser at Mister Horse's sign-in page, which ends with a
+  `misterhorsepm://oauth2redirect?code=...` link. The app registers that scheme in Wine's registry; the menu entry
+  registers it for the desktop (`x-scheme-handler/misterhorsepm`), so the browser hands the link to `run_app.sh`, whose
+  second start of the app passes it to the running one.
+- **Where it installs.** It finds Premiere by `HKLM\SOFTWARE\Adobe\Premiere Pro\<version>` (`PluginInstallPath`)
+  and puts its MediaCore plug-in in `Common\Plug-ins\7.0\MediaCore\MisterHorse`. Premiere's Windows setup leaves
+  these values; a prefix made from copied files had none, so the installer writes them (`InstallPath`,
+  `PluginInstallPath`, `CommonPluginInstallPath`, and `Plug-InsDir` under `CurrentVersion`), and each plug-in setup
+  finds them in its copy of the prefix too.
+- A product that comes as a UXP plug-in goes through Adobe's Unified Plugin Installer Agent, which is part of the
+  Creative Cloud app and not in the prefix; such a product does not install from the app. Install its `.ccx` with
+  `install_plugin.sh` instead.
 
 ## Menu entries and project files
 

@@ -3,13 +3,13 @@
 # Copyright (C) 2026 PremiereNux contributors
 #
 # Checks the prebuilt files of this repository, the only compiled code in it:
-#   wine-speed/gdiplus.dll winmm.dll comdlg32.dll winepulse.so winewayland.so winex11.so
+#   wine-speed/gdiplus.dll winmm.dll comdlg32.dll winepulse.so winewayland.so winex11.so dxgi.dll dcomp.dll
 #                                                                                built by wine-speed/build.sh
 #   winrt-json/premierenux_json.dll                                              built by winrt-json/build.sh
 # 1. Each file must have the SHA-256 that install.sh pins for it. install.sh uses a shipped file only when it has that
 #    hash; otherwise the runner keeps its own file, or the shim is built from source.
-# 2. git must hold no other binary file than these seven and the PNG screenshots in docs/.
-# 3. Unless --no-build: wine-speed/build.sh builds the six Wine files again from the Wine 11.17 source (downloaded
+# 2. git must hold no other binary file than these nine and the PNG screenshots in docs/.
+# 3. Unless --no-build: wine-speed/build.sh builds the eight Wine files again from the Wine 11.17 source (downloaded
 #    from dl.winehq.org, checked by SHA-256) and the patches in wine-speed/, and each one is compared byte for byte
 #    with the shipped file. The shim is built again too when the MinGW-w64 cross compiler is installed.
 #
@@ -45,7 +45,7 @@ done
 # name in the repository, variable of install.sh that pins it
 FILES="wine-speed/gdiplus.dll:GDIPLUS_SHA wine-speed/winmm.dll:WINMM_SHA wine-speed/comdlg32.dll:COMDLG32_SHA
 wine-speed/winepulse.so:WINEPULSE_SHA wine-speed/winewayland.so:WINEWAYLAND_SHA wine-speed/winex11.so:WINEX11_SHA
-winrt-json/premierenux_json.dll:SHIM_SHA"
+wine-speed/dxgi.dll:DXGI_SHA wine-speed/dcomp.dll:DCOMP_SHA winrt-json/premierenux_json.dll:SHIM_SHA"
 KNOWN=""
 for e in $FILES; do KNOWN="$KNOWN ${e%%:*}"; done
 STATUS=0
@@ -144,7 +144,7 @@ if git -C "$ROOT" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
         other="$other $f"
     done < <(git -C "$ROOT" ls-files -z)
     if [ -z "$other" ]; then
-        echo "ok        the seven files above and $pngs PNG images in docs/; nothing else"
+        echo "ok        the nine files above and $pngs PNG images in docs/; nothing else"
     else
         for f in $other; do printf 'UNKNOWN   %s (binary, not checked by this script)\n' "$f"; done
         fail 1
@@ -204,7 +204,7 @@ compare() { # SHIPPED REBUILT
 echo "== building wine-speed/ again"
 if "${CLEAN[@]}" bash "$ROOT/wine-speed/build.sh" "$OUT/wine-speed"; then
     echo "== rebuilt wine-speed/ files against the shipped ones"
-    for f in gdiplus.dll winmm.dll comdlg32.dll winepulse.so winewayland.so winex11.so; do
+    for f in gdiplus.dll winmm.dll comdlg32.dll winepulse.so winewayland.so winex11.so dxgi.dll dcomp.dll; do
         compare "$ROOT/wine-speed/$f" "$OUT/wine-speed/$f"
     done
 else

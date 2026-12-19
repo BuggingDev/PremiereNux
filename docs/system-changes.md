@@ -24,7 +24,7 @@ full log in `~/.local/share/premierenux/logs/install_<time>.log`.
   runtime, `d3dcompiler_47` and the core fonts. The installer only reads your Windows files.
 - The launcher and the helper scripts open no network connections, send nothing anywhere and look for no updates.
   Premiere and Adobe's own components connect to Adobe as they do on Windows; PremiereNux neither adds nor blocks that.
-- The only compiled files in the repository are six patched Wine files and the JSON shim. `install.sh` pins their
+- The only compiled files in the repository are eight patched Wine files and the JSON shim. `install.sh` pins their
   SHA-256, and `tools/verify-binaries.sh` builds them again from source and compares the bytes.
 - `scripts/uninstall.sh` removes all of it except system packages, your Windows files, winetricks' download cache and
   the prefixes of `--setup`, and moves the files that you saved inside the prefix, and the editing copies in the
@@ -65,7 +65,7 @@ The install folder holds:
 
 | Folder | What |
 |---|---|
-| `runner/` | the Wine runner, with the files of `wine-speed/` in place of six of its own, a larger font cache in `win32u.so` and 8 bytes of `user32.dll` changed by `scripts/window_text.py` (not with `--stock-wine`) |
+| `runner/` | the Wine runner, with the files of `wine-speed/` in place of eight of its own, a larger font cache in `win32u.so` and 8 bytes of `user32.dll` changed by `scripts/window_text.py` (not with `--stock-wine`) |
 | `backups/runner-stock/` | the runner's own files that `wine-speed/` replaced; `--stock-wine` puts them back |
 | `wineprefix/` | the Wine prefix: Premiere, Adobe Desktop Common, the WebView2 runtime, Adobe's fonts, the Object Mask models and `msxml3`, copied from your Windows files; DXVK, vkd3d-proton, the JSON shim, what winetricks installed, and nvidia-libs with `--cuda` |
 | `downloads/` | the downloaded archives; a second run uses them again when their SHA-256 is still right |
@@ -169,6 +169,8 @@ prefix, and Adobe's `Set-up.exe` does its own network traffic, as it does on Win
 | `wine-speed/winepulse.so` | `wine-speed/build.sh` | Wine 11.17 with `staging/` and `winepulse-clock.patch` | `WINEPULSE_SHA` |
 | `wine-speed/winewayland.so` | `wine-speed/build.sh` | Wine 11.17 with `winewayland-dnd.patch` and `winewayland-frame.patch` | `WINEWAYLAND_SHA` |
 | `wine-speed/winex11.so` | `wine-speed/build.sh` | Wine 11.17 with `staging/` and `winex11-alpha.patch` | `WINEX11_SHA` |
+| `wine-speed/dxgi.dll` | `wine-speed/build.sh` | Wine 11.17 with `dxgi-composition.patch` | `DXGI_SHA` |
+| `wine-speed/dcomp.dll` | `wine-speed/build.sh` | Wine 11.17 with `dxgi-composition.patch` | `DCOMP_SHA` |
 | `winrt-json/premierenux_json.dll` | `winrt-json/build.sh` | `winrt-json/premierenux_json.c` | `SHIM_SHA` |
 
 `install.sh` uses a shipped file only when its SHA-256 is the pinned one; otherwise the runner keeps its own file, or

@@ -44,6 +44,11 @@ grep -qF "Exec=$PRNUX_HOME/" "$APPS/premierenux.desktop" 2> /dev/null && MENU="$
 PLUGIN_MENU=""
 grep -qF "Exec=\"$PRNUX_HOME/scripts/install_plugin.sh\"" "$APPS/premierenux-plugin.desktop" 2> /dev/null \
     && PLUGIN_MENU="$APPS/premierenux-plugin.desktop"
+# the entries of companion apps (scripts/companion_apps.py) that start them with this installation
+APP_MENUS=()
+for f in "$APPS"/premierenux-app-*.desktop; do
+    grep -qF "Exec=\"$PRNUX_HOME/scripts/run_app.sh\"" "$f" 2> /dev/null && APP_MENUS+=("$f")
+done
 # the file types that install.sh added for .prproj, .zxp and .ccx files
 MIME_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/mime"
 MIME_FILE=""
@@ -57,6 +62,7 @@ say "${B}PremiereNux $PRNUX_VERSION uninstall${N}"
 say "  install folder   $PRNUX_HOME ($(du -sh "$PRNUX_HOME" 2> /dev/null | cut -f1))"
 [ -n "$MENU" ] && say "  menu entry       $MENU"
 [ -n "$PLUGIN_MENU" ] && say "  menu entry       $PLUGIN_MENU"
+for f in "${APP_MENUS[@]}"; do say "  menu entry       $f"; done
 [ -n "$ICON" ] && say "  desktop shortcut $ICON"
 [ -n "$MIME_FILE" ] && say "  file types       $MIME_FILE"
 [ -f "$PRNUX_CONFIG" ] && say "  settings         $PRNUX_CONFIG"
@@ -95,8 +101,8 @@ fi
 rm -rf "$PRNUX_HOME"
 rm -f "$PRNUX_CONFIG"
 rmdir "$(dirname "$PRNUX_CONFIG")" 2> /dev/null || true
-if [ -n "$MENU$PLUGIN_MENU" ]; then
-    rm -f ${MENU:+"$MENU"} ${PLUGIN_MENU:+"$PLUGIN_MENU"}
+if [ -n "$MENU$PLUGIN_MENU" ] || [ ${#APP_MENUS[@]} -gt 0 ]; then
+    rm -f ${MENU:+"$MENU"} ${PLUGIN_MENU:+"$PLUGIN_MENU"} "${APP_MENUS[@]}"
     command -v update-desktop-database > /dev/null 2>&1 && update-desktop-database "$APPS" > /dev/null 2>&1
 fi
 [ -n "$ICON" ] && rm -f "$ICON"

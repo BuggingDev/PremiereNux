@@ -15,12 +15,13 @@ or puts back, the runner's own files. What the files change and how it was measu
 | `winepulse.so` | `dlls/winepulse.drv` | `winepulse-clock` | an even clock for sound that plays through PulseAudio or PipeWire | `WINEPULSE_SHA` |
 | `comdlg32.dll` | `dlls/comdlg32` | `comdlg32-state`, `comdlg32-import` | controls that a program adds to the file dialog look enabled or disabled as they are; the dialog opens large, answers at once to a selection of many files, has buttons for your folders and a path box, opens where a file was chosen the last time, can hand Premiere editing copies of files that it does not import, and joins the preset files chosen in *Import Presets* into one | `COMDLG32_SHA` |
 | `winewayland.so` | `dlls/winewayland.drv` | `winewayland-dnd`, `winewayland-frame` | drops and files on the clipboard on Wine's Wayland driver, and window frames drawn by the compositor | `WINEWAYLAND_SHA` |
+| `dxgi.dll`, `dcomp.dll` | `dlls/dxgi`, `dlls/dcomp` | `dxgi-composition` | composition swapchains and a DirectComposition device for Wine's own Direct3D, for a program that draws with Direct2D through them (Mister Horse Product Manager, which takes them in place of DXVK's alone); DXVK programs, Premiere among them, do not load them | `DXGI_SHA`, `DCOMP_SHA` |
 | `winex11.so` | `dlls/winex11.drv` | `winex11-alpha` | OpenGL window formats with alpha on Wine's X11 driver with EGL, which NVIDIA's EGL gives only with a 32-bit X visual (BCC Title Studio's Composite view needs one) | `WINEX11_SHA` |
 
 - `staging/` holds the patches of wine-staging 11.17 that the TkG staging runner has for gdiplus, winmm, comdlg32,
   winepulse and Wine's X11 driver (`winex11-Window_Style`, `wintab32-improvements`), so that the files of this folder
   keep what the runner's own have; `build.sh` applies them before the patches of this folder.
-- `build.sh` builds the six files from the source of Wine 11.17, downloaded from dl.winehq.org and checked by
+- `build.sh` builds the eight files from the source of Wine 11.17, downloaded from dl.winehq.org and checked by
   SHA-256, and prints their SHA-256. `./install.sh --build-wine-speed` builds them on your machine in place of the
   shipped ones.
 - `glibc-compat.h` keeps the three Linux files, `winepulse.so`, `winewayland.so` and `winex11.so`, loadable where the runner's own

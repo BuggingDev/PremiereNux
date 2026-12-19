@@ -14,7 +14,8 @@
 #    first (text/uri-list and CF_HDROP) give what check/uricheck.c expects. Needs the tarball and a C compiler.
 #  - comdlg32-state.patch (with staging/): it applies to Wine 11.17's files. Needs the tarball.
 #  - winex11-alpha.patch (with staging/): it applies to Wine 11.17's files. Needs the tarball.
-#  - gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so: the SHA-256 values that install.sh pins, and
+#  - dxgi-composition.patch: it applies to Wine 11.17's files. Needs the tarball.
+#  - gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll, dcomp.dll: the SHA-256 values that install.sh pins, and
 #    the strings in them by which doctor.sh and launch_premiere.sh know them in a runner.
 #  - the installer's wine-speed/ step, on copies of the runner's own files when they are here.
 #   tests/wine_speed.sh [wine-11.17.tar.xz]      (default: $WORK/wine-11.17.tar.xz, as wine-speed/build.sh keeps it)
@@ -27,7 +28,7 @@ trap 'rm -rf "$t"' EXIT
 
 # the files in the repository are the ones install.sh accepts, and git has them (.gitignore leaves other DLLs out)
 for f in gdiplus.dll:GDIPLUS_SHA winmm.dll:WINMM_SHA comdlg32.dll:COMDLG32_SHA winepulse.so:WINEPULSE_SHA \
-    winewayland.so:WINEWAYLAND_SHA winex11.so:WINEX11_SHA; do
+    winewayland.so:WINEWAYLAND_SHA winex11.so:WINEX11_SHA dxgi.dll:DXGI_SHA dcomp.dll:DCOMP_SHA; do
     name=${f%%:*} var=${f#*:}
     if [ "$(sha256sum "wine-speed/$name" 2> /dev/null | cut -c1-64)" = "$(pin "$var")" ]; then
         echo "wine_speed: $name has the SHA-256 of install.sh"
@@ -133,6 +134,8 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
    SP=$(stock_copy winepulse.so x86_64-unix "$(pin WINEPULSE_STOCK_SHA)") &&
    SL=$(stock_copy winewayland.so x86_64-unix "$(pin WINEWAYLAND_STOCK_SHA)") &&
    SX=$(stock_copy winex11.so x86_64-unix "$(pin WINEX11_STOCK_SHA)") &&
+   SD=$(stock_copy dxgi.dll x86_64-windows "$(pin DXGI_STOCK_SHA)") &&
+   SO=$(stock_copy dcomp.dll x86_64-windows "$(pin DCOMP_STOCK_SHA)") &&
    SW=$(stock_copy win32u.so x86_64-unix "$(pin WIN32U_STOCK_SHA)") &&
    SU=$(stock_copy user32.dll x86_64-windows "$(pin USER32_STOCK_SHA)") && command -v python3 > /dev/null 2>&1; then
     h="$t/home"
@@ -143,6 +146,8 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
     cp "$SP" "$h/runner/lib/wine/x86_64-unix/winepulse.so"
     cp "$SL" "$h/runner/lib/wine/x86_64-unix/winewayland.so"
     cp "$SX" "$h/runner/lib/wine/x86_64-unix/winex11.so"
+    cp "$SD" "$h/runner/lib/wine/x86_64-windows/dxgi.dll"
+    cp "$SO" "$h/runner/lib/wine/x86_64-windows/dcomp.dll"
     cp "$SW" "$h/runner/lib/wine/x86_64-unix/win32u.so"
     cp "$SU" "$h/runner/lib/wine/x86_64-windows/user32.dll"
     awk '/^step "Faster drawing/ { p = 1 } /^# install_mesa/ { p = 0 } p' install.sh > "$t/speed.sh"
@@ -154,7 +159,7 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
             have() { command -v "$1" > /dev/null 2>&1; }
             run() { shift; "$@"; }
             soft() { shift; "$@"; }
-            eval "$(grep -E '^(GDIPLUS|WINMM|COMDLG32|WINEPULSE|WINEWAYLAND|WINEX11|WIN32U|USER32)_[A-Z_]*SHA=' install.sh)"
+            eval "$(grep -E '^(GDIPLUS|WINMM|COMDLG32|WINEPULSE|WINEWAYLAND|WINEX11|DXGI|DCOMP|WIN32U|USER32)_[A-Z_]*SHA=' install.sh)"
             HERE=$PWD PRNUX_HOME=$h WINE_BIN_DIR=$h/runner/bin DL=$t/dl STOCK_WINE=$1 BUILD_SPEED=0
             # shellcheck disable=SC1091
             . "$t/speed.sh"
@@ -163,21 +168,22 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
     L=$h/runner/lib/wine
     sums() { sha256sum "$L/x86_64-windows/gdiplus.dll" "$L/x86_64-windows/winmm.dll" \
                  "$L/x86_64-windows/comdlg32.dll" "$L/x86_64-unix/winepulse.so" "$L/x86_64-unix/winewayland.so" \
-                 "$L/x86_64-unix/winex11.so" \
+                 "$L/x86_64-unix/winex11.so" "$L/x86_64-windows/dxgi.dll" "$L/x86_64-windows/dcomp.dll" \
                  "$L/x86_64-unix/win32u.so" "$L/x86_64-windows/user32.dll" | cut -c1-64 | tr '\n' ' '; }
     fast="$(pin GDIPLUS_SHA) $(pin WINMM_SHA) $(pin COMDLG32_SHA) $(pin WINEPULSE_SHA) $(pin WINEWAYLAND_SHA)"
-    fast="$fast $(pin WINEX11_SHA)"
+    fast="$fast $(pin WINEX11_SHA) $(pin DXGI_SHA) $(pin DCOMP_SHA)"
     fast="$fast $(pin WIN32U_FAST_SHA) $(pin USER32_FIX_SHA) "
     stock="$(pin GDIPLUS_STOCK_SHA) $(pin WINMM_STOCK_SHA) $(pin COMDLG32_STOCK_SHA) $(pin WINEPULSE_STOCK_SHA)"
-    stock="$stock $(pin WINEWAYLAND_STOCK_SHA) $(pin WINEX11_STOCK_SHA) $(pin WIN32U_STOCK_SHA) $(pin USER32_STOCK_SHA) "
+    stock="$stock $(pin WINEWAYLAND_STOCK_SHA) $(pin WINEX11_STOCK_SHA) $(pin DXGI_STOCK_SHA) $(pin DCOMP_STOCK_SHA)"
+    stock="$stock $(pin WIN32U_STOCK_SHA) $(pin USER32_STOCK_SHA) "
     backups() { (cd "$h/backups/runner-stock" && sha256sum gdiplus.dll winmm.dll comdlg32.dll winepulse.so \
-                 winewayland.so winex11.so win32u.so user32.dll | cut -c1-64 | tr '\n' ' '); }
+                 winewayland.so winex11.so dxgi.dll dcomp.dll win32u.so user32.dll | cut -c1-64 | tr '\n' ' '); }
     run_step 0
     step_ok=1
     [ "$(sums)" = "$fast" ] || step_ok=0
     [ "$(backups)" = "$stock" ] || step_ok=0
     run_step 0
-    [ "$(grep -c 'of wine-speed/ is in the runner' "$t/step.out")" = 6 ] || step_ok=0
+    [ "$(grep -c 'of wine-speed/ is in the runner' "$t/step.out")" = 8 ] || step_ok=0
     grep -q 'keeps 64 unused fonts' "$t/step.out" || step_ok=0
     grep -q 'GetWindowTextA gives an empty text' "$t/step.out" || step_ok=0
     [ "$(sums)" = "$fast" ] || step_ok=0
@@ -191,14 +197,14 @@ if SG=$(stock_copy gdiplus.dll x86_64-windows "$(pin GDIPLUS_STOCK_SHA)") &&
     run_step 1
     [ "$(sums)" = "$stock" ] || step_ok=0
     if [ "$step_ok" = 1 ]; then
-        echo "wine_speed: the installer's step puts the eight files in, keeps the originals, replaces files of an" \
+        echo "wine_speed: the installer's step puts the ten files in, keeps the originals, replaces files of an" \
              "earlier wine-speed/, and --stock-wine puts them back"
     else
         sed 's/^/wine_speed: /' "$t/step.out"; echo "wine_speed: FAILED: the installer's step"; fail=1
     fi
 else
     echo "wine_speed: the installer's step skipped (no runner's own gdiplus.dll, winmm.dll, comdlg32.dll," \
-         "winepulse.so, winewayland.so, winex11.so, win32u.so and user32.dll here, or no python3)"
+         "winepulse.so, winewayland.so, winex11.so, dxgi.dll, dcomp.dll, win32u.so and user32.dll here, or no python3)"
 fi
 
 # the changed functions against the original ones
@@ -292,6 +298,18 @@ if [ -n "$TARBALL" ] && [ -f "$TARBALL" ] && command -v patch > /dev/null 2>&1; 
             { echo "wine_speed: FAILED: $p does not apply"; applied=0; fail=1; }
     done
     [ "$applied" = 0 ] || echo "wine_speed: winex11-alpha.patch applies to Wine 11.17 with staging/"
+fi
+
+# the composition patch applies to dxgi, dcomp and the private dxgi interfaces
+if [ -n "$TARBALL" ] && [ -f "$TARBALL" ] && command -v patch > /dev/null 2>&1; then
+    mkdir -p "$t/c"
+    tar -xJf "$TARBALL" -C "$t/c" --strip-components=1 wine-11.17/dlls/dxgi wine-11.17/dlls/dcomp \
+        wine-11.17/include/wine/winedxgi.idl
+    if patch -d "$t/c" -p1 --quiet --forward < wine-speed/dxgi-composition.patch > /dev/null; then
+        echo "wine_speed: dxgi-composition.patch applies to Wine 11.17"
+    else
+        echo "wine_speed: FAILED: wine-speed/dxgi-composition.patch does not apply"; fail=1
+    fi
 fi
 
 # the Wayland driver's patch applies, and its file lists give what check/uricheck.c expects

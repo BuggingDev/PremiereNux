@@ -7,6 +7,13 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- Mister Horse Product Manager (which installs Premiere Composer and the other Mister Horse products) installs and
+  works: `install_plugin.sh` takes its setup as a companion app (`scripts/companion_apps.py`) and gives it a menu entry
+  that also takes the `misterhorsepm://` link the browser hands back after sign-in (`scripts/run_app.sh`). Its window
+  was white: `wine-speed/dxgi.dll` and `dcomp.dll` (`dxgi-composition.patch`) give Wine's own Direct3D composition
+  swapchains and a DirectComposition device, a factory that stays current and a `WaitForVBlank` that waits, and the
+  app alone runs on them in place of DXVK. The installer writes the registry values by which plug-in setups find
+  Premiere and its common plug-in folder, and each plug-in setup gets them in its copy of the prefix.
 - BCC Title Studio's Composite view draws: `wine-speed/winex11.so` (`winex11-alpha.patch`, with the runner's staging
   patches of Wine's X11 driver) gives the X11 driver OpenGL window formats with alpha, which it had none of with
   NVIDIA's EGL; programs that do not ask for alpha get the formats they got before (`docs/how-it-works.md`).
