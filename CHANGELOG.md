@@ -7,6 +7,12 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- *Import Presets* leaves out presets that the *Presets* bin has already (by PresetUID, or by name, effects and
+  settings), with a message naming them, so a pack imported again no longer adds *name_1* copies; with nothing new it
+  says so and stays open, for one file too. In the file dialog Ctrl+A selects the text of the path and *File name*
+  boxes, the folder buttons' text is light under Premiere's dark colors, folder buttons and the path box use the Linux
+  names and paths also for drives that lead to Linux folders, and after a join Premiere's *Import* opens where the
+  presets came from.
 - *Import Presets* takes many preset files at once: choose them all and press *Open*, and
   `scripts/join_presets.py` makes one file of them for Premiere (`PRNUX_IMPORT_JOIN`). A pack of 43 presets showed
   in the *Presets* bin after one *Open*, and each preset applied and rendered. The file dialog has buttons for your

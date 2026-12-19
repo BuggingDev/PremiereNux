@@ -356,10 +356,20 @@ Premiere's *Import Presets* opens the dialog for one file, without filters, and 
 copies) and returns the one file it makes. A preset file is an object graph numbered by `ObjectID` and `ObjectRef`: a
 tree, a root bin, the *Presets* bin and the presets with their effects. `join_presets.py` keeps the first file, numbers
 the objects of each other file after the ones already there, leaves out their tree and bins, and adds their presets to
-the first file's *Presets* bin. Premiere then opens its next *Import* in the folder of the joined file, where its last
-file came from; the dialog passes over a folder in `PRNUX_JOIN_OUTPUT` and opens where a file was last chosen in it.
-The toolbar's place buttons come from `$HOME` (Wine hands it to programs as `WINE_HOST_HOME`) and
-`~/.config/user-dirs.dirs`.
+the first file's *Presets* bin. Presets that Premiere has already are left out first, with the objects that only they
+used: Premiere keeps the presets of its *Presets* bin in `Effect Presets and Custom Items.prfpset` and writes it when
+a preset is imported, so the joiner compares each chosen preset with that file, by `MZ.EffectPresets.PresetUID` or,
+for a preset without one, by its name, the `MatchName` of its effects and the ID, value, first key frame and key
+frames of each parameter. Premiere's copy is in a newer layout (other object versions, parameters in another order,
+some added), so a chosen preset counts as there when Premiere's copy has every parameter of it. The answer is "same"
+for one file that keeps all its presets (Premiere gets it as it is), "copy" with a "note" line that the dialog shows,
+or "none", which the dialog shows while it stays open. Premiere then opens its next *Import* in the folder of the
+joined file, where its last file came from; the dialog passes over a folder in `PRNUX_JOIN_OUTPUT` and opens where the
+joined files came from (kept with the folders of the dialogs, as `<program> *joined from*`). The toolbar's place
+buttons come from `$HOME` (Wine hands it to programs as `WINE_HOST_HOME`) and `~/.config/user-dirs.dirs`; a launcher
+that gives Premiere a home folder of its own needs that file there for the buttons to have the user's folder names.
+Their text takes `WindowText` when `ButtonText` hardly shows on `ButtonFace`: with a visual style, Premiere's dark
+colors have black `ButtonText` for the light faces of the style, and the toolbar draws on `ButtonFace`.
 
 ## More notes
 

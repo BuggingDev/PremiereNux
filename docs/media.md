@@ -124,10 +124,12 @@ selection events for Premiere, where Wine's dialog sent more than 1000 and Premi
 Above the list, a button for each of your folders leads there in one click: your home folder, Desktop, Documents,
 Downloads, Videos, Pictures and Music under the names that `~/.config/user-dirs.dirs` gives them (*İndirilenler*,
 *Videolar*, ... on a Turkish system), and `/`. Next to them, the path box shows the folder that is open, a folder of
-the Linux side by its Linux path (`/home/you/Videos` rather than `Z:\home\you\Videos`); type or paste a folder there,
-a Linux path, `~/...` or a Windows path, and press Enter. A path to a file opens its folder with the file chosen. The
-*File name* box takes Linux paths too. Each dialog opens again in the folder where you last chose a file in it (by
-program and title, kept in `HKCU\Software\Wine\FileDialog\Folders`) when Premiere asks for no folder of its own.
+the Linux side by its Linux path (`/home/you/Videos` rather than `Z:\home\you\Videos`, also for a drive letter that
+leads to a Linux folder); type or paste a folder there, a Linux path, `~/...` or a Windows path, and press Enter. A
+path to a file opens its folder with the file chosen. The *File name* box takes Linux paths too, and Ctrl+A selects
+the text of both boxes. Each dialog opens again in the folder where you last chose a file in it (by program and title,
+kept in `HKCU\Software\Wine\FileDialog\Folders`) when Premiere asks for no folder of its own. Under Premiere's dark
+colors the buttons' text is light (Wine drew it black on dark grey).
 
 ## Importing many presets at once
 
@@ -138,13 +140,26 @@ Shift or Ctrl, and press *Open*: `scripts/join_presets.py` makes one preset file
 appears in the *Presets* bin at once, with the folders that a file had. Files of other types chosen together get a
 message, and the dialog stays open.
 
+Presets that are in the *Presets* bin already are left out, so importing a pack again does not add each preset a
+second time as *name_1*. The joiner reads Premiere's own preset file (`Effect Presets and Custom Items.prfpset` in
+`Documents/Adobe/Premiere Pro/<version>/Profile-<user>/`): a preset counts as there when it has the same PresetUID, or,
+without one, the same name and effects and every setting and keyframe of it (Premiere keeps presets in a newer layout
+of its own, with settings in another order and some added). A message names what was left out; when every chosen
+preset is there, the dialog says so and stays open. This works for one file too: a file with nothing new to import
+gets that message, and a file with nothing in the bin yet goes to Premiere as it is. Repeats among the chosen files
+are left out as well. After a join, Premiere's *Import* opens in the folder the presets came from, not in the folder
+of the joined file.
+
 On the test machine, a pack of 43 presets with Cyrillic names (Sapphire, Continuum and Premiere video effects and
 Premiere's audio effects) became one file of 1893 objects in about 0.1 s, all 43 showed in the *Presets* bin after one
-*Open*, and each of them, dragged onto a clip, added its effects and rendered.
+*Open*, and each of them, dragged onto a clip, added its effects and rendered. Choosing the same 43 again with one new
+preset imported only the new one, with a message naming the 43 that were there.
 
 - `PRNUX_IMPORT_JOIN=0` turns it off: the dialog then takes one file, as in Premiere. Without `python3` it is off.
-- The joined file holds the presets in the order chosen; presets with the same name stay apart, as when the files are
-  imported one by one.
+- The joined file holds the presets in the order chosen; presets with the same name but other effects or settings
+  stay apart, as when the files are imported one by one.
+- `PRNUX_PRESET_STORE=FILE` names Premiere's preset file when it is somewhere else, `PRNUX_PRESET_STORE=none` leaves
+  the check out.
 
 ## Automatic conversion on drop
 
