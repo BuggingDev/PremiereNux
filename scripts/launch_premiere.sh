@@ -51,6 +51,9 @@ if command -v flock >/dev/null && [ -d "$WINEPREFIX" ]; then
         exit 1
     fi
 fi
+if [[ ${PRNUX_COMPOSER:-1} == 1 && -z ${PRNUX_COMPOSER_ACTIVE:-} && -f $PRNUX_HOME/composer/composer.py ]]; then
+    exec python3 -I "$PRNUX_HOME/composer/composer.py" premiere "$BASH" "$HERE/launch_premiere.sh" "$@"
+fi
 SECS=0
 POS=0
 EXT_LOCATIONS=()

@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (C) 2026 PremiereNux contributors
+# x86_64 only. Keep the Wine-staging ordinals by pinning the first and new last exports.
+--- a/dlls/kernel32/file.c
++++ b/dlls/kernel32/file.c
+@@ -532,3 +532,15 @@
+     WARN("(%s): return = HFILE_ERROR error= %d\n", name,ofs->nErrCode );
+     return HFILE_ERROR;
+ }
++
++/* Keep the standard notification layout. The extended information class
++ * requires filesystem support that this Wine server does not provide. */
++BOOL WINAPI ReadDirectoryChangesExW( HANDLE handle, void *buffer, DWORD len, BOOL subtree, DWORD filter,
++                                     DWORD *returned, OVERLAPPED *overlapped,
++                                     LPOVERLAPPED_COMPLETION_ROUTINE completion, DWORD info_class )
++{
++    if (info_class == 1)
++        return ReadDirectoryChangesW( handle, buffer, len, subtree, filter, returned, overlapped, completion );
++    SetLastError( info_class == 2 ? ERROR_INVALID_FUNCTION : ERROR_INVALID_PARAMETER );
++    return FALSE;
++}
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -136,4 +136,4 @@
+-@ stdcall AcquireSRWLockExclusive(ptr) NTDLL.RtlAcquireSRWLockExclusive
++1 stdcall AcquireSRWLockExclusive(ptr) NTDLL.RtlAcquireSRWLockExclusive
+ @ stdcall AcquireSRWLockShared(ptr) NTDLL.RtlAcquireSRWLockShared
+ @ stdcall -import ActivateActCtx(ptr ptr)
+ @ stdcall AddAtomA(str)
+@@ -624,7 +624,7 @@
+ @ stdcall -import GetConsoleProcessList(ptr long)
+ @ stdcall -import GetConsoleScreenBufferInfo(long ptr)
+ @ stdcall -import GetConsoleScreenBufferInfoEx(long ptr)
+-# @ stub GetConsoleSelectionInfo
++@ stdcall GetConsoleSelectionInfo(ptr) kernelbase.GetConsoleSelectionInfo
+ @ stdcall -import GetConsoleTitleA(ptr long)
+ @ stdcall -import GetConsoleTitleW(ptr long)
+ @ stdcall -import GetConsoleWindow()
+@@ -1235,6 +1235,7 @@
+ @ stdcall -import ReadConsoleOutputCharacterW(long ptr long long ptr)
+ @ stdcall -import ReadConsoleOutputW(long ptr long long ptr)
+ @ stdcall -import ReadConsoleW(long ptr long ptr ptr)
++1365 stdcall ReadDirectoryChangesExW(long ptr long long long ptr ptr ptr long)
+ @ stdcall -import ReadDirectoryChangesW(long ptr long long long ptr ptr ptr)
+ @ stdcall -import ReadFile(long ptr long ptr ptr)
+ @ stdcall -import ReadFileEx(long ptr long ptr ptr)

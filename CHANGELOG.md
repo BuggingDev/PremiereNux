@@ -7,6 +7,9 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- `./install.sh --composer` adds [Animation Composer support](composer/README.md) for Premiere 2027. It handles
+  the UXP package from Mister Horse Product Manager, a missing directory notification function in Wine 11.17
+  and the local WebSocket connection between the plug-in and Premiere.
 - *Install in Premiere* recognizes CEP panel folders such as Motion Bro in ZIP, RAR and 7z archives. It checks
   Premiere compatibility, preserves the panel's files and reports After Effects-only Motion Bro preset packs.
 - *Install in Premiere* is available from file managers through [right-click actions, Open With and custom

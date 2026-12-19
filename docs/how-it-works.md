@@ -298,9 +298,10 @@ it keeps the new prefix and writes a menu entry that starts the app with `script
   these values; a prefix made from copied files had none, so the installer writes them (`InstallPath`,
   `PluginInstallPath`, `CommonPluginInstallPath`, and `Plug-InsDir` under `CurrentVersion`), and each plug-in setup
   finds them in its copy of the prefix too.
-- A product that comes as a UXP plug-in goes through Adobe's Unified Plugin Installer Agent, which is part of the
-  Creative Cloud app and not in the prefix; such a product does not install from the app. Install its `.ccx` with
-  `install_plugin.sh` instead.
+- **Animation Composer.** When Adobe's Unified Plugin Installer Agent is absent, the optional
+  [Composer support](../composer/README.md) lets Product Manager install the Premiere UXP component with
+  PremiereNux's CCX installer. The manager installs the CEP panel, MediaCore files and Starter Pack itself.
+  Other products that need the Adobe agent still require a separate installer or their own `.ccx`.
 
 ## Menu entries and project files
 

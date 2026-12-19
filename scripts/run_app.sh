@@ -22,4 +22,8 @@ prnux_env
 mkdir -p "$PRNUX_LOG_DIR"
 log="$PRNUX_LOG_DIR/${id}_$(date +%Y%m%d-%H%M%S).log"
 cd "$WINEPREFIX/drive_c"
+# Browser sign-in callbacks go straight to the running Product Manager.
+if [[ $id == misterhorse && $# == 0 && ${PRNUX_COMPOSER:-1} == 1 && -f $PRNUX_HOME/composer/composer.py ]]; then
+    exec python3 -I "$PRNUX_HOME/composer/composer.py" manager wine "$exe" > "$log" 2>&1
+fi
 exec wine "$exe" "$@" > "$log" 2>&1

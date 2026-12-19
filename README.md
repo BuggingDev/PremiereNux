@@ -343,21 +343,20 @@ prefixes only after setup succeeds and finds new or updated plug-ins or extensio
 previous prefix stays in `plugin-backups` next to the live prefix. Restoring it swaps **the entire prefix**, including
 later changes. Check the Effects panel after restarting Premiere to verify compatibility.
 
-**Mister Horse products (Premiere Composer and others).** Mister Horse installs them with its own app, Mister Horse
-Product Manager. Install its setup like a plug-in, then start the app from your menu and sign in:
+**Mister Horse Animation Composer.** For Animation Composer 2.2.3 on Premiere 2027, first install the
+[build dependencies](composer/README.md) and run `./install.sh --composer`. This enables the Product Manager
+installer, Wine directory notifications and the local UXP connection. Install Mister Horse Product Manager
+from your own MSI, then start it from your menu and sign in.
 
 ```sh
 "$plugins" MisterHorseProductManagerSetup_3.8.1.msi
 ~/.local/share/premierenux/scripts/run_app.sh misterhorse
 ```
 
-The installer takes a setup that adds a known companion app (a program that installs plug-ins,
-[scripts/companion_apps.py](scripts/companion_apps.py)) even when it adds no plug-in itself, and gives the app a menu
-entry. *Log in with browser* opens your browser; after you sign in, it hands a `misterhorsepm://` link back, which the
-menu entry passes to the app. Then the app installs what you choose into the prefix, as on Windows (*Window >
-Extensions > Premiere Composer* after a restart of Premiere). The app draws with Direct2D through DirectComposition,
-which DXVK does not have: it alone runs on Wine's own Direct3D with `dxgi.dll` and `dcomp.dll` of `wine-speed/`. It
-needs the network, Premiere does not.
+*Log in with browser* opens your browser. Let it hand the `misterhorsepm://` link back to Product Manager.
+Choose *Animation Composer* and *Starter Pack* for Premiere, close Product Manager and open
+*Window > Extensions > Animation Composer* in Premiere. Product Manager needs internet access to download
+the plug-in. The panel communicates with Premiere over a local connection.
 
 **Plug-ins and extensions** can stay on the mounted Windows disk:
 
