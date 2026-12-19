@@ -28,7 +28,7 @@ run_step() {
         good() { :; }
         note() { echo "note: $*" >&2; }
         have() { command -v "$1" > /dev/null 2>&1; }
-        HERE=$PWD PRNUX_HOME="$tmp/home" PP_NAME="Adobe Premiere Pro 2026" DESK=$1
+        HERE=$PWD PRNUX_HOME="$tmp/home" PP_NAME="Adobe Premiere Pro 2026" COMPOSER=0 DESK=$1
         export XDG_DATA_HOME=$data XDG_CONFIG_HOME="$tmp/step-config" XDG_CONFIG_DIRS="$tmp/none"
         # shellcheck disable=SC1091
         . "$tmp/step.sh"

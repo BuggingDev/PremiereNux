@@ -8,6 +8,25 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 bash -n composer/install.sh
 bash install.sh --help | grep -q -- '--composer'
+plan() {
+    local major=$1 pp="$tmp/Adobe Premiere Pro 20$1"
+    shift
+    mkdir -p "$pp/AMT"
+    touch "$pp/Adobe Premiere Pro.exe"
+    printf '<Data key="ProductVersion">%s.0.1</Data>\n' "$major" > "$pp/AMT/application.xml"
+    PRNUX_CONFIG=/dev/null bash install.sh --yes --dry-run --no-packages --home "$tmp/install" \
+        --premiere-dir "$pp" "$@" > "$tmp/plan"
+    test ! -e "$tmp/install"
+}
+plan 27
+grep -q 'Animation Composer support' "$tmp/plan"
+plan 27 --no-composer
+if grep -q 'Animation Composer support' "$tmp/plan"; then exit 1; fi
+plan 26
+if grep -q 'Animation Composer support' "$tmp/plan"; then exit 1; fi
+plan 26 --composer
+grep -q 'Animation Composer support' "$tmp/plan"
+echo "Composer installer defaults passed"
 USER=tester python3 -IB - "$tmp" <<'PY'
 import io
 import json

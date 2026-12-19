@@ -7,6 +7,9 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- Premiere 2027 builds Animation Composer support by default and checks for missing build tools.
+  Use `--no-composer` to skip it. Mister Horse supplies the plug-in through Product Manager.
+
 - The sandbox media view now includes Motion Bro `.mbr` packs by default. Drag them into the panel or
   use *Select a Package*.
 - `./install.sh --composer` adds [Animation Composer support](composer/README.md) for Premiere 2027. It handles

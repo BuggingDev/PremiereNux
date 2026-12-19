@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PremiereNux contributors
-# Optional Animation Composer support. Build from source, leaving Wine and the vendor packages in place.
+# Animation Composer support for Premiere 2027. Build from source, leaving Wine and the vendor packages in place.
 set -eu
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/../scripts/common.sh"

@@ -9,10 +9,12 @@ The [older name was Premiere Composer](https://misterhorse.com/what-s-new/premie
 
 ## Setup
 
-1. Close Premiere and Product Manager. Install Bubblewrap with user namespaces enabled, Node.js with npm,
+1. Close Premiere and Product Manager. Run `./install.sh` with your usual options. Premiere 2027 enables
+   the helpers by default. Use `--no-composer` to skip the build or `--composer` to stop on build failure.
+   The installer offers to install missing tools. With `--no-packages`, provide Bubblewrap with user namespaces enabled, Node.js with npm,
    Python 3, Clang, LLD, LLVM tools (including `llvm-dlltool` and `llvm-strip`), Make, Flex, Bison, patch,
    pkg-config, curl, xz, tar, sha256sum and flock. Use Mesa with software OpenGL for the manager.
-2. From the repository run `./install.sh --composer` with your usual installation options. The build uses
+2. Check the installation output for `Animation Composer support installed`. The build uses
    the Wine source hash from `wine-speed/build.sh` and the npm lockfile here. On installations that already
    have the updated launchers, `bash composer/install.sh` rebuilds just these helpers.
 3. Use *Install in Premiere* on the Product Manager MSI. Open *Mister Horse Product Manager* from the menu,

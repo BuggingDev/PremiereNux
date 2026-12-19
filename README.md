@@ -345,8 +345,8 @@ prefixes only after setup succeeds and finds new or updated plug-ins or extensio
 previous prefix stays in `plugin-backups` next to the live prefix. Restoring it swaps **the entire prefix**, including
 later changes. Check the Effects panel after restarting Premiere to verify compatibility.
 
-**Mister Horse Animation Composer.** For Animation Composer 2.2.3 on Premiere 2027, first install the
-[build dependencies](composer/README.md) and run `./install.sh --composer`. This enables the Product Manager
+**Mister Horse Animation Composer.** On Premiere 2027 the installer builds
+[Animation Composer 2.2.3 support](composer/README.md) by default. This enables the Product Manager
 installer, Wine directory notifications and the local UXP connection. Install Mister Horse Product Manager
 from your own MSI, then start it from your menu and sign in.
 

@@ -22,7 +22,8 @@
 #     --no-desktop-icon      do not put a shortcut to Premiere on the desktop (the menu entry is made anyway)
 #     --no-dzn               do not install dzn and Mesa's OpenGL driver (default when /dev/dxg is missing)
 #     --build-shim           build the JSON shim from winrt-json/ instead of using the shipped one (needs mingw-w64)
-#     --composer             build the optional Animation Composer support (see composer/README.md)
+#     --composer             require Animation Composer support (on by default for Premiere 2027)
+#     --no-composer          skip installing or updating the Composer helpers
 #     --build-wine-speed     build gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll and dcomp.dll
 #                            from wine-speed/ in place of the shipped ones (downloads Wine's source; also
 #                            --build-gdiplus)
@@ -36,7 +37,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 YES=0; DRY=0; FORCE=0; PACKAGES=1; CUDA=0; WEBVIEW=1; DZN=auto; BUILD_SHIM=0; BUILD_SPEED=0; STOCK_WINE=0
 DESKTOP_ICON=1
-COMPOSER=0
+COMPOSER=auto
 OPT_SETUP=""; OPT_HOME=""; OPT_WIN=""; OPT_PP=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -54,6 +55,7 @@ while [ $# -gt 0 ]; do
         --no-dzn) DZN=0 ;;
         --build-shim) BUILD_SHIM=1 ;;
         --composer) COMPOSER=1 ;;
+        --no-composer) COMPOSER=0 ;;
         --build-wine-speed | --build-gdiplus) BUILD_SPEED=1 ;;
         --stock-wine) STOCK_WINE=1 ;;
         --force) FORCE=1 ;;
@@ -217,6 +219,9 @@ case "$PP_NAME" in
     *) if [ "$PP_MAJOR" -ge 22 ]; then PP_NAME="Adobe Premiere Pro 20$PP_MAJOR"; else PP_NAME="Adobe Premiere Pro 2024"; fi ;;
 esac
 PP_DIR="$(dirname "$PP_DIR")/$PP_NAME"
+if [[ $COMPOSER == auto && $PP_MAJOR != 27 && $PP_NAME != "Adobe Premiere Pro 2027" ]]; then
+    COMPOSER=0
+fi
 
 # where the other components come from (a Windows root), and where they go (inside the prefix)
 PFX="$WINEPREFIX/drive_c"
@@ -329,7 +334,7 @@ elif [ "$DESKTOP_ICON" = 0 ]; then DESK_PLAN="skipped (--no-desktop-icon)"
 else DESK_PLAN="skipped: no desktop folder (XDG_DESKTOP_DIR)"; fi
 head1 "Plan"
 say "  Install folder    $PRNUX_HOME"
-[ "$COMPOSER" = 1 ] && say "  Animation Composer support (build the Wine and CCX helpers, install the Node.js dependency)"
+[ "$COMPOSER" != 0 ] && say "  Animation Composer support (build the Wine and CCX helpers, install the Node.js dependency)"
 say "  Premiere Pro      $PP_SRC  ($(du -sh "$PP_SRC" 2> /dev/null | cut -f1))"
 say "  System packages   $([ "$PACKAGES" = 1 ] && echo "Wine libraries, fonts, python3, a C compiler (sudo)" || echo skipped)"
 say "  Memory mappings   vm.max_map_count $MAPS$([ "$RAISE_MAPS" = 1 ] && echo ", raised to 1048576 (sudo, /etc/sysctl.d/99-premierenux.conf)" || echo ", left alone")"
@@ -417,6 +422,20 @@ if [ "$PACKAGES" = 1 ]; then
     python3 -c 'import Xlib' > /dev/null 2>&1 || MISSING_ANY=1
     # the drop library (x11-drop/) is built with the C compiler
     have cc || have gcc || have clang || MISSING_ANY=1
+    if [[ $COMPOSER != 0 ]]; then
+        for tool in node npm bwrap clang lld-link ld.lld llvm-dlltool llvm-strip make flex bison patch pkg-config flock; do
+            have "$tool" && continue
+            MISSING_ANY=1
+            case "$tool" in
+                node) BASE+=(nodejs) ;;
+                bwrap) BASE+=(bubblewrap) ;;
+                lld-link|ld.lld) BASE+=(lld) ;;
+                llvm-*) BASE+=(llvm) ;;
+                flock) BASE+=(util-linux) ;;
+                *) BASE+=("$tool") ;;
+            esac
+        done
+    fi
     prnux_have_lib libvulkan.so.1 || MISSING_ANY=1
     [ -n "$WINE_LIBS$MESA_LIBS" ] && MISSING_ANY=1
     # shellcheck disable=SC2206
@@ -805,8 +824,14 @@ step "Scripts and menu entry"
 mkdir -p "$PRNUX_HOME/scripts"
 cp "$HERE"/scripts/*.sh "$HERE"/scripts/*.py "$PRNUX_HOME/scripts/"
 chmod 755 "$PRNUX_HOME"/scripts/*.sh "$PRNUX_HOME"/scripts/*.py
-if [ "${COMPOSER:-0}" = 1 ]; then
+if [[ $COMPOSER == 1 ]]; then
     run "building Animation Composer support" bash "$HERE/composer/install.sh"
+elif [[ $COMPOSER == auto ]]; then
+    if ! bash "$HERE/composer/install.sh" >> "$LOG" 2>&1; then
+        note "Animation Composer setup failed. See $LOG and retry with bash composer/install.sh before installing the plug-in."
+    else
+        good "Animation Composer support installed"
+    fi
 fi
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 mkdir -p "$APPS"
