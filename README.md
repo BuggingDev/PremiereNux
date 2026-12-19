@@ -294,8 +294,9 @@ it from the applications menu. [File manager instructions](docs/how-it-works.md#
 cover the Scripts and Send To menus, terminal file managers and custom commands.
 
 The installer accepts ZXP, CCX, VST3, AEX and PRM plug-ins, standalone EXE and MSI installers, and ZIP, RAR or 7z
-archives containing one of these. Right-click Premiere's launcher and choose *Premiere plug-ins and extensions* to
-check what is installed and whether Premiere loads it. You can also use the command line.
+archives. An archive can contain any of these or a CEP panel folder with `CSXS/manifest.xml`. Right-click Premiere's
+launcher and choose *Premiere plug-ins and extensions* to check what is installed and whether Premiere loads it.
+You can also use the command line.
 
 ```sh
 plugins="$HOME/.local/share/premierenux/scripts/install_plugin.sh"
@@ -305,6 +306,7 @@ plugins="$HOME/.local/share/premierenux/scripts/install_plugin.sh"
 "$plugins" --remove com.example.panel
 "$plugins" --inspect effects.zip
 "$plugins" effects.zip
+"$plugins" --member "Panels/My Panel/CSXS/manifest.xml" panels.rar
 "$plugins" --member "Adobe/Setup.exe" bundle.7z
 "$plugins" --restore "/path/to/the/printed/backup"
 ```
@@ -325,9 +327,13 @@ launcher checks the extensions before each start and turns PlayerDebugMode on wh
 at the last start; it also enters a UXP plug-in that Adobe's list leaves out. `extensions.log` in the run's log folder
 has a line for each one.
 
-Archive selection prefers an extension or plug-in package, then the Adobe build of an installer. Only the selected file
-(or VST3 bundle) is extracted. Passwords are entered at a prompt. Use 7-Zip for archives, Zenity for the menu, and
-Bubblewrap and Xvfb for offline setup. Inno Setup and MSI run unattended. Use `--interactive` for custom settings.
+**Motion Bro.** Install the archive containing the panel, then open it under *Window > Extensions*. Import
+[compatible preset packs](https://motionbro.com/help/how-to-install-a-presets-pack/) separately in Motion Bro.
+Legacy `.mbr` packs that declare `apps = AE` require After Effects. For those transitions, use the Premiere edition.
+
+Archive selection prefers an extension or plug-in package, then the Adobe build of an installer. Only the selected file,
+VST3 bundle or CEP panel is installed. Enter passwords at the prompt. Use 7-Zip for archives, Zenity for the menu,
+and Bubblewrap and Xvfb for offline setup. Inno Setup and MSI run unattended. Use `--interactive` for custom settings.
 Other installers open on your X11 display. Interactive installers can access that display. Install only packages you
 trust, as their plug-ins will run inside Premiere. Packages requiring downloads or multiple installation files need a
 standalone build.

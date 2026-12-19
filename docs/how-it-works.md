@@ -203,6 +203,12 @@ destination (no path outside it, no links), checked, and swapped in with one ren
 backup folder with an `item.json` that `--restore` reads. A package whose manifest is for another app, whose host
 range leaves this Premiere out, that needs a newer CEP or a later Premiere is refused before anything changes.
 
+For a CEP panel distributed as a folder inside a ZIP, RAR or 7z archive, `--inspect` prints the path to
+`CSXS/manifest.xml`. Pass that path to `--member` to choose among several panels. The installer packages the
+files under the panel's folder into a temporary ZXP and runs the usual manifest, signature and backup checks.
+Motion Bro preset packs stay separate. If the archive contains one unencrypted `.mbr` of up to 128 MiB, the
+installer checks its `pack.info` for an After Effects restriction. The installer never runs a preset pack.
+
 The shared plug-in folder `Program Files/Adobe/Common` (8 GB, shared with After Effects) is not copied; use
 `--ext-location` to link its `Plug-ins/7.0/MediaCore` folder into the prefix (see above).
 

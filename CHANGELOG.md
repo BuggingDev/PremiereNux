@@ -7,6 +7,8 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- *Install in Premiere* recognizes CEP panel folders such as Motion Bro in ZIP, RAR and 7z archives. It checks
+  Premiere compatibility, preserves the panel's files and reports After Effects-only Motion Bro preset packs.
 - *Install in Premiere* is available from file managers through [right-click actions, Open With and custom
   commands](docs/how-it-works.md#right-click-install-in-file-managers). The installer also adds plug-ins for nnn,
   ranger and Yazi. AEX, PRM and VST3 files now have their own file types alongside ZXP and CCX. Archive and Windows

@@ -7,8 +7,8 @@ A CEP extension (.zxp), a UXP plug-in (.ccx), a VST3 plug-in (.vst3 file or bund
 an offline copy of the prefix, which takes the place of the prefix when it added or updated plug-ins or extensions, or
 a companion app (companion_apps.py: a program that installs plug-ins, such as Mister Horse Product Manager, which then
 gets a menu entry); the old prefix is the backup. Before it runs, the copy gets the registry values by which
-installers find Premiere. A ZIP, RAR or 7z archive gives one of these. --restore BACKUP undoes an install or a
-removal (a second --restore undoes that)."""
+installers find Premiere. A ZIP, RAR or 7z archive can contain one of these or an unpacked CEP panel with
+CSXS/manifest.xml. --restore BACKUP undoes an install or a removal (a second --restore undoes that)."""
 import argparse
 import ctypes
 import fcntl
@@ -21,6 +21,8 @@ import subprocess as sp
 import sys
 import tempfile
 import time
+import zipfile
+import zlib
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -35,6 +37,9 @@ ARCHIVES = {".zip", ".rar", ".7z"}
 ADOBE = re.compile(r"(?i)(?:^|[^a-z0-9])(adobe|ae|after[ ._-]*effects|premiere|ppro)(?![a-z])")
 OTHER = re.compile(r"(?i)(?:^|[^a-z0-9])(avx|ofx|avid|photoshop|ps|vegas|resolve)(?![a-z])")
 JUNK = re.compile(r"(?i)(?:^|/)(?:__MACOSX/|\._)")
+CEP_MANIFEST = "csxs/manifest.xml"
+PRESET_NOTE = ("Motion Bro preset packs (.mbr) are installed separately. "
+               "Open a Premiere-compatible pack in Motion Bro.")
 
 
 class Ambiguous(ValueError):
@@ -43,13 +48,17 @@ class Ambiguous(ValueError):
         self.names = names
 
 
+def is_cep(name):
+    return ("/" + name.lower()).endswith("/" + CEP_MANIFEST)
+
+
 def choose(names, member=None):
     if member:
         if member not in names:
             raise ValueError("No such package in archive")
         return member
     def kind(kinds, pool):
-        return [n for n in pool if Path(n).suffix.lower() in kinds]
+        return [n for n in pool if (".zxp" if is_cep(n) else Path(n).suffix.lower()) in kinds]
     usable = [n for n in names if not OTHER.search(n)]
     setups = kind(SETUPS, usable)
     preferred = [n for n in setups if ADOBE.search(n)]
@@ -88,17 +97,67 @@ def member_of(name):
         if (parts[i].lower().endswith(".vst3") and parts[i + 1].lower() == "contents"
                 and parts[i + 2].lower() in pe.VST3_ARCHES):
             return "/".join(parts[:i + 1])
-    return name if Path(name).suffix.lower() in SETUPS | MODULES | PACKAGES else None
+    return name if is_cep(name) or Path(name).suffix.lower() in SETUPS | MODULES | PACKAGES else None
+
+
+def preset_note(pack):
+    """A legacy Motion Bro pack can declare its target app in pack.info."""
+    try:
+        with zipfile.ZipFile(pack) as zf:
+            info = zf.getinfo("pack.info")
+            if info.file_size <= 65536 and re.search(rb"(?im)^\s*apps\s*=\s*AE\s*$", zf.read(info)):
+                return "The Motion Bro preset pack (.mbr) is for After Effects only. It cannot run in Premiere."
+    except (OSError, KeyError, RuntimeError, EOFError, ValueError, zipfile.BadZipFile, zlib.error):
+        pass
+    return PRESET_NOTE
+
+
+def archive_preset_note(files, folder, extract):
+    packs = [n for n in files if n.lower().endswith(".mbr")]
+    if not packs:
+        return ""
+    # Inspect a single small companion pack without asking for a second password.
+    if len(packs) == 1 and files[packs[0]].get("Encrypted") != "+":
+        try:
+            if int(files[packs[0]]["Size"]) <= min(128 << 20, shutil.disk_usage(folder).free):
+                scratch = folder / "presets.mbr"
+                extract(packs[0], scratch)
+                note = preset_note(scratch)
+                scratch.unlink()
+                return note
+        except (OSError, ValueError, KeyError):
+            pass  # An unreadable optional pack does not prevent a panel install.
+    return PRESET_NOTE
+
+
+def panel_entries(member, files):
+    """Only the tree whose CSXS/manifest.xml was selected. Keep separate preset packs out of CEP."""
+    root = member[:-len(CEP_MANIFEST)]
+    nested = tuple(n[:-len(CEP_MANIFEST)] for n in files
+                   if n.startswith(root) and is_cep(n) and len(n) > len(member))
+    entries = {}
+    for name, attrs in files.items():
+        if not name.startswith(root) or name.startswith(nested) or name.lower().endswith(".mbr"):
+            continue
+        if any(p in ("", ".", "..") or ":" in p for p in name.split("/")):
+            raise ValueError("The archive has a path outside the package: " + name)
+        if (any(attrs.get(key) for key in ("Symbolic Link", "Hard Link", "Copy Link"))
+                or re.search(r"(?:^|\s)l[rwx-]{9}", attrs.get("Attributes", ""))):
+            raise ValueError("The package has a link: " + name)
+        entries[name] = name[len(root):]
+    return entries
 
 
 def unpack(source, folder, args):
     suffix = pe.vst3_bundle(source).suffix.lower()
+    if suffix == ".mbr":
+        raise ValueError(preset_note(source))
     if suffix not in ARCHIVES:
         if suffix not in MODULES | SETUPS | PACKAGES:
             raise ValueError("Choose a ZXP, CCX, VST3, EXE, MSI, PRM, AEX, ZIP, RAR or 7z file")
         if args.gui and not args.inspect:
             confirm(pe.vst3_bundle(source).name)
-        return source
+        return (source.name if args.inspect else source), ""
     tool = shutil.which("7zz") or shutil.which("7z")
     if not tool:
         raise ValueError("Archive support requires 7-Zip (7zz or 7z)")
@@ -110,20 +169,31 @@ def unpack(source, folder, args):
         if attempt or b"password" not in (listing.stderr + listing.stdout).lower():
             raise ValueError("Cannot open archive. Check its format and password")
         secret = (password(args.gui) + "\n").encode()
-    files = {}
+    files, duplicates = {}, set()
     for item in listing.stdout.decode(errors="surrogateescape").split("\n\n"):
         attrs = dict(line.split(" = ", 1) for line in item.splitlines() if " = " in line)
         name = attrs.get("Path", "").replace("\\", "/")
-        if not name or attrs.get("Folder") == "+" or JUNK.search(name):
+        directory = attrs.get("Folder") == "+" or attrs.get("Attributes", "").startswith("D")
+        if not name or directory or JUNK.search(name):
             continue
         if name in files:
+            duplicates.add(name)
             if member_of(name) is not None:
                 raise ValueError("Duplicate archive entry")
             continue
         files[name] = attrs
+
+    def extract(entry, dest):
+        with dest.open("xb") as out:
+            result = sp.run([tool, "x", "-so", "-spd", "--", source, entry], input=secret, stdout=out,
+                            stderr=sp.PIPE)
+        if result.returncode or dest.stat().st_size != int(files[entry]["Size"]):
+            raise ValueError("Extraction failed. Check archive integrity and password")
+
     candidates = sorted({m for m in map(member_of, files) if m is not None})
     if not candidates:
-        raise ValueError("The archive has no plug-in, extension or installer")
+        note = archive_preset_note(files, folder, extract)
+        raise ValueError(note or "The archive has no plug-in, extension or installer")
     try:
         member = choose(candidates, args.member)
     except Ambiguous as exc:
@@ -134,18 +204,36 @@ def unpack(source, folder, args):
         if member not in candidates:
             raise SystemExit(1)
     if args.inspect:
-        print(member)
-        return None
+        return member, ""
+    panel = is_cep(member)
     if args.gui:
-        confirm(Path(member).name)
-    # a file, or each file of a VST3 bundle folder
-    entries = [member] if member in files else sorted(e for e in files if e.startswith(member + "/"))
+        label = Path(member).parent.parent.name if panel else Path(member).name
+        confirm(label or source.name)
+    if panel:
+        entries = panel_entries(member, files)
+    else:
+        entries = [member] if member in files else sorted(e for e in files if e.startswith(member + "/"))
+    if duplicates.intersection(entries):
+        raise ValueError("Duplicate archive entry")
     if any(files[e].get("Encrypted") == "+" for e in entries) and not secret:
         secret = (password(args.gui) + "\n").encode()
-    if sum(int(files[e].get("Size") or 0) for e in entries) > shutil.disk_usage(folder).free:
+    size = sum(int(files[e]["Size"]) for e in entries)
+    if panel and size > pe.MAX_UNPACKED:
+        raise ValueError("Panel exceeds the package size limit")
+    if (2 * size if panel else size) > shutil.disk_usage(folder).free:
         raise ValueError("Insufficient space for package")
-    # Never recreate archive paths, links or auxiliary executables on disk: each file is written by its own name,
-    # and a VST3 bundle gets its own files alone.
+
+    if panel:
+        # Feed the original files to the ZXP installer for host, path, signature and backup checks.
+        package, scratch = folder / "panel.zxp", folder / "entry"
+        with zipfile.ZipFile(package, "x") as zf:
+            for entry, relative in entries.items():
+                extract(entry, scratch)
+                zf.write(scratch, relative)
+                scratch.unlink()
+        return package, archive_preset_note(files, folder, extract)
+
+    # A single file or a VST3 bundle gets its own files alone.
     top = folder / Path(member).name
     for entry in entries:
         rel = [p for p in entry[len(member):].split("/") if p]
@@ -153,12 +241,8 @@ def unpack(source, folder, args):
             raise ValueError("The archive has a path outside the package: " + entry)
         dest = top.joinpath(*rel)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        with dest.open("xb") as out:
-            result = sp.run([tool, "x", "-so", "-spd", "--", source, entry], input=secret, stdout=out,
-                            stderr=sp.PIPE)
-        if result.returncode or dest.stat().st_size != int(files[entry]["Size"]):
-            raise ValueError("Extraction failed. Check archive integrity and password")
-    return top
+        extract(entry, dest)
+    return top, ""
 
 
 def media_dir(prefix):
@@ -366,12 +450,12 @@ def main(args):
             raise ValueError("Select a package file")
         source = source.resolve()
         with tempfile.TemporaryDirectory(dir=prefix.parent if not args.inspect else None) as folder:
-            package = unpack(source, Path(folder), args)
+            package, note = unpack(source, Path(folder), args)
             if args.inspect:
-                if package:
-                    print(package.name)
+                print(package)
                 return
-            return install(package, prefix, runner, args.interactive)
+            message = install(package, prefix, runner, args.interactive)
+            return message + "\n" + note if note else message
 
 
 if __name__ == "__main__":

@@ -268,6 +268,7 @@ grep -q '^  ok Bundle.vst3$' "$t/out" && grep -q '^  ok Plain.vst3$' "$t/out"
 
 # archives: a package comes before an installer; a VST3 bundle comes whole, without the files of other systems
 if command -v 7zz > /dev/null 2>&1 || command -v 7z > /dev/null 2>&1; then
+    make zxp "$pkg/panel.zxp" id=com.test.panel signed=1
     python3 - "$pkg" <<'PY'
 import sys, zipfile
 from pathlib import Path
@@ -284,6 +285,35 @@ with zipfile.ZipFile(root / "vst.zip", "w") as z:
     z.writestr("Arch/readme.txt", b"x")
 with zipfile.ZipFile(root / "empty.zip", "w") as z:
     z.writestr("readme.txt", b"x")
+
+def panel(z, folder="", source="panel.zxp"):
+    with zipfile.ZipFile(root / source) as package:
+        for name in package.namelist():
+            z.writestr(folder + name, package.read(name))
+
+with zipfile.ZipFile(root / "presets.mbr", "w") as z:
+    z.writestr("pack.info", b"version = 5.3\r\napps = AE\r\nbadgeText = LEGACY")
+with zipfile.ZipFile(root / "presets.zip", "w") as z:
+    z.write(root / "presets.mbr", "Presets.mbr")
+with zipfile.ZipFile(root / "loose.zip", "w") as z:
+    panel(z, "Kit/Panel 4/")
+    z.write(root / "presets.mbr", "Packs/Transitions.mbr")
+    z.writestr("Kit/PC/settings.reg", "ignore")
+    z.writestr("Kit/Adobe Setup.exe", b"MZ")
+    z.writestr("__MACOSX/Kit/Panel 4/CSXS/manifest.xml", b"ignore")
+with zipfile.ZipFile(root / "root.zip", "w") as z:
+    panel(z)
+    z.writestr("other.mbr", b"unknown format")
+with zipfile.ZipFile(root / "panels.zip", "w") as z:
+    panel(z, "One/")
+    panel(z, "One/Two/", "ae.zxp")
+for archive, name in (("escape", "../outside.txt"), ("case", "INDEX.HTML"), ("link", "link.js")):
+    with zipfile.ZipFile(root / (archive + ".zip"), "w") as z:
+        panel(z, "Panel/")
+        info = zipfile.ZipInfo("Panel/" + name)
+        if archive == "link":
+            info.external_attr = 0o120777 << 16
+        z.writestr(info, "../outside")
 PY
     [ "$("$tool" --inspect "$pkg/kit.zip")" = Kit/Panel.zxp ]
     [ "$("$tool" --inspect "$pkg/vst.zip")" = Arch/Zip.vst3 ]
@@ -293,6 +323,48 @@ PY
     [ ! -e "$vst3/readme.txt" ] && [ ! -e "$vst3/Arch" ]
     fails "$tool" "$pkg/empty.zip"
     says "The archive has no plug-in, extension or installer"
+
+    # A loose panel gets the same host, signature and restore checks as a ZXP.
+    [ "$("$tool" --inspect "$pkg/loose.zip")" = "Kit/Panel 4/CSXS/manifest.xml" ]
+    [ ! -e "$cep/com.test.panel" ]
+    ok "$tool" "$pkg/loose.zip"
+    says "Installed the extension Test 1.0.0 (com.test.panel)"
+    says "After Effects only"
+    if grep -q 'PlayerDebugMode' "$t/out"; then cat "$t/out"; exit 1; fi
+    [ -f "$cep/com.test.panel/js/main.js" ]
+    [ "$(find "$cep/com.test.panel" -type f | wc -l)" = 5 ]
+    ok "$tool" --restore "$(backup_of)"
+    [ ! -e "$cep/com.test.panel" ]
+    fails "$tool" "$pkg/presets.mbr"
+    says "After Effects only"
+    fails "$tool" "$pkg/presets.zip"
+    says "After Effects only"
+    fails "$tool" --inspect "$pkg/panels.zip"
+    says "One/CSXS/manifest.xml"
+    fails "$tool" --member "One/Two/CSXS/manifest.xml" "$pkg/panels.zip"
+    says "not for Premiere"
+    [ ! -e "$cep/com.test.ae" ]
+    ok "$tool" --member "One/CSXS/manifest.xml" "$pkg/panels.zip"
+    [ ! -e "$cep/com.test.panel/Two" ]
+    ok "$tool" --restore "$(backup_of)"
+    fails "$tool" "$pkg/escape.zip"
+    says "outside the package"
+    fails "$tool" "$pkg/case.zip"
+    says "two files named"
+    fails "$tool" "$pkg/link.zip"
+    says "has a link"
+    [ ! -e "$cep/com.test.panel" ]
+    ok "$tool" "$pkg/root.zip"
+    says "installed separately"
+    [ -f "$cep/com.test.panel/CSXS/manifest.xml" ]
+    [ ! -e "$cep/com.test.panel/other.mbr" ]
+
+    # The 7z format reports directories via Attributes instead of Folder.
+    seven=$(command -v 7zz || command -v 7z)
+    (cd "$cep" && "$seven" a "$pkg/panel.7z" com.test.panel > /dev/null)
+    ok "$tool" "$pkg/panel.7z"
+    says "in place of version 1.0.0"
+    [ -f "$cep/com.test.panel/js/main.js" ]
 fi
 [ -z "$(find "$drive" -name '.premierenux-new-*')" ]
 grep -qx 'WINE REGISTRY Version 2' "$WINEPREFIX/system.reg"
