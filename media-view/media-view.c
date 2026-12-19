@@ -41,6 +41,8 @@ static int media(const char *path)
         "3dl","aaf","aecap","aegraphic","aep","aepx","ale","bdm","bim","bvh","chproj","cpi","csp","csv",
         "cube","edl","epr","fcpxml","ilut","json","look","mgjson","mogrt","mpl","olut","otio","ppn",
         "prfpset","prproj","prtextstyle","sqpreset","tsv","xml","xmp",
+        /* Motion Bro's CEP panel reads the original package on drop. */
+        "mbr",
         NULL
     };
     const char *ext = strrchr(path, '.');

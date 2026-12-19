@@ -327,9 +327,11 @@ launcher checks the extensions before each start and turns PlayerDebugMode on wh
 at the last start; it also enters a UXP plug-in that Adobe's list leaves out. `extensions.log` in the run's log folder
 has a line for each one.
 
-**Motion Bro.** Install the archive containing the panel, then open it under *Window > Extensions*. Import
-[compatible preset packs](https://motionbro.com/help/how-to-install-a-presets-pack/) separately in Motion Bro.
-Legacy `.mbr` packs that declare `apps = AE` require After Effects. For those transitions, use the Premiere edition.
+**Motion Bro.** Install the archive containing the panel, then open it under *Window > Extensions*. Drag a
+[compatible preset pack](https://motionbro.com/help/how-to-install-a-presets-pack/) (`.mbr`) from your file manager
+onto the panel's package installer or use *Select a Package*. This works by default. If you use an older
+[sandbox media view](media-view/README.md), rebuild its helper and restart Premiere.
+Legacy packs marked `apps = AE` can show previews in Premiere but require After Effects to apply the transitions.
 
 Archive selection prefers an extension or plug-in package, then the Adobe build of an installer. Only the selected file,
 VST3 bundle or CEP panel is installed. Enter passwords at the prompt. Use 7-Zip for archives, Zenity for the menu,

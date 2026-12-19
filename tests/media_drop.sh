@@ -100,6 +100,16 @@ assert drop.known == {'cached', 'native'}
 # initially refuses gets the original coordinate again before the drop.
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
+# Motion Bro needs the original package even when conversion on drop is enabled.
+conn = Mock()
+conn.recv.return_value = drop.struct.pack('<IIHH', 42, 17, 70, 20) + 'P:\\Geçiş Paketi.MBR\0\0'.encode('utf-16le')
+with patch.object(drop, 'unix_path', return_value=drop.output / 'Geçiş Paketi.MBR'), \
+        patch.object(drop, 'target_info', return_value='test'):
+    drop.handle(conn, Mock())
+conn.sendall.assert_not_called()
+assert drop.jobs.empty()
+
 for replies, expected in [([1], [70]), ([0, 1, 1], [70, 71, 70]), ([0, 0, 0], [70, 71, 70])]:
     d, target, source = Mock(), Mock(id=42), Mock(id=17)
     target.__window__ = lambda: 42

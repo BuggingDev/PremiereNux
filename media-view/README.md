@@ -1,11 +1,12 @@
 # Media in a private Bubblewrap session
 
-The optional Linux media view lists directories and the files that Premiere Pro 2027 imports, or that
-`scripts/prepare_media.py` converts, on demand: 205 types of video, sound, pictures, subtitles and captions, and
-projects, graphics, LUTs and the metadata of camera cards (`prproj`, `aaf`, `xml`, `fcpxml`, `edl`, `otio`, `cube`,
-`mogrt`, `psd`, `ai`, ...). Any other file stays hidden. It hides dotfiles, symlinks and special files. Filtering uses
-file names. Only mount trees that you intend to
-share. Wine sees the ordinary Linux paths through Z: and any additional Wine drive letters.
+The optional Linux media view lists directories and files that Premiere Pro 2027 imports or
+`scripts/prepare_media.py` converts on demand. These include video, sound, pictures, subtitles, captions,
+projects, graphics, LUTs and camera card metadata. Motion Bro can also read `.mbr` files via drag and drop
+or *Select a Package*. Applying transitions in Premiere requires a Premiere-compatible pack.
+
+The view filters by file name and hides other file types, dotfiles, symlinks and special files. Only mount
+trees you intend to share. Wine sees the ordinary Linux paths through Z: and any additional Wine drive letters.
 
 Build the helper on Linux with the FUSE 3 development files, pkg-config and a C compiler. The host needs
 `/dev/fuse`, `fusermount3` and `openat2`. Run `bash media-view/build.sh` in the checkout. The example below
