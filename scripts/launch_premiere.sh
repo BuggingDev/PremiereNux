@@ -313,6 +313,8 @@ esac
 # wine-speed/'s gdiplus.dll hands what GDI drew to the screen every PRNUX_SURFACE_FLUSH_MS ms (its own default is 2):
 # 1 ms showed a test program's frames 0.8 to 1.0 ms after the drawing in place of 1.3 to 1.7 (median), for 2 to 3 ms
 # more CPU time per second (docs/performance.md, "Drawing by GDI").
+# Only the bundled GDI+ understands this. It reads the setting once per process.
+export PRNUX_UI_TEXT="${PRNUX_UI_TEXT:-1}"
 export PRNUX_SURFACE_FLUSH_MS="${PRNUX_SURFACE_FLUSH_MS:-1}"
 # Wine waits on events, mutexes and semaphores in the kernel when it can open /dev/ntsync (Linux 6.14 and newer, module
 # ntsync), else each wait is a round trip to the wineserver (docs/performance.md, "Waiting and scheduling").

@@ -14,6 +14,7 @@ if [ $# -lt 3 ]; then
 fi
 EXE=$1 RUNNER=${2%/}
 shift 2
+# GDIPBENCH_FONT=/path/to/AdobeClean-Regular.ttf selects a local Adobe Clean font.
 RUNS=${RUNS:-5} ROUNDS=${ROUNDS:-200}
 for f in "$EXE" "$@" "$RUNNER/bin/wine" "$RUNNER/bin/wineserver"; do
     [ -f "$f" ] || { echo "gdipbench: $f not found" >&2; exit 2; }
@@ -36,6 +37,11 @@ WINEDLLOVERRIDES="mscoree,mshtml=" wine reg add 'HKCU\Software\Wine\Drivers' /v 
 sys32="$t/pfx/drive_c/windows/system32"
 [ -d "$sys32" ] || { echo "gdipbench: FAILED: no Wine prefix was made" >&2; exit 1; }
 cp "$EXE" "$t/pfx/drive_c/gdipbench.exe"
+args=("$ROUNDS")
+if [ -n "${GDIPBENCH_FONT:-}" ]; then
+    cp "$GDIPBENCH_FONT" "$t/pfx/drive_c/AdobeClean-Regular.ttf"
+    args+=(clean)
+fi
 
 # a copy without the mark of Wine's own DLLs, which Wine loads from system32 as a Windows DLL (gdiplus=n)
 place() { # DLL
@@ -54,7 +60,7 @@ for run in $(seq "$RUNS"); do
     for dll in "$@"; do
         n=$((n + 1))
         place "$dll"
-        if ! WINEDLLOVERRIDES="gdiplus=n;mscoree,mshtml=" wine 'C:\gdipbench.exe' "$ROUNDS" > "$t/out" 2> "$t/err" ||
+        if ! WINEDLLOVERRIDES="gdiplus=n;mscoree,mshtml=" wine 'C:\gdipbench.exe' "${args[@]}" > "$t/out" 2> "$t/err" ||
             ! tr -d '\r' < "$t/err" | grep -qx 'gdiplus.dll native'; then
             echo "gdipbench: FAILED: $dll did not run as the gdiplus.dll of the prefix"
             tr -d '\r' < "$t/err" | tail -n 5

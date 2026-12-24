@@ -11,7 +11,7 @@ export PRNUX_CONFIG="$tmp/config" PRNUX_HOME="$tmp/app" PP_DIR="$tmp/app/Premier
 export WINEPREFIX="$tmp/prefix" WINE_BIN_DIR="$tmp/bin" PRNUX_LOG_DIR="$tmp/logs" RESULT="$tmp/result"
 export PRNUX_PRIORITY=0 PRNUX_AUDIO_CHECK=0 PRNUX_PANEL_FIX=0 PRNUX_THREAD_HINTS=0 PRNUX_PREMIERE_SETTINGS=0
 export PRNUX_VULKAN=system PRNUX_RESTART=1 PRNUX_DARK_MENU=0
-unset PRNUX_TIMER_SLACK_SET PRNUX_TIMER_SLACK_NS PRNUX_CPU_WAKE_US
+unset PRNUX_UI_TEXT PRNUX_TIMER_SLACK_SET PRNUX_TIMER_SLACK_NS PRNUX_CPU_WAKE_US
 mkdir -p "$WINE_BIN_DIR" "$PP_DIR"
 touch "$PP_DIR/Adobe Premiere Pro.exe"
 ln -s /bin/false "$WINE_BIN_DIR/wineserver"
@@ -20,6 +20,7 @@ cat > "$WINE_BIN_DIR/wine" <<'FAKE'
 sleep 1
 {
     echo "slack=$(cat /proc/self/timerslack_ns)"
+    echo "ui_text=${PRNUX_UI_TEXT:-}"
     echo "flush=${PRNUX_SURFACE_FLUSH_MS:-}"
     echo "dma=$(python3 -I -c 'import struct; print(struct.unpack("i", open("/dev/cpu_dma_latency", "rb").read(4))[0])' 2> /dev/null || echo unreadable)"
 } > "$RESULT"
@@ -45,7 +46,9 @@ pgrep -f "cpu_latency.py 0 " > /dev/null && { echo "FAIL the request outlives th
 PRNUX_TIMER_SLACK_NS=0 PRNUX_CPU_WAKE_US=off scripts/launch_premiere.sh > /dev/null 2>&1
 LOGD=$(cat "$PRNUX_LOG_DIR/LATEST")
 check "PRNUX_TIMER_SLACK_NS=0 leaves the default" '^slack=50000$' "$RESULT"
-PRNUX_SURFACE_FLUSH_MS=4 scripts/launch_premiere.sh > /dev/null 2>&1
+check "small label smoothing defaults on" '^ui_text=1$' "$RESULT"
+PRNUX_UI_TEXT=0 PRNUX_SURFACE_FLUSH_MS=4 scripts/launch_premiere.sh > /dev/null 2>&1
+check "small label smoothing can be disabled" '^ui_text=0$' "$RESULT"
 check "PRNUX_SURFACE_FLUSH_MS stays the user's" '^flush=4$' "$RESULT"
 check "PRNUX_CPU_WAKE_US=off leaves the idle states" 'keep their deep idle states' "$LOGD/cpu.log"
 

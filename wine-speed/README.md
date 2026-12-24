@@ -10,7 +10,7 @@ or puts back, the runner's own files. What the files change and how it was measu
 
 | File | Wine source | Patches of this folder | What they change | Pin in `install.sh` |
 |---|---|---|---|---|
-| `gdiplus.dll` | `dlls/gdiplus` | `gdiplus-fast`, `gdiplus-text`, `gdiplus-draw`, `gdiplus-flush` | faster regions, fills, text and images, with the same results; a thread that hands what GDI drew to the screen every 2 ms (the launcher sets 1 ms) | `GDIPLUS_SHA` |
+| `gdiplus.dll` | `dlls/gdiplus` | `gdiplus-fast`, `gdiplus-text`, `gdiplus-flush`, `gdiplus-draw`, `gdiplus-labels` | faster regions, fills, text and images, with the same results; a thread that hands what GDI drew to the screen every 2 ms (the launcher sets 1 ms) | `GDIPLUS_SHA` |
 | `winmm.dll` | `dlls/winmm` | `winmm-clock` | the playing position by the audio clock, and buffers handed on and given back as the sound plays | `WINMM_SHA` |
 | `winepulse.so` | `dlls/winepulse.drv` | `winepulse-clock` | an even clock for sound that plays through PulseAudio or PipeWire | `WINEPULSE_SHA` |
 | `comdlg32.dll` | `dlls/comdlg32` | `comdlg32-state`, `comdlg32-import` | controls that a program adds to the file dialog look enabled or disabled as they are; the dialog opens large, answers at once to a selection of many files, has buttons for your folders and a path box, opens where a file was chosen the last time, can hand Premiere editing copies of files that it does not import, and joins the preset files chosen in *Import Presets* into one | `COMDLG32_SHA` |

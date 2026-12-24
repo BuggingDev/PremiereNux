@@ -139,6 +139,22 @@ A frame is on the screen only once Wine has handed it to the X server. Two place
 PremiereNux changes both. Both were measured with test programs on Xwayland under KWin (the time from the drawing to the
 change of the pixel in the X server), not with Premiere.
 
+### Small labels
+
+The launcher enables `PRNUX_UI_TEXT=1` for the bundled GDI+. For unrotated Adobe Clean faces up to 20 pixels
+tall, the display DC path requests ClearType. On the software path only opaque, light grey labels get a modest
+increase in partial coverage (at most 8 of 64 levels). Empty and solid pixels stay unchanged. The filter matches
+the font and brush, so it can also affect matching text drawn by a plug-in. Set `PRNUX_UI_TEXT=0` before launch
+to restore the old rasterization while keeping the allocation changes.
+
+`gdiplus-labels.patch` reuses the font already held by a cached DC, keeps short position lists and small masks
+on the stack, and avoids clearing a solid brush buffer that will be overwritten in full. In a local Wine 11.17
+null-driver run with Adobe Clean Regular, 11–15 px, median of three 500-round runs, drawing a label on a bitmap
+took 5.76 µs versus 6.07 µs before the patch. On a memory DC it took 9.82 µs versus 10.12 µs. These timings
+measure drawing calls, not playback or whole-window latency. To measure the two rendering modes separately,
+set `GDIPBENCH_FONT` to the local path of `AdobeClean-Regular.ttf` and run `gdipbench.sh` with one DLL at a
+time. The pixel hashes can differ between modes.
+
 ### Drawing by GDI: the flush thread
 
 Wine keeps what GDI draws into a window in a *window surface*, and copies it to the X server only when a thread of the

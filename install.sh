@@ -95,7 +95,7 @@ SHIM_SHA=9beafdb145d4ff27de9624cef9dccf98fddc8a164f451a9c88ae7114723c84af
 # win32u.so as the runner above has them, the first eight as wine-speed/build.sh builds them (it prints the hashes), and win32u.so after
 # scripts/font_cache.py (64 unused fonts)
 GDIPLUS_STOCK_SHA=24e93266ecd45c576931f6f363446f651f00b562019d17ab98323478068ab7bd
-GDIPLUS_SHA=533c188eaf4098480a77347f6b4a59efab74a5b75f4c5857d82c17b9d87a4664
+GDIPLUS_SHA=2a6da8e583fcdff03a921179ebfd186f37c0534f9a8a0ee850a970affcd3f646
 WINMM_STOCK_SHA=254b04685cf111a1640f34a38c98afacb7f6bf9ceb53485baec8f818c80dad11
 WINMM_SHA=3f9ed3fd321d6de1c3ee761c8f44b6472deea065321a0f76680775b1a7f1c877
 COMDLG32_STOCK_SHA=615dba168f358ecab5c2fb32996a0caed7dcb74216e1529d19bdc810c9b0f91e

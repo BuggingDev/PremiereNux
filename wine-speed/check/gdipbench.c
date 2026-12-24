@@ -206,9 +206,15 @@ int main(int argc, char **argv)
 
         fprintf(stderr, "gdiplus.dll %s\n", memcmp(base + 0x40, "Wine builtin DLL", 16) ? "native" : "builtin");
     }
-    if (GdipCreateFontFamilyFromName(L"Tahoma", NULL, &family) != Ok)
+    /* Optional local font for the UI benchmark. No Adobe fonts are distributed. */
+    if (argc > 2 && !AddFontResourceExW(L"C:\\AdobeClean-Regular.ttf", FR_PRIVATE, NULL))
     {
-        fprintf(stderr, "no Tahoma\n");
+        fprintf(stderr, "cannot load AdobeClean-Regular.ttf\n");
+        return 1;
+    }
+    if (GdipCreateFontFamilyFromName(argc > 2 ? L"Adobe Clean" : L"Tahoma", NULL, &family) != Ok)
+    {
+        fprintf(stderr, "requested font unavailable\n");
         return 1;
     }
     for (i = 0; i < 4; i++)

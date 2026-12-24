@@ -1,0 +1,182 @@
+PremiereNux: reuse fonts and short label buffers. PRNUX_UI_TEXT=1 improves small Adobe Clean labels.
+
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -8905,6 +8905,24 @@
+     return Ok;
+ }
+
++/* Match only small UI faces. Leave other fonts and rotated text alone. */
++static BOOL clean_label(const LOGFONTW *lf)
++{
++    static LONG enabled;
++    LONG state;
++    WCHAR value[4];
++
++    if (lf->lfHeight < -20 || lf->lfHeight >= 0 || lf->lfEscapement ||
++        wcsncmp(lf->lfFaceName, L"Adobe Clean", 11)) return FALSE;
++    if (!(state = InterlockedCompareExchange(&enabled, 0, 0)))
++    {
++        state = GetEnvironmentVariableW(L"PRNUX_UI_TEXT", value, ARRAY_SIZE(value)) == 1 &&
++                value[0] == '1' ? 1 : -1;
++        InterlockedExchange(&enabled, state);
++    }
++    return state == 1;
++}
++
+ static GpStatus GDI32_GdipDrawDriverString(GpGraphics *graphics, GDIPCONST UINT16 *text, INT length,
+                                            GDIPCONST GpFont *font, GDIPCONST GpStringFormat *format,
+                                            GDIPCONST GpBrush *brush, GDIPCONST PointF *positions,
+@@ -8913,7 +8931,11 @@
+     INT save_state;
+     GpPointF pt, *real_positions=NULL;
+     INT *eto_positions=NULL;
++    struct font_dc dc;
++    BOOL cached;
+     HFONT hfont;
++    GpPointF points[32];
++    INT advances[64];
+     LOGFONTW lfw;
+     UINT eto_flags=0;
+     GpStatus status;
+@@ -8925,12 +8947,12 @@
+
+     if (!(flags & DriverStringOptionsRealizedAdvance) && length > 1)
+     {
+-        real_positions = malloc(sizeof(*real_positions) * length);
+-        eto_positions = malloc(sizeof(*eto_positions) * 2 * length);
++        real_positions = length <= ARRAY_SIZE(points) ? points : malloc(sizeof(*real_positions) * length);
++        eto_positions = length <= ARRAY_SIZE(points) ? advances : malloc(sizeof(*eto_positions) * 2 * length);
+         if (!real_positions || !eto_positions)
+         {
+-            free(real_positions);
+-            free(eto_positions);
++            if (real_positions != points) free(real_positions);
++            if (eto_positions != advances) free(eto_positions);
+             return OutOfMemory;
+         }
+     }
+@@ -8938,8 +8960,8 @@
+     status = gdi_dc_acquire(graphics, &hdc);
+     if (status != Ok)
+     {
+-        free(real_positions);
+-        free(eto_positions);
++        if (real_positions != points) free(real_positions);
++        if (eto_positions != advances) free(eto_positions);
+         return status;
+     }
+
+@@ -8958,7 +8980,11 @@
+     pt = positions[0];
+     gdip_transform_points(graphics, WineCoordinateSpaceGdiDevice, CoordinateSpaceWorld, &pt, 1);
+
+-    get_font_hfont(graphics, font, format, &hfont, &lfw, matrix);
++    get_font_logfont(graphics, font, matrix, &lfw);
++    if (clean_label(&lfw) && GetDeviceCaps(hdc, TECHNOLOGY) == DT_RASDISPLAY)
++        lfw.lfQuality = CLEARTYPE_QUALITY;
++    cached = save_state && acquire_font_dc(&lfw, &dc);
++    hfont = cached ? dc.hfont : CreateFontIndirectW(&lfw);
+
+     if (!(flags & DriverStringOptionsRealizedAdvance) && length > 1)
+     {
+@@ -9006,10 +9032,11 @@
+
+     RestoreDC(hdc, save_state);
+
+-    DeleteObject(hfont);
+-
+-    free(real_positions);
+-    free(eto_positions);
++    if (cached) release_font_dc(&dc);
++    else DeleteObject(hfont);
++
++    if (real_positions != points) free(real_positions);
++    if (eto_positions != advances) free(eto_positions);
+
+     gdi_dc_release(graphics, hdc);
+
+@@ -9040,7 +9067,8 @@
+     } local_glyphs[32], *glyphs;
+     BYTE *glyph_data = NULL;
+     DWORD glyph_data_size = 0, glyph_data_used = 0;
+-    BYTE *text_mask;
++    BYTE local_mask[2048], *text_mask;
++    size_t area;
+     int text_mask_stride;
+     BYTE *pixel_data;
+     int pixel_data_stride;
+@@ -9113,7 +9141,7 @@
+         int left, top, right, bottom;
+         BOOL have_bits = FALSE;
+
+-        if (glyph_data_size - glyph_data_used < 4096)
++        if (glyph_data_size - glyph_data_used < 256)
+         {
+             DWORD size = max(glyph_data_size * 2, glyph_data_used + 4096);
+             BYTE *data = realloc(glyph_data, size);
+@@ -9222,7 +9250,8 @@
+         return Ok;
+     }
+
+-    text_mask = calloc(1, (max_x - min_x) * (max_y - min_y));
++    area = (size_t)(max_x - min_x) * (max_y - min_y);
++    text_mask = area <= sizeof(local_mask) ? memset(local_mask, 0, area) : calloc(1, area);
+     text_mask_stride = max_x - min_x;
+
+     if (!text_mask)
+@@ -9267,10 +9296,11 @@
+     free(glyph_data);
+
+     /* get the brush data */
+-    pixel_data = calloc((max_x - min_x) * (max_y - min_y), 4);
++    pixel_data = brush->bt == BrushTypeSolidColor && area <= SIZE_MAX / 4 ?
++                 malloc(area * 4) : calloc(area, 4);
+     if (!pixel_data)
+     {
+-        free(text_mask);
++        if (text_mask != local_mask) free(text_mask);
+         return OutOfMemory;
+     }
+
+@@ -9286,7 +9316,20 @@
+         DWORD color = ((const GpSolidFill *)brush)->color;
+         DWORD *out = (DWORD *)pixel_data;
+         size_t i, count = (size_t)pixel_area.Width * pixel_area.Height;
+-        for (i = 0; i < count; ++i)
++        /* Lift partial coverage of light grey labels on dark panels by at most
++         * eight steps out of 64. Preserve the glyph bounds and both endpoints. */
++        if ((color >> 24) == 255 && GetRValue(color) >= 128 &&
++            GetRValue(color) == GetGValue(color) && GetGValue(color) == GetBValue(color) &&
++            clean_label(&lfw))
++        {
++            for (i = 0; i < count; ++i)
++            {
++                unsigned int v = text_mask[i];
++                v += (v * (64 - v) + 64) >> 7;
++                out[i] = (color & 0xffffff) | ((255 * v >> 6) << 24);
++            }
++        }
++        else for (i = 0; i < count; ++i)
+             out[i] = (color & 0xffffff) | (((color >> 24) * text_mask[i] >> 6) << 24);
+     }
+     else
+@@ -9294,7 +9337,7 @@
+         stat = brush_fill_pixels(graphics, (GpBrush*)brush, (DWORD*)pixel_data, &pixel_area, pixel_area.Width);
+         if (stat != Ok)
+         {
+-            free(text_mask);
++            if (text_mask != local_mask) free(text_mask);
+             free(pixel_data);
+             return stat;
+         }
+@@ -9313,8 +9356,8 @@
+         }
+     }
+
+-    free(text_mask);
++    if (text_mask != local_mask) free(text_mask);
+
+     gdi_transform_acquire(graphics);
+
+     /* draw the result */

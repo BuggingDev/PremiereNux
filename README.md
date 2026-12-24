@@ -396,6 +396,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_CPU_WAKE_US=...` | 0 | while Premiere runs, keep the CPUs in idle states that wake up within this many microseconds (0: polling, the most power; 2: also C1E; `off`: leave them); needs write access to `/dev/cpu_dma_latency` ([details](docs/performance.md#waking-up-on-time-timer-slack-and-idle-states)) |
 | `PRNUX_TIMER_SLACK_NS=N` | 1 | timer slack of Premiere's processes in ns (the kernel's default is 50000); 0 leaves the kernel's |
 | `PRNUX_EXT_CHECK=0` *(env)* | 1 | leave out the check of extensions and UXP plug-ins before a start (PlayerDebugMode for an extension without a signature, Adobe's list of UXP plug-ins) |
+| `PRNUX_UI_TEXT=0` | 1 | Restore the previous rendering of small Adobe Clean labels on the next launch. The bundled GDI+ uses ClearType for display DCs and increases edge coverage for light grey text in software. Font sizes, spacing and desktop DPI stay the same. |
 | `PRNUX_DARK_MENU=0` | 1 | leave Wine's colors as they are (the launcher gives the menu bar, drop-down menus and the window color Premiere's dark grey, and Windows' own dialogs, such as *Import*, a dark face) |
 | `PRNUX_VULKAN=...` | `auto` | the Vulkan driver: `auto`, `dzn` (Vulkan on Direct3D 12) or `system` |
 | `PRNUX_DISPLAY=...` | `auto` | Wine's display driver: `x11` (on Xwayland under a Wayland desktop), or `wayland`; `auto` takes X11 unless there is no X server ([details](docs/how-it-works.md#x11-or-wayland)) |
