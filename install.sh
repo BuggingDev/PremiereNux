@@ -830,9 +830,6 @@ step "Scripts and menu entry"
 mkdir -p "$PRNUX_HOME/scripts"
 cp "$HERE"/scripts/*.sh "$HERE"/scripts/*.py "$PRNUX_HOME/scripts/"
 chmod 755 "$PRNUX_HOME"/scripts/*.sh "$PRNUX_HOME"/scripts/*.py
-step "NukeAV H.264 and Opus importer"
-run "installing direct MP4 playback and setting NukeAV's audio-cache policy" \
-    python3 -I "$PRNUX_HOME/scripts/nukeav_setup.py" --prefix "$WINEPREFIX"
 if [[ $COMPOSER == 1 ]]; then
     run "building Animation Composer support" bash "$HERE/composer/install.sh"
 elif [[ $COMPOSER == auto ]]; then
@@ -947,6 +944,10 @@ else
     note "no C compiler: a dialog that Premiere opens for dropped files will take no input, and the eyedroppers take black on Xwayland ($(prnux_pkg_hint gcc))"
 fi
 case "$DROP_LIB" in *[[:space:]:]*) note "the launcher cannot load $DROP_LIB: LD_PRELOAD splits paths at spaces and colons" ;; esac
+
+step "NukeAV H.264 and Opus importer"
+run "installing direct MP4 playback and setting NukeAV's audio-cache policy" \
+    python3 -I "$PRNUX_HOME/scripts/nukeav_setup.py" --prefix "$WINEPREFIX"
 
 step "Present layer"
 # A window that DXVK or vkd3d-proton shows inside another one (a child window, as Premiere's monitors are on the DirectX
