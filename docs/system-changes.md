@@ -54,6 +54,7 @@ Why each one is needed: [docs/how-it-works.md](how-it-works.md) and [docs/perfor
 |---|---|
 | `~/.local/share/premierenux/` | the install folder (`--home DIR` puts it elsewhere), below |
 | `~/.config/premierenux/premierenux.conf` | the settings file: where the parts are (`PRNUX_HOME`, `WINE_BIN_DIR`, `WINEPREFIX`, `PP_DIR`, `DZN_PREFIX`, `PRNUX_GL_PREFIX`), `PRNUX_DISABLE_CUDA=1` without `--cuda`, and the settings that you add |
+| `wineprefix/drive_c/windows/Fonts/tahoma.ttf` and `tahomabd.ttf` | At launch, add copies of the pinned Wine fonts with smoothing enabled at 9–16 ppem. Existing fonts are kept. `PRNUX_UI_TEXT=0` removes only copies matching the generated hashes. |
 | `~/.local/share/applications/premierenux.desktop` | the menu entry, with its right-click actions; it opens `.prproj` files |
 | `~/.local/share/applications/premierenux-plugin.desktop` | *Install in Premiere* in Open With and the applications menu |
 | `~/.local/share/mime/packages/premierenux.xml` and `premierenux-plugins.xml` | The first registers `.prproj`. The second registers `.zxp`, `.ccx`, `.aex`, `.prm` and `.vst3`. The installer refreshes the MIME and desktop databases when the update tools are installed. |

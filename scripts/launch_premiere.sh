@@ -111,6 +111,16 @@ if "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1; then
         exit 1
     }
 fi
+# Wine scans the prefix fonts on first start. Premiere uses Tahoma for small
+# panel labels as well as menus. The runner disables smoothing at those sizes.
+export PRNUX_UI_TEXT="${PRNUX_UI_TEXT:-1}"
+fonts="$WINEPREFIX/drive_c/windows/Fonts"
+if [[ $PRNUX_UI_TEXT != 1 || ! -f "$fonts/tahoma.ttf" || ! -f "$fonts/tahomabd.ttf" ]]; then
+    if command -v python3 >/dev/null && [ -f "$HERE/ui_fonts.py" ]; then
+        python3 -I "$HERE/ui_fonts.py" "$WINE_BIN_DIR" "$WINEPREFIX" "$PRNUX_UI_TEXT" ||
+            echo "Could not update Wine font smoothing" >&2
+    fi
+fi
 case "${PRNUX_AUDIO_LATENCY:-}" in
     '' | *[!0-9]*) ;;
     *) export PULSE_LATENCY_MSEC="${PULSE_LATENCY_MSEC:-$PRNUX_AUDIO_LATENCY}" ;;
@@ -313,8 +323,6 @@ esac
 # wine-speed/'s gdiplus.dll hands what GDI drew to the screen every PRNUX_SURFACE_FLUSH_MS ms (its own default is 2):
 # 1 ms showed a test program's frames 0.8 to 1.0 ms after the drawing in place of 1.3 to 1.7 (median), for 2 to 3 ms
 # more CPU time per second (docs/performance.md, "Drawing by GDI").
-# Only the bundled GDI+ understands this. It reads the setting once per process.
-export PRNUX_UI_TEXT="${PRNUX_UI_TEXT:-1}"
 export PRNUX_SURFACE_FLUSH_MS="${PRNUX_SURFACE_FLUSH_MS:-1}"
 # Wine waits on events, mutexes and semaphores in the kernel when it can open /dev/ntsync (Linux 6.14 and newer, module
 # ntsync), else each wait is a round trip to the wineserver (docs/performance.md, "Waiting and scheduling").
