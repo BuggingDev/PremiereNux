@@ -19,11 +19,18 @@ echo mock > "$app/Adobe Premiere Pro.exe"
 MOCK
 printf '#!/bin/bash\n[[ $1 == -w && ${MODE:-} != busy ]]\n' > "$tmp/bin/wineserver"
 chmod +x "$tmp/bin/"*
-./install.sh --setup "$media" --dry-run > /dev/null
+# install.sh refuses root, also for a dry run (which changes nothing): as root, its `id -u` gets another answer
+mkdir -p "$tmp/user"
+if [ "$(id -u)" = 0 ]; then
+    printf '#!/bin/bash\n[ "$*" = -u ] && { echo 1000; exit; }\nexec %q "$@"\n' "$(command -v id)" > "$tmp/user/id"
+    chmod +x "$tmp/user/id"
+fi
+installer() { PATH="$tmp/user:$PATH" ./install.sh "$@"; }
+installer --setup "$media" --dry-run > /dev/null
 [[ ! -e $XDG_DATA_HOME ]]
 touch "$media/Set-up.exe"
-if ./install.sh --setup "$media" --dry-run &>/dev/null; then exit 1; fi
-if ./install.sh --setup "$media/setup" --windows "$tmp" --dry-run &>/dev/null; then exit 1; fi
+if installer --setup "$media" --dry-run &>/dev/null; then exit 1; fi
+if installer --setup "$media/setup" --windows "$tmp" --dry-run &>/dev/null; then exit 1; fi
 source scripts/setup_media.sh
 say() { :; }
 die() { exit 1; }

@@ -36,6 +36,8 @@ PY
 fake=$!
 timeout 6 python3 -I scripts/premiere_latency.py "$fake" > "$tmp/log" 2>&1 || true
 nice_limit=$(( 20 - $(ulimit -H -e) ))  # the lowest nice value this user may set
+# root (CAP_SYS_NICE) is not held to that limit: -20 is reached when this user may set any value
+[ "$(nice -n -40 nice 2> /dev/null)" != -20 ] || nice_limit=-20
 start=$(ps -o ni= -p "$fake" | tr -d ' ')  # the nice value the threads started with (the shell's)
 fail=0
 check() { # TID NAME NICE
