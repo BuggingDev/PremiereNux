@@ -38,4 +38,17 @@ unset MODE
 setup_media "$media/setup/SET-UP.exe"
 [[ $OPT_PP == "$OPT_WIN/Program Files/Adobe/Adobe Premiere Pro 2026" ]]
 [[ -s "$OPT_PP/Adobe Premiere Pro.exe" && $WINEPREFIX == "$tmp/runtime" ]]
+# Simulate a broker left running after setup, with and without an active installer.
+(
+    export WINEPREFIX="${OPT_WIN%/drive_c}"
+    printf 'AdobeIPCBroker.' > "/proc/$BASHPID/comm"
+    broker_pid=$BASHPID
+    prnux_prefix_pids() { echo "$broker_pid"; }
+    if setup_broker_idle; then exit 1; fi
+    mkdir -p "$OPT_PP/AMT"
+    echo mock > "$OPT_PP/AMT/application.xml"
+    setup_broker_idle
+    prnux_prefix_pids() { echo "$broker_pid"; echo "$$"; }
+    if setup_broker_idle; then exit 1; fi
+)
 echo "Setup media tests passed"

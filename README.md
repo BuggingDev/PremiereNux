@@ -235,6 +235,8 @@ files together, and run one of these:
 - Complete Adobe's prompts with the default `C:` location and close the installer: PremiereNux then finds Premiere and
   imports it. `--yes` accepts PremiereNux's defaults only, so Adobe's sign-in and system password prompts may still
   appear.
+- If only AdobeIPCBroker and Wine services remain after setup and the Premiere executable and metadata
+  are present, import continues after ten seconds. Other child processes still get up to one hour.
 - To resume after Adobe's setup, run `./install.sh --windows "/printed/prefix/drive_c" --yes`. Keep the setup prefix
   until the import works. Premiere files already in the runtime prefix are skipped unless you add `--force`.
 

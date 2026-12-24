@@ -21,7 +21,7 @@ printf '[Desktop Entry]\nExec=env WINEPREFIX="/home/x/.wine" wine other.exe\n' >
 awk '/^step "Scripts and menu entry"/ { p = 1 } /^step "Drop library"/ { p = 0 } p' install.sh > "$tmp/step.sh"
 grep -q 'premierenux.desktop' "$tmp/step.sh"
 desk="$tmp/Masaüstü"
-mkdir -p "$desk"
+[ ! -e "$desk" ]
 run_step() {
     (
         step() { :; }
@@ -91,7 +91,7 @@ desktop_dir() {
         # shellcheck disable=SC1091
         . scripts/common.sh
         [ "$2" = with ] || PATH="$tmp/bin"
-        prnux_desktop_dir
+        prnux_desktop_dir "${3:-}"
     )
 }
 for how in with without; do
@@ -99,6 +99,9 @@ for how in with without; do
     [ "$(desktop_dir '$HOME/Masaüstü' "$how")" = "$home/Masaüstü" ]
     [ "$(desktop_dir "$home/Masaüstü/" "$how")" = "$home/Masaüstü" ]
     [ -z "$(desktop_dir '$HOME/Desktop' "$how")" ]
+    [ "$(desktop_dir '$HOME/Desktop' "$how" install)" = "$home/Desktop" ]
+    [ ! -e "$home/Desktop" ]
+    [ -z "$(desktop_dir '$HOME/' "$how" install)" ]
     [ -z "$(desktop_dir '$HOME/' "$how")" ]
 done
 if command -v update-mime-database > /dev/null 2>&1; then

@@ -192,6 +192,10 @@ prnux_desktop_dir() {
     fi
     [ -n "$d" ] || d="$HOME/Desktop"
     case "${d%/}" in "${HOME%/}" | "") return 0 ;; esac
+    if [[ ${1:-} == install && $d == "$HOME/"* && $d != */../* && $d != */.. ]]; then
+        printf '%s\n' "${d%/}"
+        return 0
+    fi
     [ -d "$d" ] && printf '%s\n' "${d%/}"
     return 0
 }

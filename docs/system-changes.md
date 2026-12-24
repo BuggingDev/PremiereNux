@@ -58,7 +58,7 @@ Why each one is needed: [docs/how-it-works.md](how-it-works.md) and [docs/perfor
 | `~/.local/share/applications/premierenux-plugin.desktop` | *Install in Premiere* in Open With and the applications menu |
 | `~/.local/share/mime/packages/premierenux.xml` and `premierenux-plugins.xml` | The first registers `.prproj`. The second registers `.zxp`, `.ccx`, `.aex`, `.prm` and `.vst3`. The installer refreshes the MIME and desktop databases when the update tools are installed. |
 | `~/.local/share/file-manager/scripts/premierenux-install` | A command that takes the selected file as a single argument |
-| `<desktop folder>/premierenux.desktop` | a copy of the menu entry, executable, and marked as trusted with `gio` (`metadata::trusted`, `metadata::xfce-exe-checksum`) for GNOME's desktop icons and Xfce. `--no-desktop-icon` leaves it out |
+| `<desktop folder>/premierenux.desktop` | a copy of the menu entry (creates the desktop directory under your home if missing), executable, and marked as trusted with `gio` (`metadata::trusted`, `metadata::xfce-exe-checksum`) for GNOME's desktop icons and Xfce. `--no-desktop-icon` leaves it out |
 | `~/.local/share/premierenux-setup/pfx.*` | only with `--setup`: the Wine prefixes in which Adobe's `Set-up.exe` ran |
 | `~/.cache/winetricks/` | winetricks' download cache |
 

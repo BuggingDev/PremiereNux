@@ -328,7 +328,7 @@ nice_plan() {
 
 # the desktop folder for the shortcut (empty: none, or --no-desktop-icon)
 DESK=""; DESK_DONE=""
-[ "$DESKTOP_ICON" = 1 ] && DESK=$(prnux_desktop_dir)
+[ "$DESKTOP_ICON" = 1 ] && DESK=$(prnux_desktop_dir install)
 if [ -n "$DESK" ]; then DESK_PLAN="$DESK/premierenux.desktop"
 elif [ "$DESKTOP_ICON" = 0 ]; then DESK_PLAN="skipped (--no-desktop-icon)"
 else DESK_PLAN="skipped: no desktop folder (XDG_DESKTOP_DIR)"; fi
@@ -719,8 +719,14 @@ step "DXVK and vkd3d-proton"
 if [ -f "$SYS32/dxgi.dll" ] && ! grep -aq "Wine builtin DLL" "$SYS32/dxgi.dll" && [ -f "$SYS32/d3d12.dll" ] && ! grep -aq "Wine builtin DLL" "$SYS32/d3d12.dll" && [ "$FORCE" = 0 ]; then
     good "found"
 else
-    fetch "$DXVK_URL" "$DL/dxvk-3.0.1.tar.gz" "$DXVK_SHA"
-    fetch "$VKD3D_URL" "$DL/vkd3d-proton-3.0.1.tar.zst" "$VKD3D_SHA"
+    fetch "$DXVK_URL" "$DL/dxvk-3.0.1.tar.gz" "$DXVK_SHA" &
+    dxvk_pid=$!
+    fetch "$VKD3D_URL" "$DL/vkd3d-proton-3.0.1.tar.zst" "$VKD3D_SHA" &
+    vkd3d_pid=$!
+    download_failed=0
+    wait "$dxvk_pid" || download_failed=1
+    wait "$vkd3d_pid" || download_failed=1
+    [ "$download_failed" = 0 ] || die "DXVK or vkd3d-proton download failed"
     run "unpacking DXVK" tar -xzf "$DL/dxvk-3.0.1.tar.gz" -C "$DL"
     for dll in d3d9 d3d10core d3d11 dxgi; do
         cp "$DL/dxvk-3.0.1/x64/$dll.dll" "$SYS32/"
@@ -914,7 +920,7 @@ good "menu entry: $APPS/premierenux.desktop (it also opens .prproj files)"
 # GNOME's desktop icons and Xfce also want it marked as trusted (gio metadata, ignored where gvfs does not run).
 if [ -n "$DESK" ]; then
     ICON="$DESK/premierenux.desktop"
-    if install -m 755 "$APPS/premierenux.desktop" "$ICON"; then
+    if mkdir -p -- "$DESK" && install -m 755 "$APPS/premierenux.desktop" "$ICON"; then
         if have gio; then
             gio set "$ICON" metadata::trusted true > /dev/null 2>&1 || true
             sum=$(sha256sum "$ICON" | cut -c1-64)

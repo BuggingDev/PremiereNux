@@ -1,5 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Sourced by install.sh. Only the setup subprocess uses the system Wine prefix.
+# AdobeIPCBroker can keep the setup prefix alive indefinitely. Only skip the
+# remaining wait after setup exits successfully and the product is present.
+setup_broker_idle() {
+    local app pid name broker=0
+    local -a apps=("$WINEPREFIX/drive_c/Program Files/Adobe"/Adobe\ Premiere\ Pro\ 20*)
+    [[ ${#apps[@]} == 1 ]] || return 1
+    app=${apps[0]}
+    [[ -s "$app/Adobe Premiere Pro.exe" && -s "$app/AMT/application.xml" ]] || return 1
+    while read -r pid; do
+        IFS= read -r name < "/proc/$pid/comm" || return 1
+        case "$name" in
+            AdobeIPCBroker.|AdobeIPCBroker.exe) broker=1 ;;
+            wineserver|services.exe|explorer.exe|winedevice.exe|svchost.exe|plugplay.exe|lsass.exe|rpcss.exe) ;;
+            *) return 1 ;;
+        esac
+    done < <(prnux_prefix_pids '.')
+    [[ $broker == 1 ]]
+}
+
 setup_media() {
     local media exe base prefix folder
     local -a matches=()
@@ -37,7 +56,16 @@ setup_media() {
         cd -- "${exe%/*}" || exit 1
         wine "./$name" || exit 1
         # Some bootstrap installers leave child processes running.
-        timeout 1h wineserver -w || exit 1
+        if timeout 10s wineserver -w; then
+            exit 0
+        elif [[ $? != 124 ]]; then
+            exit 1
+        fi
+        if setup_broker_idle; then
+            say "  Adobe setup finished. Continuing while AdobeIPCBroker runs in the setup prefix."
+        else
+            timeout 3590s wineserver -w || exit 1
+        fi
     ) || die "Setup failed or timed out. Check $prefix before retrying."
     OPT_WIN="$prefix/drive_c"
     matches=()
