@@ -362,7 +362,7 @@ ask_yn "Start the installation?" y || { say "cancelled"; exit 1; }
 mkdir -p "$PRNUX_HOME/downloads" "$PRNUX_LOG_DIR"
 LOG="$PRNUX_LOG_DIR/install_$(date +%Y%m%d_%H%M%S).log"
 say "  log: $LOG"
-STEP=0; TOTAL=18
+STEP=0; TOTAL=19
 step() { STEP=$((STEP + 1)); head1 "[$STEP/$TOTAL] $*"; }
 
 # run DESCRIPTION CMD...: output goes to the log; on failure the tail is shown (stdin is closed, the log is capped)
@@ -830,6 +830,9 @@ step "Scripts and menu entry"
 mkdir -p "$PRNUX_HOME/scripts"
 cp "$HERE"/scripts/*.sh "$HERE"/scripts/*.py "$PRNUX_HOME/scripts/"
 chmod 755 "$PRNUX_HOME"/scripts/*.sh "$PRNUX_HOME"/scripts/*.py
+step "NukeAV H.264 and Opus importer"
+run "installing direct MP4 playback and setting NukeAV's audio-cache policy" \
+    python3 -I "$PRNUX_HOME/scripts/nukeav_setup.py" --prefix "$WINEPREFIX"
 if [[ $COMPOSER == 1 ]]; then
     run "building Animation Composer support" bash "$HERE/composer/install.sh"
 elif [[ $COMPOSER == auto ]]; then
