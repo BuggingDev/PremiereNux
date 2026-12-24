@@ -362,7 +362,7 @@ ask_yn "Start the installation?" y || { say "cancelled"; exit 1; }
 mkdir -p "$PRNUX_HOME/downloads" "$PRNUX_LOG_DIR"
 LOG="$PRNUX_LOG_DIR/install_$(date +%Y%m%d_%H%M%S).log"
 say "  log: $LOG"
-STEP=0; TOTAL=18
+STEP=0; TOTAL=19
 step() { STEP=$((STEP + 1)); head1 "[$STEP/$TOTAL] $*"; }
 
 # run DESCRIPTION CMD...: output goes to the log; on failure the tail is shown (stdin is closed, the log is capped)
@@ -944,6 +944,10 @@ else
     note "no C compiler: a dialog that Premiere opens for dropped files will take no input, and the eyedroppers take black on Xwayland ($(prnux_pkg_hint gcc))"
 fi
 case "$DROP_LIB" in *[[:space:]:]*) note "the launcher cannot load $DROP_LIB: LD_PRELOAD splits paths at spaces and colons" ;; esac
+
+step "NukeAV H.264 and Opus importer"
+run "installing direct MP4 playback and setting NukeAV's audio-cache policy" \
+    python3 -I "$PRNUX_HOME/scripts/nukeav_setup.py" --prefix "$WINEPREFIX"
 
 step "Present layer"
 # A window that DXVK or vkd3d-proton shows inside another one (a child window, as Premiere's monitors are on the DirectX
