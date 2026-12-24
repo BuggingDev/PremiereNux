@@ -6,6 +6,12 @@ set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
+# install.sh refuses root, also for a dry run (which changes nothing): as root, its `id -u` gets another answer
+mkdir -p "$tmp/user"
+if [ "$(id -u)" = 0 ]; then
+    printf '#!/bin/bash\n[ "$*" = -u ] && { echo 1000; exit; }\nexec %q "$@"\n' "$(command -v id)" > "$tmp/user/id"
+    chmod +x "$tmp/user/id"
+fi
 bash -n composer/install.sh
 bash install.sh --help | grep -q -- '--composer'
 plan() {
@@ -14,7 +20,7 @@ plan() {
     mkdir -p "$pp/AMT"
     touch "$pp/Adobe Premiere Pro.exe"
     printf '<Data key="ProductVersion">%s.0.1</Data>\n' "$major" > "$pp/AMT/application.xml"
-    PRNUX_CONFIG=/dev/null bash install.sh --yes --dry-run --no-packages --home "$tmp/install" \
+    PATH="$tmp/user:$PATH" PRNUX_CONFIG=/dev/null bash install.sh --yes --dry-run --no-packages --home "$tmp/install" \
         --premiere-dir "$pp" "$@" > "$tmp/plan"
     test ! -e "$tmp/install"
 }
