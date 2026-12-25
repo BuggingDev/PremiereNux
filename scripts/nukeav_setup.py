@@ -3,6 +3,7 @@
 """Install NukeAV and configure direct MP4/Opus playback for PremiereNux."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -17,6 +18,7 @@ VERSION = "5.1.4"
 URL = ("https://github.com/AnarchByte0/NukeAV/releases/download/v" + VERSION
        + "/NukeAV-" + VERSION + "-Windows.prm")
 SHA256 = "a95a6dc9a696af121532acbd92ec54fa60f5ddf526d0c033ec97c0d8c4d0115a"
+LATEST_API_URL = "https://api.github.com/repos/AnarchByte0/NukeAV/releases/latest"
 PLUGIN = Path("drive_c/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore/NukeAV.prm")
 SETTINGS = {"override_mp4": "true", "enable_audio_cache": "false", "force_software_decode": "false"}
 
@@ -81,8 +83,40 @@ def configure(prefix, username=None):
     return path, True
 
 
-def download(path):
-    request = urllib.request.Request(URL, headers={"User-Agent": "PremiereNux"})
+def resolve_latest_release():
+    """Return (version, url, sha256) for the latest NukeAV Windows release."""
+    request = urllib.request.Request(
+        LATEST_API_URL,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "PremiereNux",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        release = json.load(response)
+
+    tag = str(release.get("tag_name") or "").strip()
+    version = tag.removeprefix("v") or tag
+    for asset in release.get("assets") or []:
+        name = str(asset.get("name") or "")
+        if not (name.startswith("NukeAV-") and name.endswith("-Windows.prm")):
+            continue
+        url = str(asset.get("browser_download_url") or "")
+        if not url.startswith("https://github.com/AnarchByte0/NukeAV/releases/download/"):
+            raise ValueError(f"unexpected NukeAV download URL: {url}")
+        raw_digest = str(asset.get("digest") or "")
+        if not raw_digest.startswith("sha256:"):
+            raise ValueError(f"latest NukeAV release asset {name} is missing a sha256 digest")
+        sha256 = raw_digest.removeprefix("sha256:").lower()
+        if len(sha256) != 64 or any(c not in "0123456789abcdef" for c in sha256):
+            raise ValueError(f"invalid sha256 digest for {name}: {raw_digest}")
+        return version, url, sha256
+
+    raise ValueError("no NukeAV-*-Windows.prm asset found in the latest release")
+
+
+def download(path, url=URL, expected_sha256=SHA256):
+    request = urllib.request.Request(url, headers={"User-Agent": "PremiereNux"})
     error = None
     for attempt in range(3):
         try:
@@ -97,14 +131,14 @@ def download(path):
             time.sleep(1 << attempt)
     if error is not None and not Path(path).is_file():
         raise error
-    if digest(path) != SHA256:
+    if digest(path) != expected_sha256:
         Path(path).unlink(missing_ok=True)
-        raise ValueError("NukeAV release SHA-256 did not match the pinned value")
+        raise ValueError("NukeAV release SHA-256 did not match the expected value")
 
 
-def ensure_plugin(prefix):
+def ensure_plugin(prefix, version=VERSION, url=URL, expected_sha256=SHA256):
     target = Path(prefix) / PLUGIN
-    if target.is_file() and not target.is_symlink() and digest(target) == SHA256:
+    if target.is_file() and not target.is_symlink() and digest(target) == expected_sha256:
         return False
 
     installer = Path(__file__).resolve().with_name("install_plugin.sh")
@@ -112,12 +146,12 @@ def ensure_plugin(prefix):
         raise FileNotFoundError("install_plugin.sh is missing next to nukeav_setup.py")
     with tempfile.TemporaryDirectory(prefix="premierenux-nukeav-") as folder:
         source = Path(folder) / "NukeAV.prm"
-        download(source)
+        download(source, url=url, expected_sha256=expected_sha256)
         env = os.environ.copy()
         env["WINEPREFIX"] = str(Path(prefix).absolute())
         subprocess.run([str(installer), str(source)], env=env, check=True)
-    if not target.is_file() or digest(target) != SHA256:
-        raise RuntimeError("NukeAV did not install at the expected MediaCore path")
+    if not target.is_file() or digest(target) != expected_sha256:
+        raise RuntimeError(f"NukeAV {version} did not install at the expected MediaCore path")
     return True
 
 
@@ -126,12 +160,19 @@ def main():
     parser.add_argument("--prefix", default=os.environ.get("WINEPREFIX"))
     parser.add_argument("--user", help="Wine profile folder name")
     parser.add_argument("--configure-only", action="store_true", help="only update NukeAV's own config.txt")
+    parser.add_argument(
+        "--latest",
+        action="store_true",
+        help="fetch the latest NukeAV release instead of the pinned version (verifies GitHub's sha256 digest)",
+    )
     args = parser.parse_args()
     if not args.prefix:
         parser.error("--prefix or WINEPREFIX is required")
     prefix = Path(args.prefix).absolute()
-    if not args.configure_only and ensure_plugin(prefix):
-        print(f"installed NukeAV {VERSION}")
+    if not args.configure_only:
+        version, url, expected_sha256 = resolve_latest_release() if args.latest else (VERSION, URL, SHA256)
+        if ensure_plugin(prefix, version=version, url=url, expected_sha256=expected_sha256):
+            print(f"installed NukeAV {version}")
     path, changed = configure(prefix, args.user)
     print(("configured " if changed else "already configured ") + str(path))
 
