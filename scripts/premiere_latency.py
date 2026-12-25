@@ -35,13 +35,83 @@ from pathlib import Path
 # Linux keeps the first 15 bytes of a thread's name. Name: (nice, minimum utilization of 1024)
 PLAYBACK = 'ML::PlayModuleT'
 THREADS = {'Display Thread': (-7, 768), PLAYBACK: (-6, 768), 'AR::AudioPrefet': (-6, 512),
-           # the way of a frame to the screen; Adobe's DispatchQueue workers also do background work and get nothing
+           # the way of a frame to the screen
            'AsyncDisplaySur': (-7, 512), 'dxvk-cs': (-6, 768), 'dxvk-submit': (-7, 512), 'dxvk-queue': (-7, 512),
            'vkd3d_queue': (-7, 512), 'vkd3d_fence': (-7, 512), 'gdiplus_flush': (-7, 512),
            # Wine's sound threads have the nice value of a time critical thread (-11 with the installer's limit) already
            'audio_client_ti': (-11, 512), 'audio_client_ma': (-11, 512), 'winmm_devices': (-11, 512)}
 MAIN = (-5, 640)
 SLICE_NS = 500000
+
+
+def video_server(proc):
+    """Only consider the server started inside this launcher's own systemd scope."""
+    prefix = os.environ.get('WINEPREFIX')
+    if not prefix:
+        return None
+    try:
+        group = (proc / 'cgroup').read_text().strip().removeprefix('0::')
+        if not group.startswith('/') or not Path(group).name.startswith('premierenux-'):
+            return None
+        members = Path('/sys/fs/cgroup') / group.lstrip('/') / 'cgroup.procs'
+        for pid in members.read_text().split():
+            candidate = proc.parent / pid
+            if (candidate / 'comm').read_text().strip() != 'wineserver':
+                continue
+            environ = (candidate / 'environ').read_bytes().split(b'\0')
+            if os.fsencode('WINEPREFIX=' + prefix) in environ:
+                return int(pid)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def video_hints(task, tids, saved, server):
+    """Keep the short frame delivery jobs ahead of background builds.
+
+    DispatchQueue also does background work. Restore its previous priority
+    once the optional NVDEC worker has drained its cache and gone idle.
+    """
+    names = {}
+    for tid in tids:
+        try:
+            names[tid] = (task / str(tid) / "comm").read_text(errors="replace").strip()
+        except OSError:
+            continue
+    active = 'prnux-video' in names.values()
+    if server is not None:
+        try:
+            if (task.parent.parent / str(server) / 'comm').read_text().strip() == 'wineserver':
+                names[server] = 'wineserver'
+        except OSError:
+            pass
+    for tid, (name, previous, target) in list(saved.items()):
+        if names.get(tid) != name:
+            del saved[tid]
+        elif not active:
+            try:
+                if os.getpriority(os.PRIO_PROCESS, tid) == target:
+                    os.setpriority(os.PRIO_PROCESS, tid, previous)
+            except OSError:
+                pass
+            del saved[tid]
+    if active:
+        for tid, name in names.items():
+            if name in ('DispatchQueueWi', 'wine_threadpool', 'Adobe Premiere'):
+                target = -9
+            elif name == 'wineserver':
+                target = -10
+            elif name in THREADS or name == 'prnux-video':
+                target = -11
+            else:
+                continue
+            try:
+                current = os.getpriority(os.PRIO_PROCESS, tid)
+                if current > target:
+                    os.setpriority(os.PRIO_PROCESS, tid, target)
+                    saved.setdefault(tid, (name, current, target))
+            except OSError:
+                pass
 
 
 def tool(name, *args):
@@ -106,6 +176,10 @@ def hint(tid, name, nice, util_min):
 
 def watch(pid):
     proc = Path('/proc') / str(pid)
+    native = os.environ.get("PRNUX_NVDEC") == "1"
+    saved = {}
+    server = None
+    checked_server = False
     seen = {}  # tid: (its name when last read, when it was first seen)
     hinted = {}  # tid: its nice value
     playback_tid = None
@@ -153,7 +227,12 @@ def watch(pid):
             seen = {tid: v for tid, v in seen.items() if tid in alive}
         # Give the UI thread its first hint while Wine is loading the workspace.
         elapsed = now - start
-        time.sleep(.2 if elapsed < 6 else 1 if elapsed < 30 else 3)
+        if native:
+            if ready and not checked_server and elapsed >= 5:
+                server = video_server(proc)
+                checked_server = True
+            video_hints(proc / 'task', tids, saved, server)
+        time.sleep(.2 if elapsed < 6 or native else 1 if elapsed < 30 else 3)
 
 
 if __name__ == '__main__':

@@ -54,5 +54,14 @@ check "a systemd without OOMPolicy for scopes still starts Premiere" '^started$'
 check "in a scope with the other settings" 'ManagedOOMPreference=avoid' "$RESULT.scope"
 nocheck "and without OOMPolicy" 'OOMPolicy' "$RESULT.scope"
 
+mkdir -p "$WINEPREFIX/drive_c/windows/system32"
+touch "$WINEPREFIX/drive_c/windows/system32/prnux-video.dll"
+PRNUX_NVDEC=1 scripts/launch_premiere.sh > /dev/null 2>&1
+check "native playback gets the CPU and disk weights" 'CPUWeight=10000 IOWeight=4000' "$RESULT.scope"
+check "native playback keeps its swap limit" 'MemorySwapMax=2G' "$RESULT.scope"
+PRNUX_NVDEC=0 scripts/launch_premiere.sh > /dev/null 2>&1
+check "opting out restores the usual weights" 'CPUWeight=1000 IOWeight=1000' "$RESULT.scope"
+nocheck "opting out leaves memory protection alone" 'MemoryLow' "$RESULT.scope"
+
 [ "$fail" = 0 ] && echo "oom_policy: passed" || echo "oom_policy: FAILED"
 exit "$fail"

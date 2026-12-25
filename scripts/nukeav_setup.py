@@ -17,6 +17,7 @@ VERSION = "5.1.4"
 URL = ("https://github.com/AnarchByte0/NukeAV/releases/download/v" + VERSION
        + "/NukeAV-" + VERSION + "-Windows.prm")
 SHA256 = "a95a6dc9a696af121532acbd92ec54fa60f5ddf526d0c033ec97c0d8c4d0115a"
+NVDEC_SHA256 = "99ba2b341f6b0c1652ba89a2935e13bf98523b907fab4c2c1009fefac086f6bb"
 PLUGIN = Path("drive_c/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore/NukeAV.prm")
 SETTINGS = {"override_mp4": "true", "enable_audio_cache": "false", "force_software_decode": "false"}
 
@@ -104,7 +105,7 @@ def download(path):
 
 def ensure_plugin(prefix):
     target = Path(prefix) / PLUGIN
-    if target.is_file() and not target.is_symlink() and digest(target) == SHA256:
+    if target.is_file() and not target.is_symlink() and digest(target) in (SHA256, NVDEC_SHA256):
         return False
 
     installer = Path(__file__).resolve().with_name("install_plugin.sh")

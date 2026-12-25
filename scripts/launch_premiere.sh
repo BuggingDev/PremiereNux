@@ -286,10 +286,22 @@ fi
 # OOM killer ends one process of a scope, systemd stops the whole scope (DefaultOOMPolicy=stop): BCC Particle Illusion's
 # window, a program of its own, grew to 15 GB and took Premiere down with it. OOMPolicy=continue keeps the rest running.
 SCOPE=()
+weights="-p CPUWeight=1000 -p IOWeight=1000 -p MemorySwapMax=2G"
+protection=
+if [ -f "$WINEPREFIX/drive_c/windows/system32/prnux-video.dll" ] && [ "${PRNUX_NVDEC:-1}" = 1 ]; then
+    export PRNUX_NVDEC=1
+    # Decoding, conversion, display and sound all share this scope. Bias
+    # it towards short playback deadlines when other scopes saturate the
+    # machine. MemoryLow is soft reclaim protection, not a reservation.
+    weights="-p CPUWeight=10000 -p IOWeight=4000 -p MemorySwapMax=2G"
+    if [ -r /proc/meminfo ] && awk '/^MemTotal:/ { large = $2 >= 30 * 1024 * 1024 } END { exit !large }' /proc/meminfo; then
+        protection="-p MemoryLow=10G"
+    fi
+fi
 if [ "${PRNUX_PRIORITY:-1}" = 1 ] && command -v systemd-run > /dev/null 2>&1; then
-    for props in "--expand-environment=no -p CPUWeight=1000 -p IOWeight=1000 -p MemorySwapMax=2G -p ManagedOOMPreference=avoid -p OOMPolicy=continue" \
-                 "--expand-environment=no -p CPUWeight=1000 -p IOWeight=1000 -p MemorySwapMax=2G -p ManagedOOMPreference=avoid" \
-                 "-p CPUWeight=1000 -p IOWeight=1000 -p MemorySwapMax=2G"; do
+    for props in "--expand-environment=no $weights $protection -p ManagedOOMPreference=avoid -p OOMPolicy=continue" \
+                 "--expand-environment=no $weights -p ManagedOOMPreference=avoid" \
+                 "$weights"; do
         read -r -a opts <<< "$props"
         if timeout 10 systemd-run --user --scope --quiet --collect "${opts[@]}" true > /dev/null 2>&1; then
             SCOPE=(systemd-run --user --scope --quiet --collect --unit="premierenux-$$"
