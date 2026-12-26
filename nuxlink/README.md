@@ -40,6 +40,19 @@ unsigned CEP extension support.
    Turn on **Sync new versions automatically** to refresh that item after future renders
    while the panel is visible. The original timeline clips remain editable.
 
+## Background work
+
+Automatic sync is opt-in. With the panel hidden or sync off, the panel stops its timer.
+While visible, it checks a small local file every four seconds. An unchanged file needs no
+call into Premiere. The first check and each new notification scan completed jobs and index
+the NuxLink bin once. If CEP cannot read the notification, the panel falls back to a sync
+every 30 seconds. Use **Import finished renders** after changing projects or when using an
+older After Effects panel. Update both checkouts together.
+
+A Wine smoke test with Premiere and After Effects 27.0.1 sent a two-second 640×360 clip
+with a Turkish filename, imported the lossless AVI, then updated the same item automatically.
+All three renders decoded to the same 60 frames. This test covered the AVI workflow only.
+
 ## Scope and recovery
 
 - The transfer preserves order, gaps, overlaps, source trims, sequence resolution and frame rate.

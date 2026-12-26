@@ -7,6 +7,10 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- NuxLink loads in Premiere 27.0.1 and verifies relinks against the actual media path.
+  Sending a single clip skips timeline scans. Automatic sync checks a small notification
+  file while visible and leaves Premiere idle between renders.
+
 - [NuxLink](nuxlink/README.md) sends a timeline selection to NuxFX as editable layers.
   Finished renders land in a separate Premiere bin and can refresh in place.
 

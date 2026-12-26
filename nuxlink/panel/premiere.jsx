@@ -3,11 +3,11 @@
 var NuxLink = (function () {
     var root = "C:/NuxLink/", cache = {};
 
-    function read(path) {
+    function read(path, headerOnly) {
         var file = new File(path);
         file.encoding = "UTF-8";
         if (!file.exists || file.length > 4194304 || !file.open("r")) throw Error("Cannot read " + path);
-        try { return file.read().replace(/^\uFEFF/, "").replace(/\r/g, ""); }
+        try { return (headerOnly ? file.readln() : file.read()).replace(/^\uFEFF/, "").replace(/\r/g, ""); }
         finally { file.close(); }
     }
     function project() {
@@ -23,21 +23,32 @@ var NuxLink = (function () {
         return map;
     }
     function source(path, map) {
-        var match = /^([A-Za-z]):[\\/](.+)$/.exec(path);
+        var match = /^([A-Za-z]):\/(.+)$/.exec(path.replace(/\\/g, "/"));
         if (!match || typeof map[match[1].toUpperCase()] !== "string")
             throw Error("Unmapped drive or unsupported source. Run pairing again. " + path);
-        return "Z:" + map[match[1].toUpperCase()] + "/" + match[2].replace(/\\/g, "/");
+        return "Z:" + map[match[1].toUpperCase()] + "/" + match[2];
     }
     function send() {
         var owner = project(), seq = app.project.activeSequence;
         if (!seq) throw Error("Open a sequence first.");
         var map = drives(), clips = [], start = Infinity, end = 0;
         // Iterate bottom to top so AE can prepend each successive layer.
-        for (var t = 0; t < seq.videoTracks.numTracks; t++) {
-            var track = seq.videoTracks[t].clips;
-            for (var i = 0; i < track.numItems; i++) {
-                var c = track[i];
-                if (!c.isSelected() || c.disabled) continue;
+        var selected = seq.getSelection(), single = null, count = 0;
+        for (var n = 0; n < selected.length; n++) {
+            if (selected[n].mediaType === "Video" && !selected[n].disabled) {
+                single = selected[n];
+                count++;
+            }
+        }
+        if (!count) throw Error("Select video clips in the timeline.");
+        // A single video selection needs no scan across thousands of unrelated cuts.
+        var tracks = seq.videoTracks, trackCount = count === 1 ? 1 : tracks.numTracks;
+        for (var t = 0; t < trackCount; t++) {
+            var track = count === 1 ? null : tracks[t].clips;
+            var size = track ? track.numItems : 1;
+            for (var i = 0; i < size; i++) {
+                var c = track ? track[i] : single;
+                if (track && (!c.isSelected() || c.disabled)) continue;
                 if (!c.projectItem || c.projectItem.isSequence() || c.projectItem.isOffline() ||
                     c.isAdjustmentLayer() || c.isSpeedReversed() || Math.abs(c.getSpeed() - 1) > 0.00001)
                     throw Error("Select online, normal-speed video files only. Check " + c.name);
@@ -63,11 +74,32 @@ var NuxLink = (function () {
         if (!file.close() || !ok || !file.rename("request.tsv")) throw Error("Could not publish request.");
         return clips.length + " clip(s) sent. Open NuxLink in After Effects.\n" + seq.name + " · " + id;
     }
-    function syncJob(id, owner) {
+    // ProjectItem access crosses into Premiere. Read the bin once per sync.
+    function indexBin(state) {
+        var items = app.project.rootItem.children, i, size = items.numItems;
+        for (i = 0; i < size; i++) {
+            if (items[i].type === ProjectItemType.BIN && items[i].name === "NuxLink") {
+                state.bin = items[i];
+                break;
+            }
+        }
+        if (!state.bin) state.bin = app.project.rootItem.createBin("NuxLink");
+        if (!state.bin) throw Error("Cannot create NuxLink bin.");
+        items = state.bin.children;
+        size = items.numItems;
+        for (i = 0; i < size; i++) {
+            var item = items[i];
+            if (item.type === ProjectItemType.BIN) continue;
+            var path = String(item.getMediaPath()).replace(/\\/g, "/");
+            var match = /^C:\/NuxLink\/(NL\d{13}-\d+)\/v\d{13}\.(avi|mp4)$/i.exec(path);
+            if (match) state.links[match[1].toUpperCase()] = {item:item, path:path.toLowerCase()};
+        }
+    }
+    function syncJob(id, owner, state) {
         var base = root + id + "/", dir = new Folder(base), request = base + "request.tsv";
         if (!cache[id]) {
             if (!new File(request).exists) return "";
-            cache[id] = read(request).split("\n")[0].split("\t");
+            cache[id] = read(request, true).split("\t");
         }
         var header = cache[id];
         if (header[0] !== "NUX1" || header[1] !== owner) return "";
@@ -79,38 +111,33 @@ var NuxLink = (function () {
         if (!latest) return "";
         var file = new File(base + latest.slice(0, -5));
         if (!file.exists || !file.length || Number(read(base + latest)) !== file.length) return "";
-        var bin = null, items = app.project.rootItem.children, j;
-        for (j = 0; j < items.numItems; j++)
-            if (items[j].type === ProjectItemType.BIN && items[j].name === "NuxLink") bin = items[j];
-        if (!bin) bin = app.project.rootItem.createBin("NuxLink");
-        if (!bin) throw Error("Cannot create NuxLink bin.");
+        if (!state.bin) indexBin(state);
         var title = decodeURIComponent(header[2]) + " · " + id;
-        for (j = 0; j < bin.children.numItems; j++) {
-            var item = bin.children[j];
-            if (item.type === ProjectItemType.BIN) continue;
-            var old = String(item.getMediaPath()).replace(/\\/g, "/").toLowerCase();
-            if (old.indexOf(base.toLowerCase()) !== 0 || !/^v\d{13}\.(avi|mp4)$/.test(old.slice(base.length))) continue;
-            if (old === file.fsName.replace(/\\/g, "/").toLowerCase()) return "";
-            if (!item.canChangeMediaPath() || item.changeMediaPath(file.fsName, false) !== 0)
-                throw Error("Cannot refresh " + title);
+        var linked = state.links[id], bin = state.bin;
+        if (linked) {
+            if (linked.path === file.fsName.replace(/\\/g, "/").toLowerCase()) return "";
+            if (!linked.item.canChangeMediaPath()) throw Error("Cannot refresh " + title);
+            // Premiere 27 can relink successfully without returning numeric zero.
+            linked.item.changeMediaPath(file.fsName, false);
+            if (String(linked.item.getMediaPath()).replace(/\\/g, "/").toLowerCase() !==
+                file.fsName.replace(/\\/g, "/").toLowerCase()) throw Error("Cannot refresh " + title);
             return "Updated " + title;
         }
+        var before = bin.children.numItems;
         if (!app.project.importFiles([file.fsName], true, bin, false)) throw Error("Import failed for " + title);
-        for (j = 0; j < bin.children.numItems; j++) {
-            var imported = bin.children[j];
-            if (imported.type !== ProjectItemType.BIN && imported.getMediaPath() === file.fsName) {
-                imported.name = title;
-                break;
-            }
+        if (bin.children.numItems === before + 1) {
+            var imported = bin.children[before];
+            if (imported.getMediaPath() === file.fsName) imported.name = title;
         }
         return "Imported " + title + " at " + Number(header[6]).toFixed(3) + " s into the NuxLink bin.";
     }
     function sync() {
+        var state = {bin:null, links:{}};
         var owner = project(), folders = new Folder(root).getFiles("NL*"), messages = [];
         for (var i = 0; i < folders.length; i++) {
             if (!/^NL\d{13}-\d+$/.test(folders[i].name)) continue;
             try {
-                var message = syncJob(folders[i].name, owner);
+                var message = syncJob(folders[i].name, owner, state);
                 if (message) messages.push(message);
             } catch (e) { messages.unshift("Error: " + folders[i].name + " " + e.message); }
         }

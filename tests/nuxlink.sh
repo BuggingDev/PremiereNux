@@ -14,4 +14,5 @@ PY
 if command -v node >/dev/null; then
     node --check nuxlink/panel/panel.js
     node tests/nuxlink.cjs
+    node tests/nuxlink_panel.cjs
 fi

@@ -12,6 +12,7 @@ class File {
     open(mode) { if(mode==="w") this.write(""); return this.exists; }
     close() { return true; }
     read() { return files.get(this.fsName); }
+    readln() { return this.read().split("\n")[0]; }
     write(s) { files.set(this.fsName,s); return true; }
     remove() { return files.delete(this.fsName); }
     rename(name) {
@@ -34,7 +35,7 @@ function collection(items) {
     return Object.defineProperty(items, "numItems", {get:()=>items.length});
 }
 const clip = (a,b,trim,name) => ({
-    name, start:{seconds:a},end:{seconds:b},inPoint:{seconds:trim},
+    name, mediaType:"Video", start:{seconds:a},end:{seconds:b},inPoint:{seconds:trim},
     isSelected:()=>true,isSpeedReversed:()=>false,getSpeed:()=>1,isAdjustmentLayer:()=>false,
     projectItem:{isSequence:()=>false,isOffline:()=>false,getMediaPath:()=>"E:\\✳ İlk çekim.mp4"}
 });
@@ -43,11 +44,11 @@ const tracks=[{clips:collection([first])},{clips:collection([upper])}];
 tracks.numTracks=2;
 const bin={name:"NuxLink",type:2,children:collection([])};
 const p={path:"C:\\İş.prproj",rootItem:{children:collection([bin])},
-    activeSequence:{videoTracks:tracks,timebase:"8475667200",frameSizeHorizontal:1920,frameSizeVertical:1080,name:"Edit"},
+    activeSequence:{getSelection:()=>[first,upper],videoTracks:tracks,timebase:"8475667200",frameSizeHorizontal:1920,frameSizeVertical:1080,name:"Edit"},
     importFiles(paths, quiet, target) {
         assert.equal(target,bin);
         bin.children.push({getMediaPath:()=>paths[0],canChangeMediaPath:()=>true,
-            changeMediaPath(path,override) {assert.equal(override,false); paths[0]=path; return 0;}});
+            changeMediaPath(path,override) {assert.equal(override,false); paths[0]=path; return true;}});
         return true;
     }};
 const pr={File,Folder,app:{project:p},ProjectItemType:{BIN:2}};
@@ -120,3 +121,26 @@ assert.equal(bin.children.length,1);
 assert.equal(bin.children[0].getMediaPath(),next);
 assert.equal(files.get(source),"original");
 console.log("NuxLink: project isolation, partial render and relink passed");
+
+// One selected video plus linked audio must not cross into other tracks.
+p.activeSequence.getSelection=()=>[first,{mediaType:"Audio"}];
+p.activeSequence.videoTracks=new Proxy({numTracks:1000},{
+    get(){throw Error("scanned a track for one selected video");}
+});
+assert.match(pr.NuxLink.send(),/^1 clip/);
+
+// Hundreds of completed jobs should cost one bin traversal, not one per job.
+let mediaReads=0;
+const jobCount=500;
+for(let n=0;n<jobCount;n++){
+    const job=root+"NL1700000000000-"+n+"/";
+    const render=job+"v1700000000000.avi";
+    dirs.push(job);
+    files.set(job+"request.tsv",files.get(folder+"request.tsv"));
+    files.set(render,"ok");
+    files.set(render+".done","2");
+    bin.children.push({getMediaPath(){mediaReads++;return render;}});
+}
+assert.equal(pr.NuxLink.sync(),"idle");
+assert.equal(mediaReads,jobCount);
+console.log("NuxLink: 500 linked renders, 500 media path reads");
