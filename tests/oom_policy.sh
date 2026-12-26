@@ -56,6 +56,11 @@ nocheck "and without OOMPolicy" 'OOMPolicy' "$RESULT.scope"
 
 mkdir -p "$WINEPREFIX/drive_c/windows/system32"
 touch "$WINEPREFIX/drive_c/windows/system32/prnux-video.dll"
+printf 'PRNUX_NVDEC=0\nPRNUX_VIDEO_TRACE=1\n' > "$PRNUX_CONFIG"
+unset PRNUX_NVDEC PRNUX_VIDEO_TRACE
+scripts/launch_premiere.sh > /dev/null 2>&1
+check "config can disable native scheduling" 'CPUWeight=1000 IOWeight=1000' "$RESULT.scope"
+( . scripts/common.sh; [ "$PRNUX_VIDEO_TRACE" = 1 ] && [ "$PRNUX_NVDEC" = 0 ] )
 PRNUX_NVDEC=1 scripts/launch_premiere.sh > /dev/null 2>&1
 check "native playback gets the CPU and disk weights" 'CPUWeight=10000 IOWeight=4000' "$RESULT.scope"
 check "native playback keeps its swap limit" 'MemorySwapMax=2G' "$RESULT.scope"

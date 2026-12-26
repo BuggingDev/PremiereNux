@@ -48,6 +48,7 @@ for t in tests/*.sh; do bash "$t" || echo "FAILED: $t"; done
 | `display_mode.sh` | the display driver that the launcher takes (`PRNUX_DISPLAY`), and the helpers it loads with each |
 | `cpu_latency.sh` | the timer slack and the idle-state request that Premiere's processes get (`PRNUX_TIMER_SLACK_NS`, `PRNUX_CPU_WAKE_US`) |
 | `oom_policy.sh` | Premiere's scope with `OOMPolicy=continue`, and without it where systemd does not take it, with stand-ins for Wine and `systemd-run` |
+| `playback_video.sh` | H.264 frame order, reverse seeks, padded rows, decoder fallback and the memory limit through 4K. CI runs with FFmpeg software decoding. Use `TEST_NVDEC=1 bash tests/playback_video.sh` for the [NVIDIA path](../playback/README.md#test-the-reader). |
 | `playback_report.sh` | `scripts/playback_report.py` on a stand-in process: it finds the process by name, puts a busy thread's CPU time on that thread, and writes the whole report to its file, also when what it prints into closes early |
 | `thread_hints.sh` | the thread hints, on a stand-in process whose threads have Premiere's names |
 | `locale_fix.sh` | the locale that Premiere gets |

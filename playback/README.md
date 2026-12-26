@@ -1,8 +1,11 @@
 # Full-size playback on NVIDIA
 
 This optional PremiereNux module uses the Linux FFmpeg H.264 CUVID decoder.
-It targets full-size 1920×1080 BGRA requests for progressive BT.709
-limited-range 8-bit 4:2:0 MP4 footage on a Wine drive. The importer continues
+It handles full-size BGRA requests for progressive BT.709 limited-range
+8-bit 4:2:0 MP4 footage on a Wine drive. Both dimensions must be even and
+at least 128 pixels. The long edge can reach 4096 pixels and the short edge
+2160 pixels. This includes portrait footage, 720p, 1080p, 1440p and UHD.
+The requested dimensions must match the source. The importer continues
 to handle audio, thumbnails, other pixel formats and unsupported video.
 The module opens the original media for reading. It creates no media files.
 
@@ -25,7 +28,12 @@ python3 playback/install.py --prefix "$prefix" --restore
 ```
 
 Rebuild after a Linux FFmpeg ABI change. Set `PRNUX_NVDEC=0` to leave frame
-requests to NukeAV, or `PRNUX_VIDEO_TRACE=1` to log periodic frame numbers.
+requests to NukeAV. Set `PRNUX_VIDEO_TRACE=1` to record decoder statistics
+in the launcher's `err.log`. Both options work in `premierenux.conf`.
+Run `scripts/doctor.sh` to see the latest sample. It counts requests to
+the native reader, frames ready on arrival, fallbacks to the importer,
+seeks and the longest time in microseconds spent serving a request after
+acquiring the reader. Each newly opened reader starts its own counters.
 Use `PRNUX_THREAD_HINTS=0` to disable thread hints. With the module enabled,
 the launcher increases the CPU and I/O weights of its own systemd scope.
 On machines with at least 30 GiB of RAM it also requests 10 GiB of soft
@@ -35,9 +43,12 @@ The bridge is tied to [NukeAV v5.1.4](https://github.com/AnarchByte0/NukeAV/tree
 The entry points correspond to opening a video in `file.rs`, fetching a
 frame in `image.rs` and handling an async read hint in `async_importer.rs`.
 Only the context that successfully returned native pixels skips redundant
-speculative decoding. The native reader keeps up to 56 frames
-in RAM and releases them after 15 idle seconds. It prepares 32 frames
-ahead and keeps recent frames available for reads that arrive out of order.
+speculative decoding. The reader limits its BGRA frame buffers to 448 MiB
+and releases them after 15 idle seconds. FFmpeg and the driver also use
+memory for decoding. Forward playback keeps up to 56 frames with 32 ahead
+at 1080p, or 14 with 8 ahead at 3840×2160. During reverse playback, the
+decoder retains up to 12 earlier frames on a seek and prepares just two
+ahead. It can fill other slots while Premiere receives a frame.
 Three libswscale workers share each full-resolution conversion, using the
 same BT.709 matrix, interpolation and rounding as the single-thread path.
 Timestamp gaps hold the preceding source image. Preview time follows the
@@ -48,3 +59,17 @@ a test project. Enable **Show Dropped Frame Indicator**, play the sequence
 from beginning to end, then hover over the indicator to read the drop count.
 The decoder trace records frame delivery to Premiere. Only the Program
 Monitor reports how many frames Premiere dropped during playback.
+
+
+## Test the reader
+
+Run these from the repository root with FFmpeg development headers and
+libx264. The first run uses software decoding for machines without an NVIDIA
+GPU. The second runs the production CUVID decoder. Each run generates
+temporary clips, checks frame order, reverse reads, seeks, buffer sizes
+and row padding, then removes the clips.
+
+```sh
+bash tests/playback_video.sh
+TEST_NVDEC=1 bash tests/playback_video.sh
+```

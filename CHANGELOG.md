@@ -7,6 +7,11 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- The optional NVIDIA H.264 reader supports full-resolution portrait and landscape footage through
+  4K. It reuses earlier frames while scrubbing backwards and decodes during frame copies. The
+  scheduling helper shares thread scans and excludes extra effect workers from playback boosts.
+  Enable `PRNUX_VIDEO_TRACE=1` for decoder statistics in `scripts/doctor.sh`.
+
 - Premiere 2027 builds Animation Composer support by default and checks for missing build tools.
   Use `--no-composer` to skip it. Mister Horse supplies the plug-in through Product Manager.
 

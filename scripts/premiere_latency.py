@@ -23,7 +23,8 @@ the program), audio_client_main (it talks to the sound server, and the timer wai
 A hint that the kernel or the tools do not have is skipped; realtime policies are never used. Threads are looked for
 every 200 ms at startup, then every second for half a minute and every 3 s afterwards (a project opened later starts its
 playback threads then); a thread's name is read during its first 10 s only, as Windows programs name a thread when it
-starts. Ends when Premiere ends. Prints one line per thread it changed, with what the kernel reports then.
+starts. With NVDEC, new threads are checked every 200 ms and older names are refreshed every 3 s.
+Ends when Premiere ends. Prints one line per thread it changed, with what the kernel reports then.
 """
 import os
 import shutil
@@ -66,22 +67,16 @@ def video_server(proc):
     return None
 
 
-def video_hints(task, tids, saved, server):
+def video_hints(proc, names, saved, server, playback_tid):
     """Keep the short frame delivery jobs ahead of background builds.
 
     DispatchQueue also does background work. Restore its previous priority
     once the optional NVDEC worker has drained its cache and gone idle.
     """
-    names = {}
-    for tid in tids:
-        try:
-            names[tid] = (task / str(tid) / "comm").read_text(errors="replace").strip()
-        except OSError:
-            continue
     active = 'prnux-video' in names.values()
-    if server is not None:
+    if server is not None and (active or server in saved):
         try:
-            if (task.parent.parent / str(server) / 'comm').read_text().strip() == 'wineserver':
+            if (proc.parent / str(server) / 'comm').read_text().strip() == 'wineserver':
                 names[server] = 'wineserver'
         except OSError:
             pass
@@ -97,6 +92,9 @@ def video_hints(task, tids, saved, server):
             del saved[tid]
     if active:
         for tid, name in names.items():
+            # Effect workers can inherit the same name as the playback thread.
+            if name == PLAYBACK and tid != playback_tid:
+                continue
             if name in ('DispatchQueueWi', 'wine_threadpool', 'Adobe Premiere'):
                 target = -9
             elif name == 'wineserver':
@@ -184,6 +182,7 @@ def watch(pid):
     hinted = {}  # tid: its nice value
     playback_tid = None
     start = time.monotonic()
+    refresh = start
     while True:
         try:
             # until Wine has loaded Premiere the process is still Wine's loader
@@ -201,21 +200,29 @@ def watch(pid):
         if playback_tid is not None and playback_tid not in hinted:
             playback_tid = None
             seen = {tid: v for tid, v in seen.items() if tid in alive and v[0] != PLAYBACK}
+        # Share thread discovery with the decoder hints. Recheck mature
+        # threads periodically instead of opening every comm five times/s.
+        rescan = native and now >= refresh
+        if rescan:
+            refresh = now + 3
         for tid in tids:
             if tid in hinted:
                 if not lower_nice(tid, hinted[tid]):
                     del hinted[tid]
-                continue
+                if not native:
+                    continue
             old = seen.get(tid)
-            if old and now - old[1] > 10:
+            if old and now - old[1] > 10 and not rescan and tid not in saved:
                 continue
             try:
-                name = (proc / 'task' / str(tid) / 'comm').read_text().strip()
+                name = (proc / 'task' / str(tid) / 'comm').read_text(errors='replace').strip()
             except OSError:
                 continue
             if old and old[0] == name:
                 continue
             seen[tid] = (name, old[1] if old else now)
+            if tid in hinted:
+                continue
             if name == PLAYBACK and playback_tid is not None and tid != pid:
                 continue
             wanted = MAIN if tid == pid else THREADS.get(name)
@@ -223,7 +230,7 @@ def watch(pid):
                 hinted[tid] = wanted[0]
                 if name == PLAYBACK and tid != pid:
                     playback_tid = tid
-        if len(seen) > len(tids) + 64:  # forget the threads that ended
+        if native or len(seen) > len(tids) + 64:  # forget the threads that ended
             seen = {tid: v for tid, v in seen.items() if tid in alive}
         # Give the UI thread its first hint while Wine is loading the workspace.
         elapsed = now - start
@@ -231,7 +238,7 @@ def watch(pid):
             if ready and not checked_server and elapsed >= 5:
                 server = video_server(proc)
                 checked_server = True
-            video_hints(proc / 'task', tids, saved, server)
+            video_hints(proc, {tid: entry[0] for tid, entry in seen.items()}, saved, server, playback_tid)
         time.sleep(.2 if elapsed < 6 or native else 1 if elapsed < 30 else 3)
 
 

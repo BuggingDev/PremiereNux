@@ -202,6 +202,17 @@ sec "Fonts"
 NFONT=$(fc-list 2> /dev/null | wc -l)
 if [ "$NFONT" -gt 100 ]; then ok "$NFONT fonts visible"; else warn "only $NFONT fonts visible: Premiere stops with 'Initialization Failure' (install Noto, DejaVu, Liberation)"; fi
 
+sec "Full-resolution playback"
+if [ -f "$WINEPREFIX/drive_c/windows/system32/prnux-video.dll" ]; then
+    if [ "${PRNUX_NVDEC:-1}" = 0 ]; then
+        printf '  NVDEC:    disabled by PRNUX_NVDEC=0\n'
+    else
+        printf '  NVDEC:    native playback module installed (trace %s)\n' "${PRNUX_VIDEO_TRACE:-0}"
+    fi
+else
+    printf '  NVDEC:    optional native playback module absent\n'
+fi
+
 sec "Last run"
 LAST=$(cat "$PRNUX_LOG_DIR/LATEST" 2> /dev/null)
 if [ -n "$LAST" ] && [ -d "$LAST" ]; then
@@ -212,10 +223,15 @@ if [ -n "$LAST" ] && [ -d "$LAST" ]; then
     [ -s "$LAST/latency.log" ] && sed 's/^/  threads:  /' "$LAST/latency.log" | head -n 4
     [ -s "$LAST/settings.log" ] && sed 's/^/  settings: /' "$LAST/settings.log" | head -n 6
     [ -f "$LAST/panels.log" ] && printf '  windows:  %s empty popup window(s) moved behind Premiere\n' "$(grep -c '^Lowering' "$LAST/panels.log")"
+    # Show only decoder metadata. A file path or clip name need not go into the report.
+    awk '/^PremiereNux: h264_cuvid [0-9]+x[0-9]+ BT.709 full-size playback/ { mode=$0; stats="" }
+         /^prdecode: pos=/ { stats=$0 }
+         END { if (mode) print "  decoder:  " substr(mode, 14); if (stats) print "  delivery: " substr(stats, 11) }' \
+        "$LAST/err.log" 2> /dev/null
     grep -a '^premierenux_drop: ' "$LAST/err.log" 2> /dev/null | sort -u | sed 's/^premierenux_drop: /  drop:     /' | head -n 3
     for pat in 'Initialization Failure' 'c0000005' 'invalid map' 'E_NOINTERFACE'; do
         n=$(grep -ac "$pat" "$LAST/err.log" 2> /dev/null || true)
-        [ "${n:-0}" -gt 0 ] && warn "err.log mentions '$pat' $n time(s)"
+        if [ "${n:-0}" -gt 0 ]; then warn "err.log mentions '$pat' $n time(s)"; fi
     done
 else
     printf '  no run yet\n'

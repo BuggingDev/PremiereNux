@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Playback or import problem
+description: Report dropped frames, slow scrubbing, missing audio or media that fails to import.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please remove license keys, personal paths and private project details from logs.
+        You can describe the media without uploading a recording.
+  - type: dropdown
+    id: symptom
+    attributes:
+      label: What went wrong?
+      options:
+        - Dropped frames or freezing
+        - Slow seeking or reverse playback
+        - Missing or out-of-sync audio
+        - Import or timeline insertion
+        - Other playback issue
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Include the expected result, what happened and whether it also affects exports.
+    validations:
+      required: true
+  - type: input
+    id: media
+    attributes:
+      label: Source media
+      description: Include the container, video and audio codecs, dimensions and frame rate if known.
+      placeholder: MP4, H.264, Opus, 1920×1080, 60 fps
+  - type: input
+    id: playback
+    attributes:
+      label: Playback test
+      description: Include the Program Monitor resolution, time played and dropped-frame indicator count if available.
+      placeholder: Full, 30 seconds, 4 dropped frames
+  - type: textarea
+    id: setup
+    attributes:
+      label: Playback environment
+      description: Include Premiere version, Linux distribution, GPU, driver, PremiereNux commit and whether the optional NVDEC reader is installed.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Relevant diagnostic output
+      description: |
+        Run `scripts/doctor.sh` from the repository. For stuttering, run `python3 scripts/playback_report.py --seconds 30` while reproducing the problem.
+        Paste the relevant lines from the report after removing personal details.
+      render: text

@@ -109,3 +109,57 @@ with patch.object(mod, "Path", return_value=root), patch.object(mod, "hint", hin
 assert len(set(calls)) == 3 and 1 in calls, calls
 print("thread hints: playback thread replacement passed")
 PY
+# Native playback must use the same thread identity as normal playback.
+# Count reads on a steady simulated task list and check priority restoration.
+python3 -IB - "$tmp" <<'PY'
+import os
+import sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, str(Path("scripts").resolve()))
+import premiere_latency as mod
+
+root = Path(sys.argv[1]) / 'native'
+proc = root / '1'
+task = proc / 'task'
+task.mkdir(parents=True)
+(proc / 'comm').write_text('Adobe Premiere')
+names = {1: 'Adobe Premiere', 2: mod.PLAYBACK, 3: mod.PLAYBACK, 4: 'DispatchQueueWi', 5: 'Other'}
+for tid, name in names.items():
+    (task / str(tid)).mkdir()
+    (task / str(tid) / 'comm').write_text(name)
+nice = {tid: 0 for tid in names}
+ticks = []
+reads = []
+original = Path.read_text
+def read(path, *args, **kwargs):
+    if path.parent == task / '5':
+        reads.append(path)
+    return original(path, *args, **kwargs)
+def tick(delay):
+    assert delay == .2
+    ticks.append(delay)
+    if len(ticks) == 2:
+        (task / '6').mkdir()
+        (task / '6' / 'comm').write_text('prnux-video')
+        nice[6] = 0
+    elif len(ticks) == 3:
+        assert nice[1] == nice[4] == -9 and nice[6] == -11
+        assert sorted([nice[2], nice[3]]) == [-11, 0] and nice[5] == 0
+        # Simulate an external priority change while the worker shuts down.
+        nice[4] = -6
+        (task / '6' / 'comm').unlink()
+        (task / '6').rmdir()
+    elif len(ticks) == 4:
+        assert nice[1] == nice[2] == nice[3] == 0 and nice[4] == -6
+        (proc / 'comm').unlink()
+with patch.dict(os.environ, PRNUX_NVDEC='1'), patch.object(mod, "Path", return_value=root), \
+        patch.object(mod, "video_server", return_value=None), patch.object(mod, "hint", return_value=True), \
+        patch.object(mod, "lower_nice", return_value=True), patch.object(Path, "read_text", read), \
+        patch.object(mod.os, "getpriority", lambda _, tid: nice[tid]), \
+        patch.object(mod.os, "setpriority", lambda _, tid, val: nice.update({tid: val})), \
+        patch.object(mod.time, "sleep", tick), patch.object(mod.time, "monotonic", side_effect=[0, 0, 12, 12.2, 12.4]):
+    mod.watch(1)
+assert len(ticks) == 4 and len(reads) == 2
+print("thread hints: native discovery and priority restoration passed")
+PY

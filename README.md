@@ -1,25 +1,37 @@
 # PremiereNux
 
-**Your own Adobe Premiere Pro 2024, 2026 or 2027 on Linux, installed with one command.**
+**Run Adobe Premiere Pro 2024, 2026 or 2027 on Linux with Wine.**
 
 [![tests](https://github.com/BuggingDev/PremiereNux/actions/workflows/tests.yml/badge.svg?branch=main&event=push)](https://github.com/BuggingDev/PremiereNux/actions/workflows/tests.yml?query=branch%3Amain)
 [![wine-speed](https://github.com/BuggingDev/PremiereNux/actions/workflows/wine-speed.yml/badge.svg?branch=main&event=push)](https://github.com/BuggingDev/PremiereNux/actions/workflows/wine-speed.yml?query=branch%3Amain)
 [![license](https://img.shields.io/github/license/BuggingDev/PremiereNux)](LICENSE)
 
-PremiereNux sets up Wine (TkG staging 11.17) with DXVK and vkd3d-proton, copies **your own** Premiere Pro and the few
-Adobe and Microsoft parts it needs from a Windows installation, and starts Premiere with the settings it needs under
-Wine. It follows the [MattKC forum guide](https://forum.mattkc.com/viewtopic.php?t=337), adds what Premiere Pro 24.4,
-2026 and 2027 need beyond it, and uses the GPU stack of [NuxFX](https://github.com/BuggingDev/NuxFX).
+[Quick start](#quick-start) · [Requirements](#requirements) · [Plug-ins](#install-a-plug-in-or-extension) · [NVIDIA playback](playback/README.md) · [Troubleshooting](#troubleshooting) · [Changelog](CHANGELOG.md)
 
-> PremiereNux contains no Adobe software and is not affiliated with Adobe. Running Premiere Pro requires your own
-> licence from Adobe.
+PremiereNux sets up Wine, DXVK and vkd3d-proton, adds Premiere to your desktop and applications menu,
+and installs a helper for plug-ins and extensions. Bring your own licensed copy of Premiere.
+This independent project ships no Adobe software and has no affiliation with Adobe.
 
-**What was checked.** On one machine, an Intel Core i5-12400F with an NVIDIA GeForce RTX 4060 Ti, on CachyOS (based on
-Arch Linux) with KDE Plasma 6.8: with Premiere 26.5.2 and CUDA rendering, playback, masks, Object Mask tracking, and
-export with the software encoder and with NVENC; with 27.0.1, the effects of Sapphire and Continuum 2026.5 and most of
-their tools. GPU rendering was checked only with CUDA on an NVIDIA GPU (`--cuda`). On NVIDIA without `--cuda`, the
-launcher hides the CUDA bridge and Premiere renders in software. AMD and Intel GPUs were not checked. Read the
-[known limitations](#known-limitations), then the [quick start](#quick-start).
+| I want to… | Start here |
+| --- | --- |
+| Install Premiere from a mounted Windows drive | [Preview the installation](#quick-start) |
+| Use Adobe’s installer instead | [Install from Set-up.exe](#from-adobes-set-upexe) |
+| Import H.264 MP4 recordings with Opus audio | [Direct import](#media) comes with the standard installation |
+| Use NVIDIA hardware | [Enable CUDA rendering](#gpu-rendering) or [add the optional NVDEC reader](playback/README.md) |
+| Investigate stuttering or missing frames | [Measure playback](#measure-playback) |
+
+**Tested on CachyOS with an Intel Core i5-12400F and RTX 4060 Ti.** Premiere 26.5.2 was tested
+with CUDA playback, masks, Object Mask tracking and software and NVENC exports. Tests on 27.0.1
+covered Sapphire and Continuum 2026.5 effects and most of their tools. AMD and Intel GPUs remain
+untested. Review the [known limitations](#known-limitations) before installing.
+
+<details>
+<summary>Wine build and project origins</summary>
+
+PremiereNux uses Wine TkG staging 11.17. It builds on the [MattKC forum guide](https://forum.mattkc.com/viewtopic.php?t=337)
+and uses the GPU stack of [NuxFX](https://github.com/BuggingDev/NuxFX). The test desktop ran KDE Plasma 6.8.
+
+</details>
 
 <p>
 <img src="docs/screenshots/08-object-mask-tracked.png" alt="Premiere Pro 2026 under PremiereNux: Object Mask tracked to the last frame of a test clip" width="50%">
@@ -282,18 +294,24 @@ latency* (a buffer request to the sound server), and *Use software rendering*. T
 40 ms if it still breaks up while the CPU is busy. A line `PRNUX_AUDIO_LATENCY=20` in the config file (see
 [Settings](#settings)) makes it stay.
 
-**GPU rendering.** With `--cuda`, Premiere 2026 renders with *Mercury Playback Engine GPU Acceleration (CUDA)*.
+### GPU rendering
+
+With `--cuda`, Premiere 2026 renders with *Mercury Playback Engine GPU Acceleration (CUDA)*.
 Checked with 26.5.2 on an RTX 4060 Ti: the Program monitor plays, pen masks show their points and follow a dragged
 point, Object Mask tracks, and the export holds the masks, with the software encoder and with NVENC. If the Program
 monitor stays blank anyway, close Premiere and choose *Use software rendering*. Without `--cuda`, Premiere renders in
 software.
 
-**Open a project at once.** To skip the Home screen, add a line such as
+### Open a project at launch
+
+To skip the Home screen, add a line such as
 `PRNUX_START_PROJECT=/home/alex/Videos/Editing.prproj` to the config file: the absolute path of an existing project,
 without quotes. It opens the same project each time, so use *Save As* for a new edit. A project named on the command
 line comes first, and a missing start project falls back to the Home screen.
 
-**Install a plug-in or extension.** Close Premiere. Right-click one trusted file and choose *Install in Premiere*.
+### Install a plug-in or extension
+
+Close Premiere. Right-click one trusted file and choose *Install in Premiere*.
 If you don't see that action, choose *Open With → Other Application* and search for *Install in Premiere*, or open
 it from the applications menu. [File manager instructions](docs/how-it-works.md#right-click-install-in-file-managers)
 cover the Scripts and Send To menus, terminal file managers and custom commands.
@@ -426,6 +444,8 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_START_PROJECT=PATH` | none | open this project in place of the Home screen |
 | `PRNUX_DISABLE_CUDA=1` | 1 without `--cuda` | hide the CUDA bridge: Premiere renders in software |
 | `PRNUX_LOCALE_FIX=0` | 1 | keep a Turkish (`tr_TR`) locale for Premiere (see [Troubleshooting](#troubleshooting)) |
+| `PRNUX_NVDEC=0` | 1 when installed | let NukeAV handle all frames without the [optional native H.264 reader](playback/README.md) |
+| `PRNUX_VIDEO_TRACE=1` | 0 | log native cache hits, seeks, fallbacks and request times for `scripts/doctor.sh` |
 | `PRNUX_THREAD_HINTS=0` | 1 | leave out the priority hints for the threads that playback and clicks wait for |
 | `PRNUX_SURFACE_FLUSH_MS=N` | 1 | how often, in ms, `wine-speed/`'s gdiplus hands what was drawn to the screen; 0 turns it off |
 | `PRNUX_PRESENT_FIX=0` | 1 | leave out the Vulkan present layer |
@@ -457,6 +477,10 @@ What the launcher writes into Premiere's own settings, and why: [docs/how-it-wor
 
 ## Media
 
+The installer adds NukeAV 5.1.4 for direct H.264 and Opus MP4 import. Premiere reads these recordings
+from their original paths. The optional [NVDEC reader](playback/README.md) accelerates compatible video
+while NukeAV continues to handle the audio.
+
 - Wine's drive `Z:` is the Linux root: Premiere's dialogs reach `/mnt/data/clips` as `Z:\mnt\data\clips`.
 - A removable disk (a USB disk) also gets a drive letter of its own while it is mounted. The paths in a project stay
   valid as long as the disk is mounted at the same place.
@@ -482,6 +506,10 @@ What the launcher writes into Premiere's own settings, and why: [docs/how-it-wor
 Sandboxes (Bubblewrap), automatic conversion on drop, and the details: [docs/media.md](docs/media.md).
 
 ## Speed and latency
+
+On NVIDIA, the [optional NVDEC module](playback/README.md) reads compatible H.264 MP4 clips at
+their original resolution up to 4096×2160 or 2160×4096. It keeps recent frames for reverse playback
+and scrubbing. Installing or rebuilding it leaves your footage and Premiere preferences untouched.
 
 Under plain Wine, Premiere's interface thread was busy for nearly all of playback, a frame of a monitor could wait
 50 ms or never show, and the sound clock moved in uneven steps. PremiereNux changes that:
@@ -513,6 +541,19 @@ The parts that do it:
   sooner.
 
 How each part works, and how it was measured: [docs/performance.md](docs/performance.md).
+
+### Measure playback
+
+In Premiere, enable **Show Dropped Frame Indicator** in the Program Monitor. Play the same section
+at **Full** resolution and hover over the indicator for the drop count. To record system activity
+during the same test, run this from the repository root while Premiere is open.
+
+```sh
+python3 scripts/playback_report.py --seconds 30
+```
+
+The report goes to `~/premierenux-playback-report.txt`. Review it for personal paths before sharing.
+If the problem persists, [file a playback report](https://github.com/BuggingDev/PremiereNux/issues/new?template=playback.yml).
 
 ## Troubleshooting
 

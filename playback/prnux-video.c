@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/opt.h>
 #include <libavutil/time.h>
 #include <libswscale/swscale.h>
 #include <limits.h>
@@ -22,7 +23,7 @@
 
 #define WIN __attribute__((ms_abi))
 #define N 56
-#define AHEAD 32
+#define CACHE_BYTES (448U * 1024 * 1024)
 #define MISS (-100000)
 typedef struct {
     AVFormatContext *fmt;
@@ -33,20 +34,22 @@ typedef struct {
     AVStream *st;
     int width, height, idx, flush;
     enum AVPixelFormat layout;
+    int slots, ahead, copying, reverse, trace;
     int pos[N];
-    unsigned head;
+    unsigned head, requests, hits, misses, seeks;
+    int64_t slowest_us;
     AVFrame *buffers[N];
     char url[PATH_MAX];
 } Reader;
 static Reader reader;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER, client = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t signal_frame = PTHREAD_COND_INITIALIZER;
-// One bounded ring per process (at most 444 MiB of BGRA at 1080p).
+// One bounded ring per process (at most 448 MiB of BGRA).
 // client serializes requests, lock protects the indices and frame handoff.
 // Active() never waits on an in-flight decoder or a file operation.
 static _Atomic(uintptr_t) active;
 int WIN Active(void *key) { return key && atomic_load(&active) == (uintptr_t)key; }
-static int eof;
+static int eof; // zero while decoding, otherwise the final held position
 static int request = MISS, online = 0, failed = 0, stop = 0;
 static pthread_t worker;
 int WIN DllMain(void *mod, unsigned why, void *res) {
@@ -56,7 +59,23 @@ int WIN DllMain(void *mod, unsigned why, void *res) {
     return 1;
 }
 
-static int open_video(Reader *r, const char *name, int idx, int w, int h) {
+// Bound both axes before doing any stride or frame-size arithmetic.
+static int supported_size(int w, int h) {
+    return w >= 128 && h >= 128 && w <= 4096 && h <= 4096 &&
+           (w <= 2160 || h <= 2160) && !(w & 1) && !(h & 1);
+}
+static void plan_cache(Reader *r, int w, int h) {
+    // av_frame_get_buffer aligns packed rows and pads the bottom of the frame.
+    unsigned bytes = FFALIGN(w * 4, 64) * FFALIGN(h, 32) + 1024;
+    r->slots = FFMIN(N, CACHE_BYTES / bytes);
+    r->ahead = r->slots * 4 / 7;
+    r->copying = -1;
+    r->width = w;
+    r->height = h;
+    for (int j = 0; j < r->slots; j++)
+        r->pos[j] = MISS;
+}
+static int open_video(Reader *r, const char *name, int idx) {
     char path[PATH_MAX];
     const char *prefix = getenv("WINEPREFIX");
     if (!prefix || *prefix != '/' || !name || strlen(name) >= PATH_MAX)
@@ -82,7 +101,7 @@ static int open_video(Reader *r, const char *name, int idx, int w, int h) {
     r->st = r->fmt->streams[idx];
     AVCodecParameters *cp = r->st->codecpar;
     if ((cp->field_order != AV_FIELD_PROGRESSIVE && cp->field_order != AV_FIELD_UNKNOWN) ||
-        cp->width != w || cp->height != h || cp->codec_id != AV_CODEC_ID_H264 ||
+        !supported_size(cp->width, cp->height) || cp->codec_id != AV_CODEC_ID_H264 ||
         cp->format != AV_PIX_FMT_YUV420P || cp->color_space != AVCOL_SPC_BT709 ||
         cp->color_range != AVCOL_RANGE_MPEG || r->st->avg_frame_rate.num <= 0 ||
         r->st->avg_frame_rate.den <= 0)
@@ -101,12 +120,12 @@ static int open_video(Reader *r, const char *name, int idx, int w, int h) {
     r->src = av_frame_alloc();
     if (!r->pkt || !r->src)
         return -1;
-    r->width = w;
-    r->height = h;
+    plan_cache(r, cp->width, cp->height);
+    const char *trace = getenv("PRNUX_VIDEO_TRACE");
+    r->trace = trace && !strcmp(trace, "1");
     r->idx = idx;
-    for (int j = 0; j < N; j++)
-        r->pos[j] = MISS;
-    fprintf(stderr, "PremiereNux: %s %dx%d BT.709 full-size playback\n", codec->name, w, h);
+    fprintf(stderr, "PremiereNux: %s %dx%d BT.709 full-size playback (%d slots, %d ahead)\n",
+            codec->name, r->width, r->height, r->slots, r->ahead);
     return 0;
 }
 static void shut(Reader *r) {
@@ -173,7 +192,8 @@ static int convert(Reader *r, int i) {
         dst->format = AV_PIX_FMT_BGRA;
         dst->colorspace = AVCOL_SPC_RGB;
         dst->color_range = AVCOL_RANGE_JPEG;
-        if (av_frame_get_buffer(dst, 64) < 0 || dst->linesize[0] != w * 4)
+        if (av_frame_get_buffer(dst, 64) < 0 || dst->linesize[0] < w * 4 ||
+            dst->buf[0]->size > CACHE_BYTES / r->slots)
             return -1;
         dst->data[0] += (size_t)(h - 1) * dst->linesize[0];
         dst->linesize[0] *= -1;
@@ -185,12 +205,23 @@ static int convert(Reader *r, int i) {
         struct SwsContext *c = r->sws = sws_alloc_context();
         if (!c)
             return -1;
+#if LIBSWSCALE_VERSION_MAJOR >= 9
         c->src_w = c->dst_w = w;
         c->src_h = c->dst_h = h;
         c->src_format = r->layout;
         c->dst_format = AV_PIX_FMT_BGRA;
         c->flags = SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT;
         c->threads = 3;
+#else
+        // FFmpeg 5 through 7 keep SwsContext opaque.
+        if (av_opt_set_int(c, "srcw", w, 0) < 0 || av_opt_set_int(c, "dstw", w, 0) < 0 ||
+            av_opt_set_int(c, "srch", h, 0) < 0 || av_opt_set_int(c, "dsth", h, 0) < 0 ||
+            av_opt_set_int(c, "src_format", r->layout, 0) < 0 ||
+            av_opt_set_int(c, "dst_format", AV_PIX_FMT_BGRA, 0) < 0 ||
+            av_opt_set_int(c, "sws_flags", SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, 0) < 0 ||
+            av_opt_set_int(c, "threads", 3, 0) < 0)
+            return -1;
+#endif
         const int *mat = sws_getCoefficients(SWS_CS_ITU709);
         if (sws_init_context(c, NULL, NULL) < 0 ||
             sws_setColorspaceDetails(c, mat, 0, mat, 1, 0, 65536, 65536) < 0)
@@ -202,7 +233,7 @@ static int convert(Reader *r, int i) {
 // guess that the producer is done just because the next slot is still empty.
 static int find(Reader *r, int pos, int end) {
     int best = MISS, index = -1, hi = 0;
-    for (int i = 0; i < N; i++) {
+    for (int i = 0; i < r->slots; i++) {
         int p = r->pos[i];
         if (p == pos)
             return i;
@@ -215,13 +246,22 @@ static int find(Reader *r, int pos, int end) {
     }
     return hi || (end && best >= pos - 1) ? index : -1;
 }
+// The single consumer holds client until its copy finishes. The producer
+// can fill other slots concurrently, including during a padded-row copy.
+static int reserve_slot(Reader *r) {
+    int i = r->head++ % r->slots;
+    while (r->copying == i)
+        pthread_cond_wait(&signal_frame, &lock);
+    r->pos[i] = MISS;
+    return i;
+}
 static void *prefetch(void *arg) {
     Reader *r = arg;
     pthread_setname_np(pthread_self(), "prnux-video");
     const char *hints = getenv("PRNUX_THREAD_HINTS");
     if (!hints || strcmp(hints, "0"))
         setpriority(PRIO_PROCESS, 0, -10);
-    int last = MISS, seeking = 0;
+    int last = MISS, seeking = 0, first = 0;
     AVFrame *before = av_frame_alloc();
     int before_pos = MISS;
     if (!before) {
@@ -231,7 +271,9 @@ static void *prefetch(void *arg) {
     pthread_mutex_lock(&lock);
     while (!stop) {
         int pos = request;
-        if (pos == MISS || (find(r, pos, eof) >= 0 && (eof || last >= pos + AHEAD))) {
+        int ahead = r->reverse ? 2 : r->ahead;
+        if (pos == MISS || (eof && pos > eof) ||
+            (find(r, pos, eof) >= 0 && (eof || last >= pos + ahead))) {
             struct timespec until;
             clock_gettime(CLOCK_REALTIME, &until);
             until.tv_sec += 15;
@@ -249,15 +291,20 @@ static void *prefetch(void *arg) {
             }
             continue;
         }
-        if (!seeking && (pos > last + 120 || (pos < last && find(r, pos, eof) < 0))) {
-            if (getenv("PRNUX_VIDEO_TRACE") && last != MISS)
+        if (!seeking && !(last == MISS && pos == 0) &&
+            (pos > last + 120 || (pos < last && find(r, pos, eof) < 0))) {
+            // Consecutive backwards reads would otherwise seek and flush
+            // for every single frame once they pass the oldest cached slot.
+            first = r->reverse ? FFMAX(0, pos - FFMIN(12, r->slots - 4)) : pos;
+            r->seeks++;
+            if (r->trace && last != MISS)
                 fprintf(stderr, "prdecode: seek from=%d to=%d head=%u\n", last, pos, r->head);
             av_frame_unref(before);
             before_pos = MISS;
-            for (int i = 0; i < N; i++)
+            for (int i = 0; i < r->slots; i++)
                 r->pos[i] = MISS;
             pthread_mutex_unlock(&lock);
-            int64_t pts = av_rescale_q(pos, av_inv_q(r->st->avg_frame_rate), r->st->time_base);
+            int64_t pts = av_rescale_q(first, av_inv_q(r->st->avg_frame_rate), r->st->time_base);
             if (r->st->start_time != AV_NOPTS_VALUE)
                 pts += r->st->start_time;
             int err = av_seek_frame(r->fmt, r->idx, pts, AVSEEK_FLAG_BACKWARD);
@@ -274,14 +321,16 @@ static void *prefetch(void *arg) {
         int p = next(r);
         pthread_mutex_lock(&lock);
         if (p < 0) {
-            if (r->flush && pos <= last + 1 && find(r, pos, 1) >= 0) {
-                eof = 1;
+            if (r->flush && last >= 0) {
+                // One final held frame is valid. A request beyond it must
+                // fall back without invalidating the decoder for later seeks.
+                eof = last + 1;
                 pthread_cond_broadcast(&signal_frame);
                 continue;
             }
             break;
         }
-        if (seeking && p < pos) {
+        if (seeking && p < first) {
             av_frame_unref(before);
             av_frame_move_ref(before, r->src);
             before_pos = p;
@@ -290,8 +339,7 @@ static void *prefetch(void *arg) {
         if (seeking && p > pos) {
             if (before_pos == MISS)
                 break;
-            int j = r->head++ % N;
-            r->pos[j] = MISS;
+            int j = reserve_slot(r);
             pthread_mutex_unlock(&lock);
             AVFrame *next_frame = r->src;
             r->src = before;
@@ -309,8 +357,7 @@ static void *prefetch(void *arg) {
         last = p;
         if (p == prev && find(r, p, 0) >= 0)
             continue;
-        int i = r->head++ % N;
-        r->pos[i] = MISS;
+        int i = reserve_slot(r);
         pthread_mutex_unlock(&lock);
         int err = convert(r, i);
         pthread_mutex_lock(&lock);
@@ -337,7 +384,7 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
         return 1;
     // A null image is a file-open hint. Prime a single reader before the
     // first playback deadline even when Premiere already has a poster frame.
-    int pos = 0, w = 1920, h = 1080, stride = 0;
+    int pos = 0, w = 0, h = 0, stride = 0;
     uint8_t *dst = NULL;
     if (image) {
         pos = GET(int, 0x58);
@@ -345,7 +392,7 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
         h = GET(int, 8);
         stride = GET(int, 0x2c);
         dst = GET(uint8_t *, 0x30);
-        if (!dst || pos < 0 || pos > INT_MAX - 1024 || w != 1920 || h != 1080 ||
+        if (!dst || pos < 0 || pos > INT_MAX - 1024 || !supported_size(w, h) ||
             stride < w * 4 || stride > 65536)
             return 1;
     }
@@ -354,14 +401,16 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
     int ok = 0;
     static uintptr_t last_key;
     static char rejected[PATH_MAX];
-    static int64_t last_use;
+    static int rejected_idx;
+    static int64_t last_use, retry_at;
     int64_t now = av_gettime_relative();
     if (!image && online)
         goto out;
     if (!online || last_key != (uintptr_t)key || strcmp(url, r->url) || idx != r->idx) {
         // Let the stock path handle other tracks in a multicam edit. Do not
         // tear down a working decoder for each layer or each scaled thumbnail.
-        if (!strcmp(url, rejected) || (online && now - last_use < 350000))
+        if ((now < retry_at && idx == rejected_idx && !strcmp(url, rejected)) ||
+            (online && now - last_use < 350000))
             goto out;
         atomic_store(&active, 0);
         if (online) {
@@ -373,7 +422,9 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
             shut(r);
             online = 0;
         }
-        if (open_video(r, url, idx, w, h) < 0) {
+        if (open_video(r, url, idx) < 0) {
+            rejected_idx = idx;
+            retry_at = now + 30000000;
             snprintf(rejected, sizeof rejected, "%s", url);
             shut(r);
             goto out;
@@ -387,18 +438,22 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
         }
         online = 1;
     }
-    if (w != r->width || h != r->height)
+    if (image && (w != r->width || h != r->height))
         goto out;
     last_use = now;
     pthread_mutex_lock(&lock);
     if (failed) {
         pthread_mutex_unlock(&lock);
         pthread_join(worker, NULL);
+        rejected_idx = idx;
+        retry_at = now + 1000000;
         snprintf(rejected, sizeof rejected, "%s", url);
         shut(r);
         online = 0;
         goto out;
     }
+    if (pos != request)
+        r->reverse = pos < request && request - pos <= 4;
     request = pos;
     pthread_cond_broadcast(&signal_frame);
     if (!image) {
@@ -406,25 +461,40 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
         goto out;
     }
     int i;
+    if (r->trace && find(r, pos, eof) >= 0)
+        r->hits++;
     struct timespec limit;
     clock_gettime(CLOCK_REALTIME, &limit);
     limit.tv_sec += 2;
-    while ((i = find(r, pos, eof)) < 0 && !failed)
+    while ((i = find(r, pos, eof)) < 0 && !failed && !(eof && pos > eof))
         if (pthread_cond_timedwait(&signal_frame, &lock, &limit))
             break;
     if (i >= 0) {
+        r->copying = i;
+        pthread_mutex_unlock(&lock);
         const AVFrame *out = r->buffers[i];
         const uint8_t *pixels = out->data[0] + (h - 1) * out->linesize[0];
-        if (stride == 4 * w)
+        if (stride == 4 * w && -out->linesize[0] == stride)
             memcpy(dst, pixels, (size_t)stride * h);
         else
             for (int j = 0; j < h; j++)
-                memcpy(dst + stride * j, pixels + 4 * w * j, 4 * w);
+                memcpy(dst + stride * j, pixels - out->linesize[0] * j, 4 * w);
+        pthread_mutex_lock(&lock);
+        r->copying = -1;
+        pthread_cond_broadcast(&signal_frame);
         ok = 1;
     }
-    atomic_store(&active, ok ? (uintptr_t)key : 0);
-    if (getenv("PRNUX_VIDEO_TRACE") && (pos % 120 == 0 || !ok))
-        fprintf(stderr, "prdecode: pos=%d head=%u ok=%d\n", pos, r->head, ok);
+    atomic_store(&active, ok && !failed ? (uintptr_t)key : 0);
+    if (r->trace) {
+        int64_t elapsed = av_gettime_relative() - now;
+        r->slowest_us = FFMAX(elapsed, r->slowest_us);
+        r->requests++;
+        r->misses += !ok;
+        if (r->requests == 1 || r->requests % 120 == 0 || !ok)
+            fprintf(stderr, "prdecode: pos=%d head=%u ok=%d requests=%u hits=%u fallbacks=%u "
+                    "seeks=%u max_us=%lld\n", pos, r->head, ok, r->requests, r->hits, r->misses,
+                    r->seeks, (long long)r->slowest_us);
+    }
     pthread_mutex_unlock(&lock);
 out:
     pthread_mutex_unlock(&client);
