@@ -28,7 +28,7 @@ run_step() {
         good() { :; }
         note() { echo "note: $*" >&2; }
         have() { command -v "$1" > /dev/null 2>&1; }
-        HERE=$PWD PRNUX_HOME="$tmp/home" PP_NAME="Adobe Premiere Pro 2026" COMPOSER=0 DESK=$1
+        HERE=$PWD PRNUX_HOME="${2:-$tmp/home}" PP_NAME="Adobe Premiere Pro 2026" COMPOSER=0 DESK=$1
         export XDG_DATA_HOME=$data XDG_CONFIG_HOME="$tmp/step-config" XDG_CONFIG_DIRS="$tmp/none"
         # shellcheck disable=SC1091
         . "$tmp/step.sh"
@@ -49,7 +49,7 @@ run_step "$desk"
 [ ! -e "$apps/wine/Programs/Adobe Premiere Pro 2026.desktop" ]
 [ -f "$apps/wine-extension-txt.desktop" ]
 [ -f "$apps/wine/Programs/Other App.desktop" ]
-grep -qxF "Exec=$tmp/home/scripts/launch_premiere.sh %f" "$apps/premierenux.desktop"
+grep -qxF "Exec=\"$tmp/home/scripts/launch_premiere.sh\" %f" "$apps/premierenux.desktop"
 grep -qx 'MimeType=application/x-premiere-project;' "$apps/premierenux.desktop"
 grep -q 'pattern="\*.prproj" weight="60"' "$data/mime/packages/premierenux.xml"
 # .zxp, .ccx, .aex, .prm and .vst3 files open with the plug-in installer; the menu entry lists what is installed
@@ -78,6 +78,12 @@ chmod 644 "$desk/premierenux.desktop"
 run_step "$desk"
 cmp -s "$apps/premierenux.desktop" "$desk/premierenux.desktop"
 [ "$(stat -c %a "$desk/premierenux.desktop")" = 755 ]
+
+run_step "$desk" "$tmp/Kurulum Yeri %50"
+special="/bin/bash \"$tmp/Kurulum Yeri %%50/scripts"
+grep -qxF "Exec=$special/launch_premiere.sh\" %f" "$apps/premierenux.desktop"
+grep -qxF "Exec=$special/launch_premiere.sh\" --home" "$desk/premierenux.desktop"
+grep -qxF "Exec=$special/install_plugin.sh\" --gui" "$desk/premierenux.desktop"
 
 # prnux_desktop_dir: XDG_DESKTOP_DIR of user-dirs.dirs (with xdg-user-dir, and without it), nothing for a missing folder
 # or the home folder itself

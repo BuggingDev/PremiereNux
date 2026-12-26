@@ -30,6 +30,18 @@ full log in `~/.local/share/premierenux/logs/install_<time>.log`.
   the prefixes of `--setup`, and moves the files that you saved inside the prefix, and the editing copies in the
   install folder, out first. Premiere's preferences, which Wine keeps in your own Documents folder, stay.
 
+## Fast updates
+
+`./update.sh` takes the plug-in installation lock, checks the scripts and builds the native helpers
+in a temporary directory. It replaces changed files under `scripts/`, the two helpers under `lib/`
+and the Vulkan manifest under `share/vulkan/implicit_layer.d/`. For an existing managed NVIDIA
+decoder, it also replaces `prnux-video.dll` in the prefix and its checksum in `premierenux-playback/`.
+It keeps temporary hard links to the previous files during replacement. Build failures leave the
+installation intact. On a write error it restores previous files and removes newly installed files.
+
+The launcher uses a private link under `/tmp/premierenux-loader.*` when X11 helper paths contain
+spaces or colons. It removes the link and its directory on exit.
+
 ## What runs with sudo
 
 | What | When | After `uninstall.sh` |

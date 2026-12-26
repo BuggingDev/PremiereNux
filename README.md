@@ -15,6 +15,7 @@ This independent project ships no Adobe software and has no affiliation with Ado
 | I want to… | Start here |
 | --- | --- |
 | Install Premiere from a mounted Windows drive | [Preview the installation](#quick-start) |
+| Update an existing installation | [Fast update](#fast-update) |
 | Use Adobe’s installer instead | [Install from Set-up.exe](#from-adobes-set-upexe) |
 | Import H.264 MP4 recordings with Opus audio | [Direct import](#media) comes with the standard installation |
 | Use NVIDIA hardware | [Enable CUDA rendering](#gpu-rendering) or [add the optional NVDEC reader](playback/README.md) |
@@ -86,12 +87,29 @@ The installer finds the Windows files or asks where they are, shows its plan and
 before it installs missing system packages with `sudo` (`--yes` answers every question). When it is done, start
 Premiere from its menu entry or its desktop icon.
 
-- **Update:** `git pull && ./install.sh` keeps what is installed and puts the new scripts and files in place. After
-  you update Premiere on Windows, run `./install.sh --force`.
+- **Update** with [the fast updater](#fast-update). After updating Premiere on Windows, run
+  `./install.sh --force`.
 - **Remove:** `scripts/uninstall.sh` ([what it keeps](#uninstalling)).
 - **Problems:** `~/.local/share/premierenux/scripts/doctor.sh` prints what a bug report needs and changes nothing.
   Then see [Troubleshooting](#troubleshooting), or
   [open an issue](https://github.com/BuggingDev/PremiereNux/issues/new/choose).
+
+### Fast update
+
+Close Premiere and run these commands in the PremiereNux checkout.
+
+```sh
+git pull --ff-only
+./update.sh
+```
+
+The updater works offline once you have the checkout. It refreshes the scripts, X11 drop library,
+Vulkan layer and the [optional NVIDIA decoder](playback/README.md) if already installed. It preserves
+the Wine runner, plug-ins, preferences, CUDA selection, projects and media.
+
+- Run `./update.sh --dry-run` to build and compare without installing.
+- Run `./update.sh --scripts-only` if you don't have the native build tools.
+- Run `./install.sh` for the Wine runner or new desktop actions. Include `--cuda` to use CUDA.
 
 ## Contents
 
@@ -308,6 +326,7 @@ To skip the Home screen, add a line such as
 `PRNUX_START_PROJECT=/home/alex/Videos/Editing.prproj` to the config file: the absolute path of an existing project,
 without quotes. It opens the same project each time, so use *Save As* for a new edit. A project named on the command
 line comes first, and a missing start project falls back to the Home screen.
+Right-click the menu entry and choose *Start without opening a project* to bypass it once.
 
 ### Install a plug-in or extension
 
@@ -441,6 +460,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 |---|---|---|
 | `PRNUX_PREVIEW_DIVISOR=2` | keep current | set sequence playback and scrubbing previews at launch on Premiere 26+. Use 1 for full, 2 for half or 4 for quarter. Export resolution stays unchanged. |
 | `PRNUX_AUDIO_LATENCY=MS` | the server's | ask the sound server for a buffer of MS milliseconds (10, 20, 40) |
+| `PRNUX_NOTIFY=0` | on | silence launcher notifications, including audio and startup warnings |
 | `PRNUX_START_PROJECT=PATH` | none | open this project in place of the Home screen |
 | `PRNUX_DISABLE_CUDA=1` | 1 without `--cuda` | hide the CUDA bridge: Premiere renders in software |
 | `PRNUX_LOCALE_FIX=0` | 1 | keep a Turkish (`tr_TR`) locale for Premiere (see [Troubleshooting](#troubleshooting)) |
@@ -620,7 +640,6 @@ Keep the `<project name> Masks` folder next to the `.prproj` file when you move 
   driver (`PRNUX_DISPLAY=wayland`). Its eyedroppers read the windows of native Wayland programs as black.
 - **Media.** Some AV1 MP4 files import as sound only; `scripts/prepare_media.py` makes copies that import (see
   [Media](#media)).
-- **Install folder.** A path with spaces or colons keeps the drop library out, and one with colons the present layer.
 - **Wine is not a sandbox.** Premiere, its plug-ins and its extensions run with your rights and reach all your files
   through drive `Z:` ([SECURITY.md](SECURITY.md)).
 

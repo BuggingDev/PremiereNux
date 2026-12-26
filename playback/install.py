@@ -64,6 +64,13 @@ def build_image(stock, tmp):
     return image
 
 
+def build_module(winegcc, tmp):
+    run(winegcc, "-O3", "-m64", "-shared", "-fuse-ld=bfd", "-o", tmp / "prnux-video.dll",
+        "prnux-video.spec", "prnux-video.c", "-lavformat", "-lavcodec", "-lswscale",
+        "-lavutil", "-lpthread", "-lm")
+    return (tmp / "prnux-video.dll.so").read_bytes()
+
+
 def install(prefix, winegcc, restore):
     plugin = prefix / PLUGIN
     module = prefix / "drive_c/windows/system32/prnux-video.dll"
@@ -92,10 +99,7 @@ def install(prefix, winegcc, restore):
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
         image = build_image(original, tmp)
-        run(winegcc, "-O3", "-m64", "-shared", "-fuse-ld=bfd", "-o", tmp / module.name,
-            "prnux-video.spec", "prnux-video.c", "-lavformat", "-lavcodec", "-lswscale",
-            "-lavutil", "-lpthread", "-lm")
-        binary = (tmp / (module.name + ".so")).read_bytes()
+        binary = build_module(winegcc, tmp)
         backup.parent.mkdir(exist_ok=True)
         if backup.exists():
             if sha256(backup.read_bytes()).hexdigest() != STOCK:

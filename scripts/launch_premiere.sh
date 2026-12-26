@@ -29,6 +29,16 @@ set -u
 export DXVK_CONFIG="${DXVK_CONFIG:-dxgi.maxFrameLatency = 1; dxgi.syncInterval = 0; dxgi.hideNvidiaGpu = False}"
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/common.sh"
+notify_user() {
+    if [ "${PRNUX_NOTIFY:-1}" = 1 ] && command -v notify-send >/dev/null; then
+        timeout 2 notify-send "Premiere Pro" "$1" 2>/dev/null || true
+    fi
+}
+launch_error() {
+    echo "$1" >&2
+    notify_user "$1"
+    exit "${2:-1}"
+}
 # Timer slack: Linux lets a timer of an ordinary thread fire up to 50 us late, to group wake-ups. The launcher sets 1 ns
 # for itself (prctl PR_SET_TIMERSLACK) and runs again, and the wineserver, Premiere and every process they start inherit
 # it: a thread that sleeps 2 ms woke 54 us late at the median, 1 ns slack 4 us (docs/performance.md).
@@ -45,10 +55,12 @@ os.execv(sys.argv[1], sys.argv[1:])' "$BASH" "${BASH_SOURCE[0]}" "$@"
 esac
 # Hold a shared lock across launch and playback so a plug-in installer cannot
 # exchange the prefix underneath a live Wine session.
+plugin_lock=
+session_lock=
 if command -v flock >/dev/null && [ -d "$WINEPREFIX" ]; then
-    if ! exec {plugin_lock}>>"$WINEPREFIX.plugins.lock" || ! flock -sn "$plugin_lock"; then
-        echo "Cannot lock this prefix. Wait for plug-in installation to finish." >&2
-        exit 1
+    lock_prefix=$(realpath -e -- "$WINEPREFIX") || launch_error "Cannot open $WINEPREFIX"
+    if ! exec {plugin_lock}>>"$lock_prefix.plugins.lock" || ! flock -sn "$plugin_lock"; then
+        launch_error "This prefix is busy. Wait for the installation or update to finish."
     fi
 fi
 if [[ ${PRNUX_COMPOSER:-1} == 1 && -z ${PRNUX_COMPOSER_ACTIVE:-} && -f $PRNUX_HOME/composer/composer.py ]]; then
@@ -96,19 +108,46 @@ if [ "$POS" = 0 ] && [ "$HOME_MODE" = 0 ] && [ "$SECS" = 0 ]; then
     esac
 fi
 
+[ -f "$PP_DIR/Adobe Premiere Pro.exe" ] || launch_error "Adobe Premiere Pro.exe not found in $PP_DIR"
+for tool in wine wineserver; do
+    [ -x "$WINE_BIN_DIR/$tool" ] || launch_error "Missing Wine runner at $WINE_BIN_DIR/$tool. Run install.sh again."
+done
+# The process does not exist yet during startup. Serialize even that interval,
+# before another shortcut can stop the first launcher's wineserver.
+if [ -n "${plugin_lock:-}" ]; then
+    exec {session_lock}<"$WINEPREFIX" || launch_error "Cannot open $WINEPREFIX"
+    if ! flock -n "$session_lock"; then
+        if [ "${PRNUX_RESTART:-0}" = 1 ] && [ -n "$(prnux_prefix_pids 'Adobe Premiere Pro[.]exe' | head -n 1)" ]; then
+            "$WINE_BIN_DIR/wineserver" -k >/dev/null 2>&1 || true
+            flock -w 8 "$session_lock" || launch_error "The previous Premiere session is still closing."
+        else
+            launch_error "Premiere Pro is starting or already running. Open projects with File > Open Project."
+        fi
+    fi
+fi
+loader_dir=
+cleanup_session() {
+    if [ -n "$loader_dir" ]; then
+        unlink "$loader_dir/app" 2>/dev/null || true
+        rmdir "$loader_dir" 2>/dev/null || true
+    fi
+    if [ -n "${session_lock:-}" ]; then flock -u "$session_lock"; fi
+}
+trap cleanup_session EXIT
 if [ "${PRNUX_RESTART:-0}" != 1 ] && [ -n "$(prnux_prefix_pids 'Adobe Premiere Pro[.]exe' | head -n 1)" ]; then
-    MSG="Premiere Pro already runs in this prefix. Close it, or run again with PRNUX_RESTART=1."
-    [ "${#FILES[@]}" -gt 0 ] && MSG="Premiere Pro already runs: open the project with File > Open Project."
-    echo "$MSG" >&2
-    command -v notify-send > /dev/null 2>&1 && notify-send "Premiere Pro" "$MSG" 2> /dev/null
-    exit 1
+    launch_error "Premiere Pro already runs in this prefix. Open projects with File > Open Project."
+fi
+mkdir -p -- "$PRNUX_LOG_DIR" || launch_error "Cannot create $PRNUX_LOG_DIR"
+LOGD=$(mktemp -d "$PRNUX_LOG_DIR/premiere_$(date +%Y%m%d_%H%M%S)_XXXXXX") ||
+    launch_error "Cannot write logs in $PRNUX_LOG_DIR"
+if ! printf '%s\n' "$LOGD" > "$LOGD/LATEST" || ! mv -fT -- "$LOGD/LATEST" "$PRNUX_LOG_DIR/LATEST"; then
+    launch_error "Cannot update $PRNUX_LOG_DIR/LATEST"
 fi
 # A wineserver that is left in the prefix (or the one of a copy to restart) stops first, and the start waits for its end
 # in place of a fixed second; with none (the usual case) there is nothing to wait for.
 if "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1; then
     timeout 8 "$WINE_BIN_DIR/wineserver" -w > /dev/null 2>&1 || {
-        echo "the wineserver of $WINEPREFIX did not stop within 8 s" >&2
-        exit 1
+        launch_error "The wineserver of $WINEPREFIX did not stop within 8 s."
     }
 fi
 # Wine scans the prefix fonts on first start. Premiere uses Tahoma for small
@@ -131,14 +170,8 @@ LOCALE_FIX=$(prnux_locale_fix)
 WAYLAND_SESSION=${WAYLAND_DISPLAY:-} # prnux_env takes it away for the X11 driver
 prnux_env
 if [ "$(prnux_vulkan_mode)" = dzn ] && [ ! -f "$VK_ICD_FILENAMES" ]; then
-    echo "dzn ICD not found: $VK_ICD_FILENAMES (run install.sh again)" >&2
-    exit 1
+    launch_error "dzn ICD not found: $VK_ICD_FILENAMES (run install.sh again)"
 fi
-[ -f "$PP_DIR/Adobe Premiere Pro.exe" ] || { echo "Adobe Premiere Pro.exe not found in $PP_DIR" >&2; exit 1; }
-
-LOGD="$PRNUX_LOG_DIR/premiere_$(date +%Y%m%d_%H%M%S)"
-mkdir -p "$LOGD"
-echo "$LOGD" > "$PRNUX_LOG_DIR/LATEST"
 
 # The display driver that prnux_env chose (prnux_display_mode in common.sh). Wine 11.17's Wayland driver takes no drops;
 # the one of wine-speed/ does, and is known by a message in it.
@@ -211,7 +244,7 @@ if [ "${PRNUX_AUDIO_CHECK:-1}" = 1 ]; then
         none)
             MSG="no sound server answers (PulseAudio, or PipeWire with pipewire-pulse): Premiere will ask about the audio hardware"
             echo "audio: $MSG" | tee "$LOGD/audio.log" >&2
-            command -v notify-send > /dev/null 2>&1 && notify-send "Premiere Pro" "$MSG" 2> /dev/null
+            notify_user "$MSG"
             ;;
     esac
 fi
@@ -247,7 +280,18 @@ mask_cache restore
 # (PRNUX_SCREEN_READ=0 leaves that out). ld.so splits LD_PRELOAD at spaces.
 PRELOAD=${LD_PRELOAD:-}
 export PRNUX_STRIP_FIX="${PRNUX_STRIP_FIX:-1}"
-DROP_LIB="$PRNUX_HOME/lib/premierenux_drop.so"
+# Neither LD_PRELOAD nor XDG_DATA_DIRS supports escaping separators.
+# Keep a private link for the lifetime of the session, including Wine children.
+loader_home=$PRNUX_HOME
+if [[ $DISPLAY_MODE == x11 && $PRNUX_HOME == *[[:space:]:]* ]]; then
+    if loader_dir=$(mktemp -d /tmp/premierenux-loader.XXXXXXXX) &&
+            ln -s -- "$PRNUX_HOME" "$loader_dir/app"; then
+        loader_home=$loader_dir/app
+    else
+        echo "Cannot create a temporary path for the X11 helpers" >&2
+    fi
+fi
+DROP_LIB="$loader_home/lib/premierenux_drop.so"
 if [ "${PRNUX_DROP_FIX:-1}" = 1 ] && [ "$DISPLAY_MODE" = x11 ] && [ -f "$DROP_LIB" ]; then
     case "$DROP_LIB" in
         *[[:space:]:]*) echo "premierenux_drop.so is left out: LD_PRELOAD cannot hold the path $DROP_LIB" >&2 ;;
@@ -260,7 +304,7 @@ fi
 # and the X server sometimes draws the new image there only after that copy, so the frame shows with the next present,
 # or not at all. The Vulkan layer of vk-present/ has such a present return once the image is there
 # (docs/performance.md, "Frames on time"). The loader finds it in XDG_DATA_DIRS.
-PRESENT_SHARE="$PRNUX_HOME/share"
+PRESENT_SHARE="$loader_home/share"
 if [ "${PRNUX_PRESENT_FIX:-1}" != 1 ]; then
     echo "present: the layer is off (PRNUX_PRESENT_FIX=${PRNUX_PRESENT_FIX})" > "$LOGD/present.log"
 elif [ "$DISPLAY_MODE" != x11 ]; then
@@ -303,10 +347,14 @@ if [ "${PRNUX_PRIORITY:-1}" = 1 ] && command -v systemd-run > /dev/null 2>&1; th
                  "--expand-environment=no $weights -p ManagedOOMPreference=avoid" \
                  "$weights"; do
         read -r -a opts <<< "$props"
-        if timeout 10 systemd-run --user --scope --quiet --collect "${opts[@]}" true > /dev/null 2>&1; then
+        if timeout -k 1 2 systemd-run --user --scope --quiet --collect "${opts[@]}" true > /dev/null 2>&1; then
             SCOPE=(systemd-run --user --scope --quiet --collect --unit="premierenux-$$"
                    --description="Adobe Premiere Pro (PremiereNux)" "${opts[@]}" --)
             break
+        else
+            # Older versions reject unsupported properties immediately. A hung
+            # user manager will not respond to simpler properties either.
+            case $? in 124|137) break ;; esac
         fi
     done
     if [ "${#SCOPE[@]}" -gt 0 ]; then
@@ -423,3 +471,7 @@ echo "rc=$rc" > "$LOGD/rc"
 "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1 || true
 if [ "$rc" = 0 ]; then mask_cache save; fi
 echo "log directory: $LOGD (rc=$rc)"
+if [ "$rc" != 0 ] && [ "$SECS" = 0 ]; then
+    notify_user "Premiere exited with code $rc. See $LOGD/err.log"
+fi
+exit "$rc"

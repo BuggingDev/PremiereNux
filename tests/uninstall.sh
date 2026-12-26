@@ -40,7 +40,7 @@ printf 'PRNUX_HOME=%s\nWINE_BIN_DIR=%s\nWINEPREFIX=%s\n' "$prnux" "$prnux/runner
     > "$home/.config/premierenux/premierenux.conf"
 printf 'XDG_DESKTOP_DIR="$HOME/Masaüstü"\n' > "$home/.config/user-dirs.dirs"
 printf '[Desktop Entry]\nExec=%s/scripts/launch_premiere.sh %%f\n' "$prnux" > "$apps/premierenux.desktop"
-cp "$apps/premierenux.desktop" "$desk/premierenux.desktop"
+printf '[Desktop Entry]\nExec="%s/scripts/launch_premiere.sh" %%f\n' "$prnux" > "$desk/premierenux.desktop"
 printf '[Desktop Entry]\nExec=other %%f\n' > "$apps/other.desktop"
 printf '<mime-info><mime-type type="application/x-premiere-project"/></mime-info>\n' \
     > "$data/mime/packages/premierenux.xml"

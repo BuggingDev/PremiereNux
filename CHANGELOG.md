@@ -7,6 +7,13 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- `./update.sh` updates scripts and playback helpers from the checkout. It checks builds
+  before installation and rolls back file replacements on write errors.
+- Starting Premiere twice no longer interrupts the first launch. A stalled systemd user manager
+  gets one short timeout. Each launch has its own logs and reports Wine's exit code.
+- Desktop actions support installation paths with spaces and special characters, Turkish labels
+  and a shortcut to bypass the startup project. X11 helpers also work in paths with spaces or colons.
+
 - On X11, Vulkan windows submitted together share a single timeout. A delayed drawing in one
   queue no longer locks out other queues while it waits. Popup checks batch X11 requests and
   skip unnecessary pixel scans.

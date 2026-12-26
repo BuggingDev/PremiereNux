@@ -50,10 +50,7 @@ DROP_LIB="$PRNUX_HOME/lib/premierenux_drop.so"
 if [ "$DISPLAY_MODE" = wayland ]; then ok "drop library: not needed on Wine's Wayland driver"
 elif [ ! -f "$DROP_LIB" ]; then warn "drop library missing: a dialog that Premiere opens for dropped files takes no input (install.sh builds it with a C compiler)"
 elif [ "${PRNUX_DROP_FIX:-1}" = 0 ]; then warn "PRNUX_DROP_FIX=0: the drop library is left out"
-else case "$DROP_LIB" in
-         *[[:space:]:]*) warn "the launcher cannot load $DROP_LIB: LD_PRELOAD splits paths at spaces and colons" ;;
-         *) ok "drop library: a dialog that Premiere opens for dropped files takes input" ;;
-     esac
+else ok "drop library: a dialog that Premiere opens for dropped files takes input"
 fi
 
 sec "Premiere Pro"

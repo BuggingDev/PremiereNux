@@ -862,44 +862,55 @@ cat > "$MIME_DIR/packages/premierenux.xml" <<'XML'
   </mime-type>
 </mime-info>
 XML
+LAUNCH_EXEC=$(python3 -I "$HERE/scripts/file_menus.py" exec "$PRNUX_HOME/scripts/launch_premiere.sh") || die "Cannot format the desktop command"
+PLUGIN_EXEC=$(python3 -I "$HERE/scripts/file_menus.py" exec "$PRNUX_HOME/scripts/install_plugin.sh") || die "Cannot format the desktop command"
 cat > "$APPS/premierenux.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=$PP_NAME
 Comment=Adobe Premiere Pro under Wine (PremiereNux)
-Exec=$PRNUX_HOME/scripts/launch_premiere.sh %f
+Exec=$LAUNCH_EXEC %f
 Icon=video-x-generic
 Terminal=false
 Categories=AudioVideo;Video;AudioVideoEditing;
 MimeType=application/x-premiere-project;
 StartupWMClass=adobe premiere pro.exe
-Actions=LowLatency;Buffered;Steady;CPU;Plugin;Plugins;
+Actions=Home;LowLatency;Buffered;Steady;CPU;Plugin;Plugins;
+
+[Desktop Action Home]
+Name=Start without opening a project
+Name[tr]=Proje açmadan başlat
+Exec=$LAUNCH_EXEC --home
 
 [Desktop Action Plugin]
 Name=Install Premiere plug-in
 Name[tr]=Premiere eklentisi kur
-Exec="$PRNUX_HOME/scripts/install_plugin.sh" --gui
+Exec=$PLUGIN_EXEC --gui
 
 [Desktop Action Plugins]
 Name=Premiere plug-ins and extensions
 Name[tr]=Premiere eklentileri ve uzantıları
-Exec="$PRNUX_HOME/scripts/install_plugin.sh" --list --gui
+Exec=$PLUGIN_EXEC --list --gui
 
 [Desktop Action LowLatency]
 Name=Try 10 ms audio latency
-Exec=/usr/bin/env PULSE_LATENCY_MSEC=10 "$PRNUX_HOME/scripts/launch_premiere.sh"
+Name[tr]=10 ms ses gecikmesini dene
+Exec=/usr/bin/env PULSE_LATENCY_MSEC=10 $LAUNCH_EXEC
 
 [Desktop Action Buffered]
 Name=Try 20 ms audio latency
-Exec=/usr/bin/env PULSE_LATENCY_MSEC=20 "$PRNUX_HOME/scripts/launch_premiere.sh"
+Name[tr]=20 ms ses gecikmesini dene
+Exec=/usr/bin/env PULSE_LATENCY_MSEC=20 $LAUNCH_EXEC
 
 [Desktop Action Steady]
 Name=Try 40 ms audio latency (busy CPU)
-Exec=/usr/bin/env PULSE_LATENCY_MSEC=40 "$PRNUX_HOME/scripts/launch_premiere.sh"
+Name[tr]=40 ms ses gecikmesini dene (yoğun işlemci)
+Exec=/usr/bin/env PULSE_LATENCY_MSEC=40 $LAUNCH_EXEC
 
 [Desktop Action CPU]
 Name=Use software rendering
-Exec=/usr/bin/env PRNUX_DISABLE_CUDA=1 "$PRNUX_HOME/scripts/launch_premiere.sh"
+Name[tr]=Yazılımla işle
+Exec=/usr/bin/env PRNUX_DISABLE_CUDA=1 $LAUNCH_EXEC
 EOF
 # file_menus.py also registers the plug-in types and refreshes both databases after all entries are in place.
 if have python3; then
@@ -943,7 +954,6 @@ if have cc || have gcc || have clang; then
 else
     note "no C compiler: a dialog that Premiere opens for dropped files will take no input, and the eyedroppers take black on Xwayland ($(prnux_pkg_hint gcc))"
 fi
-case "$DROP_LIB" in *[[:space:]:]*) note "the launcher cannot load $DROP_LIB: LD_PRELOAD splits paths at spaces and colons" ;; esac
 
 step "NukeAV H.264 and Opus importer"
 run "installing direct MP4 playback and setting NukeAV's audio-cache policy" \
@@ -961,9 +971,6 @@ if have cc || have gcc || have clang; then
 else
     note "no C compiler: a frame that DXVK shows in a child window can come late, or not at all ($(prnux_pkg_hint gcc))"
 fi
-case "$PRNUX_HOME" in
-    *:*) note "the launcher cannot hand the present layer to Vulkan: XDG_DATA_DIRS splits paths at colons" ;;
-esac
 
 step "Audio"
 # Without a sound output Wine reports no device and Premiere stops at a modal box "No output device is available".

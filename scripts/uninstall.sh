@@ -39,7 +39,12 @@ for f in "$SYSCTL" /etc/modules-load.d/premierenux-ntsync.conf /etc/security/lim
 done
 # the menu entry belongs to this installation when it starts a script from this install folder
 MENU=""
-grep -qF "Exec=$PRNUX_HOME/" "$APPS/premierenux.desktop" 2> /dev/null && MENU="$APPS/premierenux.desktop"
+launcher="$PRNUX_HOME/scripts/launch_premiere.sh"
+quoted=$(python3 -I "$HERE/file_menus.py" exec "$launcher" 2>/dev/null) || quoted="\"$launcher\""
+our_launcher() {
+    grep -qxF -e "Exec=$launcher %f" -e "Exec=$quoted %f" "$1" 2>/dev/null
+}
+our_launcher "$APPS/premierenux.desktop" 2> /dev/null && MENU="$APPS/premierenux.desktop"
 # Older installations registered a hidden plug-in entry directly in install.sh.
 PLUGIN_MENU=""
 ! grep -qF 'written by PremiereNux (scripts/file_menus.py)' "$APPS/premierenux-plugin.desktop" 2> /dev/null &&
@@ -64,7 +69,7 @@ grep -qF 'application/x-premiere-project' "$MIME_DIR/packages/premierenux.xml" 2
 SETUP_BASE="${XDG_DATA_HOME:-$HOME/.local/share}/premierenux-setup"
 DESK=$(prnux_desktop_dir)
 ICON=""
-[ -n "$DESK" ] && grep -qF "Exec=$PRNUX_HOME/" "$DESK/premierenux.desktop" 2> /dev/null && ICON="$DESK/premierenux.desktop"
+[ -n "$DESK" ] && our_launcher "$DESK/premierenux.desktop" 2> /dev/null && ICON="$DESK/premierenux.desktop"
 say "${B}PremiereNux $PRNUX_VERSION uninstall${N}"
 say "  install folder   $PRNUX_HOME ($(du -sh "$PRNUX_HOME" 2> /dev/null | cut -f1))"
 [ -n "$MENU" ] && say "  menu entry       $MENU"

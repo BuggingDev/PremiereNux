@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Right-click "Install in Premiere" for plug-in files, in each file manager that is installed.
 
+    file_menus.py exec PROGRAM
     file_menus.py install PROGRAM [--name TEXT] [--name-tr TEXT] [--icon ICON] [--all]
     file_menus.py remove [PROGRAM]
     file_menus.py status [PROGRAM]
@@ -784,6 +785,11 @@ def status():
 
 
 def main(argv):
+    if argv[:1] == ["exec"] and len(argv) == 2:
+        if not os.path.isabs(argv[1]) or any(c in argv[1] for c in "\r\n"):
+            sys.exit("file_menus.py: expected an absolute path without line breaks")
+        print(desktop_exec(argv[1]))
+        return
     if argv[:1] == ["install"] and len(argv) >= 2:
         program = argv[1]
         opts = {"--name": "Install in Premiere", "--name-tr": "Premiere’e kur", "--icon": "system-software-install"}

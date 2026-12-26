@@ -20,6 +20,10 @@ chmod +x "$WINE_BIN_DIR/wine"
 # systemd-run: refuses OOMPolicy when OLD_SYSTEMD=1, notes the scope it starts and runs the command
 cat > "$tmp/stub/systemd-run" <<'FAKE'
 #!/bin/bash
+if [ "${TIMEOUT_SYSTEMD:-0}" = 1 ]; then
+    echo timeout >> "$RESULT.attempts"
+    exit 124
+fi
 props=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -48,6 +52,10 @@ check "the scope keeps running when the OOM killer ends one of its programs" 'OO
 check "priority.log names it" 'OOMPolicy=continue' "$LOGD/priority.log"
 
 rm -f "$RESULT" "$RESULT.scope"
+TIMEOUT_SYSTEMD=1 scripts/launch_premiere.sh > /dev/null 2>&1
+[ "$(wc -l < "$RESULT.attempts")" = 1 ]
+check "a stalled user manager gets just one attempt" '^started$' "$RESULT"
+rm -f "$RESULT"
 OLD_SYSTEMD=1 scripts/launch_premiere.sh > /dev/null 2>&1
 LOGD=$(cat "$PRNUX_LOG_DIR/LATEST")
 check "a systemd without OOMPolicy for scopes still starts Premiere" '^started$' "$RESULT"

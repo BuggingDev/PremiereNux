@@ -25,6 +25,7 @@ cat > "$WINE_BIN_DIR/wine" <<'FAKE'
     echo "overrides=$WINEDLLOVERRIDES"
     echo "wayland=${WAYLAND_DISPLAY-unset} display=${DISPLAY-unset}"
     echo "preload=${LD_PRELOAD:-}"
+    if [ -n "${LD_PRELOAD:-}" ]; then echo "target=$(realpath -e "$LD_PRELOAD")"; fi
     echo "present=${PREMIERENUX_PRESENT:-0}"
 } > "$RESULT"
 FAKE
@@ -61,6 +62,15 @@ expect "Wine sees no Wayland socket" '^wayland=unset display=:7$' "$RESULT"
 expect "the drop library is loaded" "preload=$PRNUX_HOME/lib/premierenux_drop.so" "$RESULT"
 expect "the present layer is on" '^present=1$' "$RESULT"
 expect "display.log names the X11 driver" '^display: X11 (:7), Wine.s X11 driver on Xwayland$' "$LOGD/display.log"
+
+special="$tmp/İkinci kurulum: 50%"
+mkdir -p "$special"
+ln -s "$PRNUX_HOME/lib" "$PRNUX_HOME/share" "$special/"
+run "install path with separators" DISPLAY=:7 PRNUX_HOME="$special"
+expect "the loader reaches the library" "^target=$PRNUX_HOME/lib/premierenux_drop.so$" "$RESULT"
+expect "the Vulkan layer stays enabled" '^present=1$' "$RESULT"
+alias_path=$(sed -n 's/^preload=//p' "$RESULT")
+[[ $alias_path == /tmp/premierenux-loader.*/app/lib/premierenux_drop.so && ! -e ${alias_path%/app/*} ]]
 
 run "PRNUX_DISPLAY=x11" DISPLAY=:7 WAYLAND_DISPLAY=wayland-test PRNUX_DISPLAY=x11
 expect "the Wayland driver is off" 'winewayland.drv=d' "$RESULT"

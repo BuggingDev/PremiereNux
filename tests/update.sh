@@ -1,0 +1,88 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Exercise the updater on a disposable installation, including failed builds and writes.
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+export PRNUX_CONFIG="$tmp/config" PRNUX_HOME="$tmp/Özel kurulum" WINEPREFIX="$tmp/prefix"
+export WINE_BIN_DIR="$tmp/runner/bin"
+printf 'PRNUX_DISABLE_CUDA=0\n' > "$PRNUX_CONFIG"
+mkdir -p "$WINEPREFIX" "$PRNUX_HOME/scripts"
+echo registry > "$WINEPREFIX/system.reg"
+launcher="$PRNUX_HOME/scripts/launch_premiere.sh"
+echo original > "$launcher"
+echo personal > "$PRNUX_HOME/scripts/extra.py"
+./update.sh --dry-run --scripts-only | grep -q 'Would update'
+[ ! -e "$WINEPREFIX.plugins.lock" ]
+grep -qx original "$launcher"
+if [ "$EUID" = 0 ]; then
+    echo "update: dry run passed, installation requires an ordinary user"
+    exit 0
+fi
+expect_failure() {
+    if ./update.sh "$@" >"$tmp/output" 2>&1; then echo "unexpected update success"; exit 1; fi
+    grep -qx original "$launcher"
+}
+exec {lock}>>"$WINEPREFIX.plugins.lock"
+flock -s "$lock"
+expect_failure --scripts-only
+grep -q 'close Premiere' "$tmp/output"
+flock -u "$lock"
+ln -s "$tmp/config" "$PRNUX_HOME/scripts/uninstall.sh"
+expect_failure --scripts-only
+grep -q 'regular file' "$tmp/output"
+unlink "$PRNUX_HOME/scripts/uninstall.sh"
+CC=/bin/false expect_failure
+[ ! -e "$PRNUX_HOME/scripts/common.sh" ]
+./update.sh --scripts-only >/dev/null
+cmp scripts/launch_premiere.sh "$launcher"
+[ -x "$launcher" ] && [ ! -e "$PRNUX_HOME/lib" ]
+./update.sh --scripts-only | grep -q 'Already up to date'
+if command -v cc >/dev/null; then
+    ./update.sh >/dev/null
+    [ -s "$PRNUX_HOME/lib/premierenux_drop.so" ]
+    [ -s "$PRNUX_HOME/lib/premierenux_present.so" ]
+    python3 -I - "$PRNUX_HOME" <<'PY'
+import json, sys
+from pathlib import Path
+home = Path(sys.argv[1])
+layer = json.loads((home / "share/vulkan/implicit_layer.d/premierenux_present.json").read_text())
+assert Path(layer["layer"]["library_path"]) == home / "lib/premierenux_present.so"
+PY
+fi
+grep -qx personal "$PRNUX_HOME/scripts/extra.py"
+grep -qx 'PRNUX_DISABLE_CUDA=0' "$PRNUX_CONFIG"
+grep -qx registry "$WINEPREFIX/system.reg"
+[ ! -e "$WINEPREFIX/drive_c" ]
+python3 -IB - "$tmp" <<'PY'
+from pathlib import Path
+import sys
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path.cwd()))
+from tools import update
+
+directory = Path(sys.argv[1]) / "rollback"
+directory.mkdir()
+first, second, third = (directory / name for name in ["first", "second", "third"])
+first.write_bytes(b"old")
+third.write_bytes(b"untouched")
+replace = update.playback.replace
+
+def fail(path, data, mode):
+    if path == third:
+        raise OSError("simulated write failure")
+    replace(path, data, mode)
+
+with patch.object(update.playback, "replace", fail):
+    try:
+        update.apply([(p, b"new", 0o755) for p in (first, second, third)])
+    except OSError as error:
+        assert str(error) == "simulated write failure"
+    else:
+        raise AssertionError("expected a write error")
+assert first.read_bytes() == b"old" and third.read_bytes() == b"untouched"
+assert set(directory.iterdir()) == {first, third}
+PY
+echo "update: passed"
