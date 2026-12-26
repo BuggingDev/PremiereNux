@@ -129,7 +129,7 @@ Premiere from its menu entry or its desktop icon.
 - **More file types.** *Import* also lists 84 types that Premiere 2027 does not import, or does not open under Wine
   (WebM, FLAC, Opus, SVG, ASS subtitles and more), and hands Premiere editing copies made with FFmpeg
   ([Media](#media)).
-- **Direct MP4/Opus support.** The installer adds NukeAV 5.1.4, which reads H.264/Opus MP4 files from their original
+- **Direct MP4/Opus support.** The installer adds [NukeAV 5.1.4](https://github.com/AnarchByte0/NukeAV), which reads H.264/Opus MP4 files from their original
   paths. It skips its audio conform cache to make timeline insertion quicker. The source file and Premiere preferences
   stay untouched.
 

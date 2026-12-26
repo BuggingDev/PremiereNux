@@ -49,10 +49,20 @@ process encodes a copy. When Wine accepts the original drop position, delivery p
 
 ## Editing copies
 
-PremiereNux installs NukeAV for direct import of H.264/Opus MP4 files. NukeAV reads the original video and its audio
+PremiereNux installs [NukeAV](https://github.com/AnarchByte0/NukeAV) for direct import of H.264/Opus MP4 files. NukeAV reads the original video and its audio
 streams without making a converted or lower-resolution copy. Its audio conform cache is disabled so adding these clips
 to a timeline does not wait for `.cfa` and `.pek` files. These options live in NukeAV's own config file; Premiere's
 preferences and the source media are left unchanged.
+
+The optional NVDEC bridge requires NukeAV 5.1.4. If you use it, keep the pinned version or [restore stock NukeAV](../playback/README.md) before upgrading.
+
+The default installer pins a known NukeAV release and checks its SHA-256 hash. To install or update to the newest
+[NukeAV release](https://github.com/AnarchByte0/NukeAV/releases/latest) (verified against the SHA-256 digest reported
+by GitHub Releases), run:
+
+```bash
+python3 -I scripts/nukeav_setup.py --prefix "$WINEPREFIX" --latest
+```
 
 An MP4 file can contain AV1, VP9 or H.264 video. Some AV1 files opened with audio alone on the test machine.
 With FFmpeg and ffprobe installed, run the following to print an importable path for each input.
