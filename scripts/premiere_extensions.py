@@ -892,9 +892,20 @@ def refusal(label, why):
         label, why)
 
 
-def install_zxp(px, package, backups):
+def check_destination(px, target):
+    """A bundled installer must never follow links into another prefix or the host."""
+    path = px.root
+    for part in target.relative_to(px.root).parts:
+        path /= part
+        if part == ".." or path.is_symlink():
+            raise ValueError("Refusing a linked destination: " + str(path))
+
+
+def install_zxp(px, package, backups, *, user=False, companions=()):
     """Installs a CEP extension package (.zxp) where the extension is already, else in Program Files (x86)\\Common
-    Files\\Adobe\\CEP\\extensions\\<bundle id>, where Adobe's installers put it."""
+    Files\\Adobe\\CEP\\extensions\\<bundle id>, where Adobe's installers put it.
+    With user=True, new panels go in the user's roaming CEP directory. Companion files
+    are (staged file, destination) pairs covered by the same backup as the panel."""
     data = read_member(package, "csxs/manifest.xml", "ZXP")
     if data is None:
         raise ValueError("%s has no CSXS/manifest.xml: it is not a CEP extension" % package.name)
@@ -913,15 +924,32 @@ def install_zxp(px, package, backups):
             raise ValueError("%s is linked from %s (launch_premiere.sh --ext-location); change it there"
                              % (px.shown(folder), os.path.realpath(folder)))
     old = cep_manifest(found[0]) if found else None
-    target = found[0] if found else px.cep_dirs[0] / man["id"]
+    default = px.cep_dirs[-1] if user else px.cep_dirs[0]
+    target = found[0] if found else default / man["id"]
+    if companions:
+        for folder in found or [target]:
+            check_destination(px, folder)
+        if old and compare(numbers(old.get("version", "")), numbers(man["version"])) > 0:
+            raise ValueError("A newer version of %s is already installed." % man["name"])
+        for source, destination in companions:
+            check_destination(px, destination)
+            if not source.is_file() or (destination.exists() and not destination.is_file()):
+                raise ValueError("Expected a file for %s" % destination.name)
     stage = stage_in(target.parent, target.name)
     try:
         unpack_zip(package, stage)
         state, problems = check_signature(stage)
         backup = Backup(backups, man["id"])
-        for other in found[1:]:
-            backup.keep(px, other)
-        place(px, stage, target, backup)
+        try:
+            for other in found[1:]:
+                backup.keep(px, other)
+            place(px, stage, target, backup)
+            for source, destination in companions:
+                place(px, source, destination, backup)
+        except OSError:
+            if backup.items:
+                restore(px, backup.path)
+            raise
     finally:
         if os.path.lexists(stage):
             remove_tree(stage)

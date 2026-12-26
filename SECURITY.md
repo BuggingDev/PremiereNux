@@ -61,7 +61,14 @@ the prefix can read and change your files and start Linux programs.
 
 - Extension panels (`.zxp`), UXP plug-ins (`.ccx`), VST3 plug-ins and single `.prm` or `.aex` files are unpacked or
   copied into place; none of their code runs during the install, all of it may run in Premiere later.
-- An EXE or MSI installer runs in a Bubblewrap sandbox on a copy of the prefix: no network, its own `/tmp`, read-only
+- For Asteria 2.0.6, PremiereNux verifies the embedded NSIS payload against a pinned SHA-256 and extracts only the
+  panel, effect and vendor license tools. The installer stub never runs. The optional `--asteria-license` prompt
+  writes a plaintext key with owner-only permissions in `%APPDATA%\Asteria\license-key.txt`. Other programs running
+  as your user can read it. Keep the prefix, its backups and the Asteria profile private.
+- The recognized Spunkram installer selects two pinned downloads from `cdn.motionflow.pro`. PremiereNux checks the
+  SHA-256 of the EXE and both packages, installs the CEP panel and five fixed files, and never executes the EXE.
+  The panel can make its own network requests and download tools such as FFmpeg when opened.
+- Other EXE or MSI installers run in a Bubblewrap sandbox on a copy of the prefix: no network, its own `/tmp`, read-only
   `/usr`, `/etc` and `/sys`, your home folder not mounted, and only the copy of the prefix writable. Inno Setup and
   MSI installers run unattended on a private Xvfb display. Other installers, and any installer with `--interactive`,
   open on your X11 display, and a program on an X11 display can read the screen and send input to the other windows on

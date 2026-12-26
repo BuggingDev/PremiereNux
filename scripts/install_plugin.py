@@ -7,8 +7,10 @@ A CEP extension (.zxp), a UXP plug-in (.ccx), a VST3 plug-in (.vst3 file or bund
 an offline copy of the prefix, which takes the place of the prefix when it added or updated plug-ins or extensions, or
 a companion app (companion_apps.py: a program that installs plug-ins, such as Mister Horse Product Manager, which then
 gets a menu entry); the old prefix is the backup. Before it runs, the copy gets the registry values by which
-installers find Premiere. A ZIP, RAR or 7z archive can contain one of these or an unpacked CEP panel with
-CSXS/manifest.xml. --restore BACKUP undoes an install or a removal (a second --restore undoes that)."""
+installers find Premiere. Asteria 2.0.6 is extracted with 7-Zip. The supported SpunkramInstaller.exe selects pinned
+downloads from Motionflow. Neither installer runs.
+A ZIP, RAR or 7z archive can contain one of these or an unpacked CEP panel with CSXS/manifest.xml.
+--restore BACKUP undoes an install or a removal (a second --restore undoes that)."""
 import argparse
 import ctypes
 import fcntl
@@ -28,6 +30,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import companion_apps as ca  # noqa: E402
 import premiere_extensions as pe  # noqa: E402
+import asteria  # noqa: E402
+import spunkram  # noqa: E402
 
 MEDIA = Path("drive_c/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore")
 MODULES = {".prm", ".aex"}
@@ -401,6 +405,8 @@ def install(package, prefix, runner, interactive):
 def main(args):
     prefix = Path(os.environ["WINEPREFIX"]).absolute()
     runner = Path(os.environ["WINE_BIN_DIR"]).resolve().parent
+    if args.asteria_license and (args.restore or args.list or args.remove or args.source or args.inspect or args.member):
+        raise ValueError("Use --asteria-license alone or with --gui")
     if sum(map(bool, (args.restore, args.list, args.remove))) > 1 or (
             (args.restore or args.list or args.remove) and (args.source or args.inspect)):
         raise ValueError("Use --restore, --list and --remove alone")
@@ -417,7 +423,7 @@ def main(args):
                     "--height=640", "--font=monospace"], input=text, text=True)
             return None
         return text
-    if not args.source and args.gui and not args.restore and not args.remove:
+    if not args.source and args.gui and not args.restore and not args.remove and not args.asteria_license:
         args.source = dialog("--file-selection", "--title=Premiere • Install plug-in",
                              "--file-filter=Packages | *.zxp *.ccx *.vst3 *.zip *.rar *.7z *.exe *.msi *.prm *.aex",
                              "--file-filter=All | *")
@@ -428,6 +434,8 @@ def main(args):
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise ValueError("Close Premiere and any running installer first") from None
+        if args.asteria_license:
+            return asteria.set_license(pe.Prefix(prefix, os.environ.get("PP_DIR")), args.gui)
         if args.restore:
             path = Path(args.restore).absolute()
             if path.parent != prefix.parent / "plugin-backups" or path.is_symlink():
@@ -454,7 +462,20 @@ def main(args):
             if args.inspect:
                 print(package)
                 return
-            message = install(package, prefix, runner, args.interactive)
+            data = asteria.payload(package)
+            if data is not None:
+                px = pe.Prefix(prefix, os.environ.get("PP_DIR"))
+                with tempfile.TemporaryDirectory(dir=folder) as work:
+                    message = asteria.install(px, data, Path(work), prefix.parent / "plugin-backups")
+            elif spunkram.matches(package):
+                if args.gui:
+                    dialog("--question", "--no-markup", "--title=Spunkram Library",
+                           "--text=Download Spunkram Library and Motionflow plug-ins from cdn.motionflow.pro?")
+                px = pe.Prefix(prefix, os.environ.get("PP_DIR"))
+                with tempfile.TemporaryDirectory(dir=folder) as work:
+                    message = spunkram.install(px, Path(work), prefix.parent / "plugin-backups")
+            else:
+                message = install(package, prefix, runner, args.interactive)
             return message + "\n" + note if note else message
 
 
@@ -468,6 +489,7 @@ if __name__ == "__main__":
     parser.add_argument("--restore", metavar="BACKUP", help="undo the install or removal that made BACKUP")
     parser.add_argument("--list", action="store_true", help="list the extensions and plug-ins in the prefix")
     parser.add_argument("--remove", metavar="NAME", help="remove an extension or plug-in (its id or folder name)")
+    parser.add_argument("--asteria-license", action="store_true", help="enter an Asteria license key privately")
     parser.add_argument("--gui", action="store_true")
     options = parser.parse_args()
     try:

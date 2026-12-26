@@ -332,6 +332,39 @@ launcher checks the extensions before each start and turns PlayerDebugMode on wh
 at the last start; it also enters a UXP plug-in that Adobe's list leaves out. `extensions.log` in the run's log folder
 has a line for each one.
 
+**Asteria 2.0.6 (experimental).** Close Premiere. Use the plug-in installer with the original
+Windows installer or run these commands from the repository root. The second command prompts
+privately for your key. Use it only for a new activation.
+
+```sh
+./scripts/install_plugin.sh "/path/to/Asteria.exe"
+./scripts/install_plugin.sh --asteria-license
+```
+
+PremiereNux uses 7-Zip to extract a verified installer payload. One backup covers the CEP panel,
+`Asteria.aex` and the vendor's license tools. The optional key prompt stores the key in the Wine
+profile, separately from that backup. PremiereNux never checks the key itself. The effect contacts
+Adobe Basics when Premiere loads it. Existing license data stays untouched.
+
+Open *Window > Extensions > Asteria*. In Premiere 2027 the panel created an animated title and
+the effect appeared in Effect Controls. **Known issue:** the rendered title still showed red
+activation stripes on Wine 11.17 and 11.23 with an active license receipt. Verify a test title
+before using Asteria in a project. The Windows license manager may also need WebView2.
+
+**Spunkram Library.** Close Premiere and select `SpunkramInstaller.exe` (Motionflow 0.1.0) in the plug-in installer,
+or run the following from the repository root.
+
+```sh
+./scripts/install_plugin.sh "/path/to/SpunkramInstaller.exe"
+```
+
+PremiereNux recognizes the installer by SHA-256 and downloads Spunkram Library 1.0.33 and the Windows
+Motionflow components from the vendor. The EXE never runs. Open *Window > Extensions > Spunkram Library*
+in Premiere 25 or newer with CEP 12 and sign in. The panel checks for updates and may download FFmpeg.
+If preset imports need the bridge, choose *Edit > Preferences > Control Surface > Add*, select
+*Motionflow Bridge* and restart Premiere. Use `--restore` with the printed backup to undo the panel
+and all five companion files together. The panel's own downloads and account data stay in place.
+
 **Motion Bro.** Install the archive containing the panel, then open it under *Window > Extensions*. Drag a
 [compatible preset pack](https://motionbro.com/help/how-to-install-a-presets-pack/) (`.mbr`) from your file manager
 onto the panel's package installer or use *Select a Package*. This works by default. If you use an older
@@ -342,11 +375,11 @@ Archive selection prefers an extension or plug-in package, then the Adobe build 
 VST3 bundle or CEP panel is installed. Enter passwords at the prompt. Use 7-Zip for archives, Zenity for the menu,
 and Bubblewrap and Xvfb for offline setup. Inno Setup and MSI run unattended. Use `--interactive` for custom settings.
 Other installers open on your X11 display. Interactive installers can access that display. Install only packages you
-trust, as their plug-ins will run inside Premiere. Packages requiring downloads or multiple installation files need a
-standalone build.
+trust, as their plug-ins will run inside Premiere. Apart from Spunkram, packages requiring downloads or multiple
+installation files need a standalone build.
 
-An installer (EXE or MSI) works in a copy of the configured prefix, using copy-on-write when available. It switches
-prefixes only after setup succeeds and finds new or updated plug-ins or extensions (MediaCore, CEP, UXP or VST3). The
+Other installers (EXE or MSI) work in a copy of the configured prefix, using copy-on-write when available. PremiereNux
+switches prefixes after a successful setup that adds or updates plug-ins or extensions (MediaCore, CEP, UXP or VST3). The
 previous prefix stays in `plugin-backups` next to the live prefix. Restoring it swaps **the entire prefix**, including
 later changes. Check the Effects panel after restarting Premiere to verify compatibility.
 
