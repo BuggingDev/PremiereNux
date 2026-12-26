@@ -59,7 +59,8 @@ for t in tests/*.sh; do bash "$t" || echo "FAILED: $t"; done
 | `mask_cache.sh` | the Object Mask cache |
 | `x11_drop.sh` | the drop library, against stand-ins for Wine's `win32u.so` and `libX11.so.6`, also the mending of file lists with LF line ends |
 | `screen_read.sh` | the drop library's reads of the screen, on a virtual X server (needs Xvfb and the headers of libX11): a copy of the root window gets the windows on it, the upper one where two overlap, and a window in a frame of 32 bits |
-| `vk_present.sh` | the present layer: its build, its exports, its manifest, and the Vulkan loader with and without its switch |
+| `vk_present.sh` | Vulkan layer build and loading, shared deadlines, independent waits and recovery using real X DAMAGE notifications on Xvfb |
+| `premiere_panels.sh` | popup pixel checks, window ownership and stacking on Xvfb |
 | `wine_speed.sh [wine-11.17.tar.xz]` | `wine-speed/`: the pinned hashes, the installer's step, the patched gdiplus functions next to the original ones, that every patch applies (the two of the file dialog too), the file lists of the Wayland driver's drops (`check/uricheck.c`), and `scripts/window_text.py` on a copy of the runner's `user32.dll` |
 
 `wine-speed/check/` has programs that run under Wine: `gdipdiff.sh` compares every result of the patched `gdiplus.dll`

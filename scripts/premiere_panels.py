@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from Xlib import X, display, error
+from Xlib.protocol import request
 
 pid = int(sys.argv[1])
 proc = Path('/proc') / str(pid)
@@ -29,7 +30,29 @@ pending = {}
 
 def owned(w):
     prop = w.get_full_property(pid_atom, X.AnyPropertyType)
-    return prop and prop.value[0] == pid and (w.get_wm_class() or [''])[0].lower() == 'adobe premiere pro.exe'
+    return prop and len(prop.value) and prop.value[0] == pid and premiere_class(w)
+
+
+def premiere_class(w):
+    return (w.get_wm_class() or [''])[0].lower() == 'adobe premiere pro.exe'
+
+
+def candidates(windows):
+    # Ask the server for the owners in one batch. Keep titles and pixel
+    # reads restricted to Premiere, even on a desktop with many windows.
+    owners = [(w, request.GetProperty(display=w.display, window=w.id, delete=False,
+                                      property=pid_atom, type=X.AnyPropertyType,
+                                      long_offset=0, long_length=1, defer=True)) for w in windows]
+    for w, owner in owners:
+        try:
+            owner.reply()
+            if not owner.value:
+                continue
+            fmt, values = owner.value
+            if fmt == 32 and len(values) and values[0] == pid:
+                yield w
+        except error.XError:
+            continue  # a popup may close while the replies are on their way
 
 
 def blank(w):
@@ -42,58 +65,80 @@ def blank(w):
     image = w.get_image(0, 0, g.width, g.height, X.ZPixmap, 0xffffffff)
     if image.depth not in (24, 32):
         return False
-    data, stride = image.data, len(image.data) // g.height  # 4 bytes a pixel: blue, green, red, unused
-    if any(max(data[c::4]) > 32 for c in range(3)):
+    return black_pixels(image.data, g.width, g.height)
+
+
+def black_pixels(data, width, height):
+    # A lit centre pixel rules out a blank popup before scanning every row.
+    # Ignore the unused byte of each BGRX pixel, even if it varies.
+    size = width * height
+    if len(data) != 4 * size:
         return False
-    for y in range(3, g.height - 3):
-        row = data[y * stride + 12:y * stride + (g.width - 3) * 4]
-        if any(row[c::4].count(0) != len(row[c::4]) for c in range(3)):
+    centre = 4 * ((height // 2) * width + width // 2)
+    if any(data[centre:centre + 3]):
+        return False
+    inside = (width - 6) * (height - 6)
+    for c in range(3):
+        channel = data[c::4]
+        zeros = channel.count(0)
+        if zeros == size:
+            continue
+        if zeros < inside or max(channel) > 32:
             return False
+        for start in range(3 * width + 3, (height - 3) * width, width):
+            if channel.count(0, start, start + width - 6) != width - 6:
+                return False
     return True
 
 
 def inspect():
-    windows = root.query_tree().children
     focus = d.get_input_focus().focus
-    if not hasattr(focus, 'id') or focus not in windows or not owned(focus):
+    if not hasattr(focus, 'id') or not owned(focus) or not (focus.get_wm_name() or '').startswith('Adobe Premiere - '):
         pending.clear()
         return
-    if not (focus.get_wm_name() or '').startswith('Adobe Premiere - '):
+    windows = root.query_tree().children
+    if focus not in windows:
         pending.clear()
         return
     visible = set()
-    for w in windows[windows.index(focus) + 1:]:
-        if w.get_attributes().map_state != X.IsViewable or not owned(w) or w.get_wm_name() not in titles:
+    for w in candidates(windows[windows.index(focus) + 1:]):
+        try:
+            if w.get_attributes().map_state != X.IsViewable or not premiere_class(w):
+                continue
+            title = w.get_wm_name()
+            if title not in titles or not blank(w):
+                continue
+            visible.add(w.id)
+            now = time.monotonic()
+            if now - pending.setdefault(w.id, now) >= 1.2:
+                print('Lowering blank', title, hex(w.id), flush=True)
+                w.configure(sibling=focus, stack_mode=X.Below)
+                d.sync()
+                pending.pop(w.id, None)
+        except (error.XError, AttributeError, ValueError):
             continue
-        if not blank(w):
-            continue
-        visible.add(w.id)
-        if time.monotonic() - pending.setdefault(w.id, time.monotonic()) >= 1.2:
-            print('Lowering blank', w.get_wm_name(), hex(w.id), flush=True)
-            w.configure(sibling=focus, stack_mode=X.Below)
-            d.sync()
-            pending.pop(w.id, None)
     for k in set(pending) - visible:
         del pending[k]
 
 
-root.change_attributes(event_mask=X.SubstructureNotifyMask)
-d.sync()
-dirty = True
-last = 0.0
-while proc.exists():
-    # Other events for the root window (the answers to _NET_WM_PING, for one) also wake the loop; a look at least
-    # every 2 s keeps a steady stream of them from putting it off for good.
-    if dirty or pending or time.monotonic() - last >= 2:
-        last = time.monotonic()
-        try:
-            inspect()
-        except (error.XError, AttributeError, ValueError):
-            pass
-    dirty = False
-    select.select([d], [], [], .65 if pending else 2)
-    while d.pending_events():
-        if d.next_event().type in (X.MapNotify, X.UnmapNotify, X.ConfigureNotify):
-            dirty = True
-    if dirty:
-        time.sleep(.35)
+if __name__ == "__main__":
+    root.change_attributes(event_mask=X.SubstructureNotifyMask)
+    d.sync()
+    dirty = True
+    last = 0.0
+    while proc.exists():
+        # Other events for the root window (the answers to _NET_WM_PING, for one) also wake the loop; a look at least
+        # every 2 s keeps a steady stream of them from putting it off for good.
+        if dirty or pending or time.monotonic() - last >= 2:
+            last = time.monotonic()
+            try:
+                inspect()
+            except (error.XError, AttributeError, ValueError):
+                pass
+        dirty = False
+        select.select([d], [], [], .65 if pending else 2)
+        while d.pending_events():
+            if d.next_event().type in (X.MapNotify, X.UnmapNotify, X.ConfigureNotify):
+                dirty = True
+        if dirty:
+            time.sleep(.35)

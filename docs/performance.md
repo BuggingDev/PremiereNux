@@ -133,6 +133,16 @@ During playback the interface thread was busy 97–98% of the time with the stoc
 version); the 95th percentile changes little. The screenshots of both runs, at the start and after the last step, are
 the same.
 
+### Popup checks on X11
+
+The popup helper checks focus before listing windows. It asks X11 for the window owners in a single batch
+and reads pixels only from Premiere popup candidates. It still checks the entire interior before lowering
+a black popup. A lit centre pixel lets it reject a visible popup immediately.
+
+In a local Xvfb test, scanning 80 windows belonging to other processes took 1.18 ms per pass, down from
+5.64 ms. Checking the pixels of a 640×400 black popup took 0.50 ms, down from 6.61 ms. These times measure
+the helper running separately from Premiere.
+
 ## Frames on time
 
 A frame is on the screen only once Wine has handed it to the X server. Two places held frames back there, and
@@ -196,7 +206,12 @@ shows with the next present, or not at all when no present follows (a click on t
 
 `vk-present/premierenux_present.so` is a Vulkan layer that watches such a window with the X DAMAGE extension and
 returns from the present once the X server has drawn the image, so Wine's copy takes the new frame. Presents to windows
-on the screen pass through unchanged. When a wait runs out (after 100 ms), the layer leaves that swap chain alone for a
+on the screen pass through unchanged. All swap chains submitted in a single call share a 100 ms deadline.
+While one queue waits, others can collect their own events. If another queue reads a waiting window's
+DAMAGE event, it wakes the correct waiter through a private event descriptor.
+
+In a test with four stalled windows, a 50 ms timeout and a simulated Vulkan queue on Xvfb, the total wait
+fell from 200–201 ms to 50 ms. This measures the timeout path. When a wait runs out, the layer leaves that swap chain alone for a
 second, then for twice as long each time, up to a minute. The installer builds it with the system's C compiler, and the
 launcher turns it on. `PRNUX_PRESENT_FIX=0` leaves it out, and `present.log` in the run's log folder says which.
 

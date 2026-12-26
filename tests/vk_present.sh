@@ -22,6 +22,14 @@ else
     cat "$tmp/cc.out"; echo "vk present: FAILED: warnings or errors"; fail=1
 fi
 
+if command -v xvfb-run >/dev/null && command -v xauth >/dev/null &&
+    "$CC" -E -x c -include X11/Xlib.h /dev/null >/dev/null 2>&1; then
+    "$CC" -O2 -Wall -Wextra -Wshadow -Werror -pthread -Ivk-present tests/vk_present_windows.c -o "$tmp/windows" -lX11 -ldl
+    xvfb-run -a -s "-screen 0 640x480x24 -nolisten tcp" timeout 15 "$tmp/windows"
+else
+    echo "vk present: window checks skipped (requires xvfb-run, xauth and X11 headers)"
+fi
+
 lib="$tmp/home/lib/premierenux_present.so"
 dir="$tmp/home/share/vulkan/implicit_layer.d"
 CC=$CC bash vk-present/build.sh "$lib" "$dir" > /dev/null

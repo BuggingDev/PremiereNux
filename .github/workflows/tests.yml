@@ -58,7 +58,7 @@ jobs:
         # (prepare_media.sh), 7-Zip (the archive parts of install_plugin.sh and premiere_extensions.sh)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-xlib xvfb libx11-dev ffmpeg 7zip \
+          sudo apt-get install -y --no-install-recommends python3-xlib xvfb xauth libx11-dev ffmpeg 7zip \
             pkg-config libavformat-dev libavcodec-dev libavutil-dev libswscale-dev
       - name: The prebuilt files against the pins of install.sh
         run: bash tools/verify-binaries.sh --no-build

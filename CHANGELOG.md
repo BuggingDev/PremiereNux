@@ -7,6 +7,10 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- On X11, Vulkan windows submitted together share a single timeout. A delayed drawing in one
+  queue no longer locks out other queues while it waits. Popup checks batch X11 requests and
+  skip unnecessary pixel scans.
+
 - The optional NVIDIA H.264 reader supports full-resolution portrait and landscape footage through
   4K. It reuses earlier frames while scrubbing backwards and decodes during frame copies. The
   scheduling helper shares thread scans and excludes extra effect workers from playback boosts.

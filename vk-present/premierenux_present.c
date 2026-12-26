@@ -15,20 +15,23 @@
  * The layer works with PREMIERENUX_PRESENT=1 in the environment (the launcher sets it), and then:
  *   PREMIERENUX_PRESENT_WAIT=all      waits for every present (default: for those to windows off the screen)
  *   PREMIERENUX_PRESENT_WAIT=off      waits for none
- *   PREMIERENUX_PRESENT_TIMEOUT_MS=N  the longest wait, default 100. After a wait that runs out the layer leaves that
- *                                     swap chain alone for a second, then for twice as long each time, up to a minute,
+ *   PREMIERENUX_PRESENT_TIMEOUT_MS=N  one budget per present call, default 100. On timeout the layer skips
+ *                                     this swap chain for a second, doubling each time up to one minute,
  *                                     unless the X server draws into the window after all (a GPU that was busy)
  *   PREMIERENUX_PRESENT_DEBUG=1       writes each wait to stderr
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/uio.h>
+#include <unistd.h>
 #include <time.h>
 
 #define EXPORT __attribute__((visibility("default")))
@@ -203,6 +206,8 @@ struct swapchain
     long long checked; /* when the window was last looked at */
     long long quiet_until, quiet; /* no waits until then; how long the next pause is */
     int offscreen, watching, late;
+    struct swapchain *wait_next; /* only linked under x_lock while polling */
+    int wake_fd, notified;
     unsigned int late_drawn; /* the count of drawings when a wait ran out */
 };
 
@@ -267,8 +272,8 @@ static struct swapchain *swapchain_get(VkHandle handle)
 
 /*
  * The X server, asked over a connection of the layer's own (libxcb, taken at run time; the DAMAGE requests are built
- * here, so libxcb-damage is not needed). Everything on that connection happens under x_lock, so that its events are
- * read only where they are waited for.
+ * here, so libxcb-damage is not needed). XCB calls and watch state are protected by x_lock. Each present
+ * releases the lock while sleeping so an unrelated window can still draw and collect its own events.
  *
  * Where Wine keeps a client window: one that Wine copies from sits in Wine's 1x1 "dummy parent" (and is redirected),
  * one on the screen in its top-level window. A DAMAGE object on such a window reports each drawing into it, and the
@@ -309,6 +314,7 @@ static struct watch
     uint32_t window, damage;
     unsigned int drawn;
     int users;
+    struct swapchain *waiting;
 } watches[MAX_WATCHES];
 
 static void x_open(void)
@@ -389,12 +395,27 @@ static void x_sync(uint32_t window)
 
 static void x_event(const uint8_t *ev)
 {
-    uint32_t drawable;
+    uint32_t drawable, damage;
     int i;
-    if ((ev[0] & 0x7f) != X.damage_event) return; /* also errors, as for a window that Wine has destroyed */
+    if ((ev[0] & 0x7f) != X.damage_event) return;
     memcpy(&drawable, ev + 4, 4);
+    memcpy(&damage, ev + 8, 4);
     for (i = 0; i < MAX_WATCHES; i++)
-        if (watches[i].users && watches[i].window == drawable) watches[i].drawn++;
+    {
+        struct watch *w = &watches[i];
+        struct swapchain *sc;
+        if (!w->users || w->window != drawable || w->damage != damage) continue;
+        w->drawn++;
+        /* Another queue can drain the shared X socket just before this
+         * window enters ppoll. Keep its wakeup readable across that gap. */
+        for (sc = w->waiting; sc; sc = sc->wait_next)
+        {
+            if (sc->notified) continue;
+            while (eventfd_write(sc->wake_fd, 1) < 0 && errno == EINTR) {}
+            sc->notified = 1;
+        }
+        break;
+    }
 }
 
 static void x_read_events(void)
@@ -459,16 +480,17 @@ static int window_offscreen(uint32_t window)
     void *error = NULL;
     int one, viewable;
 
-    attr = X.get_attributes_reply(X.c, X.get_attributes(X.c, window), &error);
+    /* Issue both queries before blocking on either reply. */
+    xcb_cookie attrs = X.get_attributes(X.c, window);
+    xcb_cookie ancestry = X.query_tree(X.c, window);
+    attr = X.get_attributes_reply(X.c, attrs, &error);
     free(error);
-    if (!attr) return 0;
-    viewable = attr[26] == 2; /* map_state IsViewable */
+    viewable = attr && attr[26] == 2; /* map_state IsViewable */
     free(attr);
-    if (!viewable) return 0;
     error = NULL;
-    tree = X.query_tree_reply(X.c, X.query_tree(X.c, window), &error);
+    tree = X.query_tree_reply(X.c, ancestry, &error);
     free(error);
-    if (!tree) return 0;
+    if (!tree || !viewable) { free(tree); return 0; }
     parent = tree->parent;
     root = tree->root;
     free(tree);
@@ -516,6 +538,8 @@ static int before_present(struct swapchain *sc, unsigned int *drawn)
     {
         was = sc->offscreen;
         sc->offscreen = opt_mode == 2 || window_offscreen(sc->window);
+        /* A synchronous reply can pull another window's event into XCB. */
+        if (!sc->offscreen) x_read_events();
         if (opt_debug && (!sc->checked || was != sc->offscreen))
             fprintf(stderr, "premierenux_present: swap chain %#llx, window %#x %s\n", (unsigned long long)sc->handle,
                     sc->window, sc->offscreen ? "off the screen: presents wait" : "on the screen");
@@ -536,30 +560,50 @@ static int before_present(struct swapchain *sc, unsigned int *drawn)
 }
 
 /* after the present: until the X server has drawn into the window, or the time is out */
-static int after_present(struct swapchain *sc, unsigned int drawn)
+static int after_present(struct swapchain *sc, unsigned int drawn, long long deadline)
 {
-    long long deadline = now_ns() + opt_timeout, left;
-    struct pollfd p;
-    struct timespec ts;
     struct watch *w;
-    void *ev;
     int done = 0;
 
     pthread_mutex_lock(&x_lock);
-    while ((w = watch_find(sc->window)) && !(done = w->drawn != drawn))
+    while ((w = watch_find(sc->window)))
     {
-        if ((ev = X.poll_for_event(X.c)))
-        {
-            x_event(ev);
-            free(ev);
-            continue;
-        }
+        struct swapchain **link;
+        struct timespec ts;
+        struct pollfd fds[2];
+        long long left;
+        int ret, err;
+
+        x_read_events();
+        if (w->drawn != drawn) { done = 1; break; }
         if (X.has_error(X.c) || (left = deadline - now_ns()) <= 0) break;
-        p.fd = X.fd;
-        p.events = POLLIN;
+        if (sc->wake_fd < 0)
+        {
+            sc->wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+            if (sc->wake_fd < 0) break;
+        }
+        sc->wait_next = w->waiting;
+        w->waiting = sc;
+        fds[0] = (struct pollfd){ .fd = X.fd, .events = POLLIN };
+        fds[1] = (struct pollfd){ .fd = sc->wake_fd, .events = POLLIN };
         ts.tv_sec = left / 1000000000ll;
         ts.tv_nsec = left % 1000000000ll;
-        ppoll(&p, 1, &ts, NULL);
+        pthread_mutex_unlock(&x_lock);
+        ret = ppoll(fds, 2, &ts, NULL);
+        err = errno;
+        pthread_mutex_lock(&x_lock);
+
+        /* This swap chain keeps the watch alive until the present returns. */
+        for (link = &w->waiting; *link != sc; link = &(*link)->wait_next) {}
+        *link = sc->wait_next;
+        sc->wait_next = NULL;
+        if (sc->notified)
+        {
+            eventfd_t count;
+            while (eventfd_read(sc->wake_fd, &count) < 0 && errno == EINTR) {}
+            sc->notified = 0;
+        }
+        if ((ret < 0 && err != EINTR) || (ret > 0 && (fds[0].revents & POLLNVAL))) break;
     }
     pthread_mutex_unlock(&x_lock);
     return done;
@@ -572,6 +616,7 @@ static VkResult layer_QueuePresentKHR(void *queue, const struct vk_present_info 
     unsigned int drawn[MAX_SWAPCHAINS];
     int wait[MAX_SWAPCHAINS], any = 0;
     VkResult res, r;
+    long long deadline;
     uint32_t i, n;
 
     if (!d) return VK_ERROR_INITIALIZATION_FAILED;
@@ -585,6 +630,9 @@ static VkResult layer_QueuePresentKHR(void *queue, const struct vk_present_info 
     }
     res = d->present(queue, info);
     if (!any) return res;
+    /* All images were submitted together. A stalled window must not
+     * multiply the timeout by the number of swap chains in this call. */
+    deadline = now_ns() + opt_timeout;
     for (i = 0; i < n; i++)
     {
         long long t0, t1;
@@ -593,7 +641,7 @@ static VkResult layer_QueuePresentKHR(void *queue, const struct vk_present_info 
         r = info->results ? info->results[i] : res;
         if (r < 0) continue;
         t0 = now_ns();
-        done = after_present(sc[i], drawn[i]);
+        done = after_present(sc[i], drawn[i], deadline);
         t1 = now_ns();
         if (done)
         {
@@ -627,6 +675,7 @@ static VkResult layer_CreateSwapchainKHR(void *device, const struct vk_swapchain
     if (!d) return VK_ERROR_INITIALIZATION_FAILED;
     res = d->create_swapchain(device, ci, alloc, out);
     if (res != VK_SUCCESS || !(sc = calloc(1, sizeof(*sc)))) return res;
+    sc->wake_fd = -1;
     sc->device_key = d->key;
     sc->handle = *out;
     pthread_mutex_lock(&lock);
@@ -641,6 +690,7 @@ static VkResult layer_CreateSwapchainKHR(void *device, const struct vk_swapchain
 static void swapchain_forget(struct swapchain *sc)
 {
     if (sc->watching) watch_release(sc->window);
+    if (sc->wake_fd >= 0) close(sc->wake_fd);
     free(sc);
 }
 
