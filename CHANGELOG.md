@@ -7,6 +7,9 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- [NuxLink](nuxlink/README.md) sends a timeline selection to NuxFX as editable layers.
+  Finished renders land in a separate Premiere bin and can refresh in place.
+
 - `./update.sh` updates scripts and playback helpers from the checkout. It checks builds
   before installation and rolls back file replacements on write errors.
 - Starting Premiere twice no longer interrupts the first launch. A stalled systemd user manager

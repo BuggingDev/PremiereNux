@@ -15,6 +15,7 @@ This independent project ships no Adobe software and has no affiliation with Ado
 | I want to… | Start here |
 | --- | --- |
 | Install Premiere from a mounted Windows drive | [Preview the installation](#quick-start) |
+| Send timeline clips to After Effects and refresh rendered versions | [NuxLink with NuxFX](nuxlink/README.md) |
 | Update an existing installation | [Fast update](#fast-update) |
 | Use Adobe’s installer instead | [Install from Set-up.exe](#from-adobes-set-upexe) |
 | Import H.264 MP4 recordings with Opus audio | [Direct import](#media) comes with the standard installation |

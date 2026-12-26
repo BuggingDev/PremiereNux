@@ -1,0 +1,57 @@
+# NuxLink for PremiereNux and NuxFX
+
+Send selected video clips to an editable After Effects composition. Both editors read the
+same source files. The return trip uses a rendered version, so Premiere can play it with
+After Effects closed. This is a local workflow with no network service or background daemon.
+It does not implement Adobe's live Dynamic Link protocol.
+
+## Pair the editors
+
+Keep current checkouts of [NuxFX](https://github.com/BuggingDev/NuxFX) and PremiereNux
+side by side. Install each host in its own Wine prefix. Close both editors and run from
+the PremiereNux checkout.
+
+```sh
+../NuxFX/scripts/nuxlink.py --plugins both --dry-run
+../NuxFX/scripts/nuxlink.py --plugins both
+```
+
+Use `--premiere-repo "/path/to/PremiereNux"` for a different layout. To install the
+panels alone, omit `--plugins both`. See [plug-in sharing and removal](https://github.com/BuggingDev/NuxFX/tree/main/nuxlink).
+Keep both checkouts in place. The panels link directly to these files and pick up updates
+on restart. Pair only trusted checkouts. The Premiere panel uses PremiereNux's existing
+unsigned CEP extension support.
+
+## Edit a selection
+
+1. Save the Premiere project. Select video clips on one or more timeline tracks.
+   In **Window > Extensions > NuxLink**, click **Send to After Effects**.
+2. In After Effects, open **Window > NuxLink.jsx**, refresh the list and select the job.
+   **Open as composition** adds a folder and composition in one undo group. Opening the
+   same job again reuses the composition. Save your After Effects project normally.
+3. Edit the comp. For publishing, After Effects needs **Allow Scripts to Write Files and
+   Access Network** under **Preferences > Scripting & Expressions**. Adobe combines both
+   permissions. This setting affects other scripts too. NuxLink only writes local files.
+4. Uncheck other queued jobs. Select the linked comp, choose **Lossless AVI** or
+   **H.264 MP4** and click **Render back to Premiere**. Leave the panel open until it
+   reports completion. The output module must provide the corresponding English template.
+5. In Premiere choose **Import finished renders**. Place the new item from the **NuxLink**
+   bin above the originals at the indicated sequence time. Keep the original sound.
+   Turn on **Sync new versions automatically** to refresh that item after future renders
+   while the panel is visible. The original timeline clips remain editable.
+
+## Scope and recovery
+
+- The transfer preserves order, gaps, overlaps, source trims, sequence resolution and frame rate.
+  Use square pixels and normal speed. Nested sequences, time remapping, proxies, Premiere
+  effects, transforms, transitions, masks, color management and audio edits do not transfer.
+  Use the matching effect in After Effects when needed. AVI and MP4 returns are opaque.
+- Keep the saved Premiere project path, the NuxLink bin and the AE comp comment intact.
+  A **Save As** to another project path needs a new send. Source drive assignments come
+  from Premiere's Wine dosdevices at pairing. Pair again after remounting a drive.
+- New renders get unique names. Premiere checks a completion marker and byte count before
+  updating the project item. A failed or cancelled render keeps the previous link.
+  Lossless files can be large. Keep referenced versions under `~/.local/share/nuxlink/jobs`.
+  To roll back, manually relink the item to an earlier version with automatic sync off.
+- For the headless contract test, run `bash tests/nuxlink.sh`. The test exercises both host
+  scripts with mock Adobe objects when the NuxFX checkout is adjacent. It does not run Wine.

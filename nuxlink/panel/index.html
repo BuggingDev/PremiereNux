@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>NuxLink</title>
+<style>
+body{background:#222;color:#eee;font:13px/1.45 "Segoe UI",Tahoma,sans-serif;margin:16px}
+h1{font-size:16px;margin:0} h1 span{color:#afa8ff}
+p{color:#ccc;margin:6px 0 14px}
+button{font:inherit;display:block;width:100%;cursor:pointer;color:inherit;background:#353535;border:1px solid #686868;border-radius:5px;padding:7px;margin:8px 0}
+button:hover{border-color:#ccc} #send{color:#111125;background:#b2adff;font-weight:bold}
+button:disabled{opacity:.55} input{vertical-align:middle;accent-color:#afa8ff}
+output{display:block;border-top:1px solid #484848;margin-top:14px;padding-top:10px;white-space:pre-line;overflow-wrap:anywhere}
+</style>
+<h1>Nux<span>Link</span></h1>
+<p id="guide">Select video clips on the timeline. Keep the original sound in Premiere.</p>
+<button id="send">Send to After Effects</button>
+<button id="sync">Import finished renders</button>
+<label><input type="checkbox" id="auto"> <span id="watch">Sync new versions automatically</span></label>
+<output aria-live="polite" id="status"></output>
+<script src="panel.js"></script>
+</html>
