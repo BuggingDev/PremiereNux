@@ -19,11 +19,18 @@ static int count_seek(AVFormatContext *ctx, int stream, int64_t ts, int flags) {
     seeks++;
     return av_seek_frame(ctx, stream, ts, flags);
 }
+static int flushes;
+static void count_flush(AVCodecContext *c) {
+    flushes++;
+    avcodec_flush_buffers(c);
+}
 #define av_seek_frame count_seek
+#define avcodec_flush_buffers count_flush
 #define avcodec_find_decoder_by_name decoder
 #include "../playback/prnux-video.c"
 #undef avcodec_find_decoder_by_name
 #undef av_seek_frame
+#undef avcodec_flush_buffers
 
 static const char *url = "C:\\test.MP4";
 static _Alignas(8) unsigned char image[128];
@@ -41,6 +48,9 @@ static uint32_t frame(int pos, int pad) {
     uint32_t sum = 1;
     for (int y = 0; y < h; y++) {
         sum = av_adler32_update(sum, pixels, w * 4);
+        // Premiere is told that this channel is opaque.
+        for (int x = 0; x < w; x++)
+            assert(pixels[4 * x + 3] == 0xff);
         for (int j = 0; j < pad; j++)
             assert(pixels[4 * w + j] == 0xa5);
         pixels += stride;
@@ -122,6 +132,15 @@ int main(int argc, char **argv) {
             int before = seeks;
             assert(frame(105, 0) == sums[105] && seeks == before);
         }
+    }
+    if (frames >= 170 && !reader.st->codecpar->video_delay) {
+        // Steps back keep the decoder, and its older frames never show up.
+        assert(frame(0, 0) == sums[0]);
+        int before = flushes;
+        const int back[] = {60, 0, 140, 25, 24, 130, 0, 1, 100, 3};
+        for (unsigned i = 0; i < sizeof back / sizeof *back; i++)
+            assert(frame(back[i], 0) == sums[back[i]]);
+        assert(flushes == before);
     }
     assert(reader.spare);
     pthread_mutex_lock(&lock);

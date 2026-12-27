@@ -7,6 +7,13 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- 4K footage without effects plays at **Full** without lost frames in our test. The
+  patched NukeAV tells Premiere that the alpha channel is already filled, which saves
+  a slow copy of each frame. `./update.sh` moves an installed NVDEC module to it.
+  See the [frame counts](docs/performance.md#4k-playback-and-the-alpha-channel).
+- Rewinding a clip without B-frames keeps the NVDEC session, so it no longer fails
+  when the GPU memory is full.
+
 - The optional NVDEC reader holds decoded frames and converts the requested one into
   Premiere's buffer. Stopping playback no longer decodes again, and reverse playback
   and skipped frames wait less. See the [timings](docs/performance.md#holding-decoded-frames).

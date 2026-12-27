@@ -14,7 +14,9 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 PLUGIN = "drive_c/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore/NukeAV.prm"
 STOCK = "a95a6dc9a696af121532acbd92ec54fa60f5ddf526d0c033ec97c0d8c4d0115a"
-NATIVE = "99ba2b341f6b0c1652ba89a2935e13bf98523b907fab4c2c1009fefac086f6bb"
+NATIVE = "1f9366950ba0734fa4cef7ddf01d66eb1a6a567bbbe16ff2610bdb369c5d0b7c"
+# Our build before it declared an opaque alpha channel
+PREVIOUS = {"99ba2b341f6b0c1652ba89a2935e13bf98523b907fab4c2c1009fefac086f6bb"}
 
 
 def replace(path, data, mode):
@@ -58,6 +60,18 @@ def build_image(stock, tmp):
         image[start:start + 6] = (branch + rel).ljust(6, bytes([0x90]))
     start = 0x4d3b4 - 0xc00
     image[start:start + 7] = bytes([0xe9]) + struct.pack("<i", 0x1bf3be9 - 0x4d3b9) + bytes([0x90] * 2)
+    # NukeAV and the reader write an opaque alpha channel for footage without
+    # one, yet NukeAV declares alphaNone (5). Premiere then copies each frame
+    # pixel by pixel to fill it again, about 40 ms at 3840x2160. alphaOpaque (6)
+    # tells it that the channel is ready. Footage with alpha stays alphaStraight (1).
+    for entry, old, new in (
+        (0x3d061, "3401c0e002fec0", "6bc0fb04066690"),  # al = 6 - 5 * has_alpha, cached metadata
+        (0x3e186, "40b705", "40b706"),  # mov dil, 6
+    ):
+        start, old = entry - 0xc00, bytes.fromhex(old)
+        if image[start:start + len(old)] != old:
+            raise ValueError("unexpected NukeAV alpha code")
+        image[start:start + len(old)] = bytes.fromhex(new)
     digest = sha256(image).hexdigest()
     if digest != NATIVE:
         raise ValueError(f"unexpected NukeAV build {digest}")
@@ -81,7 +95,7 @@ def install(prefix, winegcc, restore):
         raise ValueError("expected regular files in this prefix")
     current = plugin.read_bytes()
     digest = sha256(current).hexdigest()
-    if digest not in (STOCK, NATIVE):
+    if digest not in (STOCK, NATIVE, *PREVIOUS):
         raise ValueError("unknown NukeAV version, leaving it alone")
     if module.exists() and (not receipt.is_file() or
                             sha256(module.read_bytes()).hexdigest() != receipt.read_text().strip()):

@@ -18,7 +18,9 @@ VERSION = "5.1.4"
 URL = ("https://github.com/AnarchByte0/NukeAV/releases/download/v" + VERSION
        + "/NukeAV-" + VERSION + "-Windows.prm")
 SHA256 = "a95a6dc9a696af121532acbd92ec54fa60f5ddf526d0c033ec97c0d8c4d0115a"
-NVDEC_SHA256 = "99ba2b341f6b0c1652ba89a2935e13bf98523b907fab4c2c1009fefac086f6bb"
+# playback/install.py's build, and the one before it declared an opaque alpha channel
+NVDEC_SHA256 = ("1f9366950ba0734fa4cef7ddf01d66eb1a6a567bbbe16ff2610bdb369c5d0b7c",
+                "99ba2b341f6b0c1652ba89a2935e13bf98523b907fab4c2c1009fefac086f6bb")
 LATEST_API_URL = "https://api.github.com/repos/AnarchByte0/NukeAV/releases/latest"
 PLUGIN = Path("drive_c/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore/NukeAV.prm")
 SETTINGS = {"override_mp4": "true", "enable_audio_cache": "false", "force_software_decode": "false"}
@@ -143,7 +145,7 @@ def ensure_plugin(prefix, version=VERSION, url=URL, expected_sha256=SHA256):
         current = digest(target)
         if current == expected_sha256:
             return False
-        if current == NVDEC_SHA256:
+        if current in NVDEC_SHA256:
             if expected_sha256 == SHA256:
                 return False
             raise ValueError("Restore stock NukeAV with playback/install.py --restore before upgrading.")

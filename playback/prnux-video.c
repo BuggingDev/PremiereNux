@@ -310,7 +310,7 @@ static void *prefetch(void *arg) {
     const char *hints = getenv("PRNUX_THREAD_HINTS");
     if (!hints || strcmp(hints, "0"))
         setpriority(PRIO_PROCESS, 0, -10);
-    int last = MISS, seeking = 0, first = 0;
+    int last = MISS, seeking = 0, first = 0, stale = MISS;
     AVFrame *before = av_frame_alloc();
     int before_pos = MISS;
     if (!before) {
@@ -340,9 +340,13 @@ static void *prefetch(void *arg) {
             }
             continue;
         }
+        // Without reordered frames, a seek needs no decoder flush. A flush
+        // makes FFmpeg destroy the NVDEC session, and a GPU without free
+        // memory may refuse the next one.
+        int smooth = last != MISS && !r->flush && !r->st->codecpar->video_delay;
         int skip = !seeking && keyframe_ahead(r, last, pos);
         if (!seeking && !(last == MISS && pos == 0) &&
-            (skip || pos > last + 120 || (pos < last && find(r, pos, eof) < 0))) {
+            (skip || (pos > last + 120 && !smooth) || (pos < last && find(r, pos, eof) < 0))) {
             // Consecutive backwards reads would otherwise seek and flush
             // for every single frame once they pass the oldest cached slot.
             first = r->reverse ? FFMAX(0, pos - FFMIN(48, r->slots / 2)) : pos;
@@ -358,7 +362,9 @@ static void *prefetch(void *arg) {
             if (r->st->start_time != AV_NOPTS_VALUE)
                 pts += r->st->start_time;
             int err = av_seek_frame(r->fmt, r->idx, pts, AVSEEK_FLAG_BACKWARD);
-            if (!skip)
+            // The decoder still hands out frames from before a step back.
+            stale = smooth && pos < last ? last : MISS;
+            if (!smooth)
                 avcodec_flush_buffers(r->codec);
             r->flush = 0;
             pthread_mutex_lock(&lock);
@@ -390,6 +396,11 @@ static void *prefetch(void *arg) {
             }
             break;
         }
+        if (stale != MISS && p > stale) {
+            av_frame_unref(r->src);
+            continue;
+        }
+        stale = MISS;
         if (seeking && p < first) {
             av_frame_unref(before);
             av_frame_move_ref(before, r->src);

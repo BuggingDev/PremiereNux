@@ -19,7 +19,7 @@ cc -O2 -pthread -Wall -Wextra -o "$tmp/check" tests/playback_video.c \
     $(pkg-config --cflags --libs libavcodec libavformat libswscale libavutil)
 clip() {
     ffmpeg -nostdin -loglevel error -y -f lavfi -i "testsrc2=size=${1}x${2}:rate=30" \
-        -frames:v "$3" -c:v libx264 -threads 3 -g 12 -bf 2 -preset ultrafast \
+        -frames:v "$3" -c:v libx264 -threads 3 -g 12 -bf "${BF:-2}" -preset ultrafast \
         -colorspace bt709 -color_range tv "$tmp/dosdevices/c:/test.MP4"
     timeout 45 "$tmp/check" "$@"
 }
@@ -35,6 +35,7 @@ ffmpeg -nostdin -loglevel error -y -f lavfi -i "testsrc2=size=642x360:rate=30" \
     -frames:v 170 -c:v libx264 -threads 3 -g 12 -bf 2 -preset ultrafast \
     -colorspace bt709 -color_range tv "$tmp/dosdevices/c:/test.MP4"
 TEST_GAP=1 timeout 45 "$tmp/check" 642 360 170
+BF=0 clip 642 360 170  # without reordered frames
 clip 720 1280 8
 clip 1920 1080 170
 clip 2560 1440 8

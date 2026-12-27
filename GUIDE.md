@@ -107,7 +107,7 @@ git pull --ff-only
 The updater works offline once you have the checkout. It refreshes the scripts, native latency helper, X11 helpers,
 Vulkan layer and the [optional NVIDIA decoder](playback/README.md) if already installed.
 It also upgrades the previous PremiereNux build of GDI+ in the bundled Wine runner.
-It leaves stock and custom GDI+ builds, plug-ins, preferences, CUDA selection, projects and media alone.
+It leaves stock and custom GDI+ builds, stock plug-ins, preferences, CUDA selection, projects and media alone.
 
 - Run `./update.sh --dry-run` to build and compare without installing.
 - Install `pkg-config` and libxcb headers to build the native popup helper (Debian and Ubuntu use

@@ -325,6 +325,34 @@ on those requests, but does not prevent them: one of four first playbacks still 
 Three other ideas gave no gain in Premiere and are not included: copying BGRA frames with several threads, page-locked
 buffers for Continuum's OpenCL transfers, and sleeping in place of spinning while OpenCL works.
 
+### 4K playback and the alpha channel
+
+A 41.6-second 3840×2160 H.264 clip at 20 fps lost frames at **Full** in Premiere 27.0.1, though the reader had 599 of 600
+frames ready. Premiere asked for the frames one after another, about 56 ms apart, and a 20 fps clip leaves 50 ms. Most of
+that time went to one loop in Premiere that copies a frame pixel by pixel to fill its alpha channel. Premiere does this
+when an importer declares footage without alpha (`alphaNone`). NukeAV declares that and also fills the channel itself.
+The patched NukeAV of `playback/` now declares `alphaOpaque`, which the Premiere SDK has for this case. Premiere's own
+files stay as they are.
+
+The test read the Program Monitor on Xvfb, without effects, and compared each picture with the source frames. Of the 832
+frames, 597 differ enough from the one before to be told apart.
+
+| Playback | Frames not shown |
+| --- | ---: |
+| Before, three runs | 69, 78 and 104 of 597 |
+| After, five full runs, three of them the first playback after opening the project | 0 of 597 in each |
+
+Other programs used the CPU and the GPU during most of these runs. Single pictures still stayed up to 126 ms in place
+of 50 ms now and then. The test's own screen reader also paused for up to 77 ms, so not each of them is Premiere's.
+
+A step back used to destroy the NVDEC session and make a new one. With a full GPU memory the new one failed
+(`CUDA_ERROR_OUT_OF_MEMORY`), and the next frame took 605 ms. Clips without reordered frames now keep the session. 649
+random reads gave the same bytes as reading in order. Clips with B-frames still need the new session.
+
+Effects are another matter: with Sapphire S_Glow and Continuum BCC+Blur on this 4K clip at **Full**, Premiere showed about
+two frames a second. The time went to the plug-ins and to Premiere's own code, not to the reader, on a GPU whose 8 GB
+were almost full.
+
 ### Fonts for Premiere's text
 
 During playback Premiere asks Wine's `mlang.dll` for a font about 500 times a second, each time with a new font handle,

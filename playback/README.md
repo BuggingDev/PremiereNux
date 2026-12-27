@@ -42,6 +42,9 @@ memory protection for the scope. Set `PRNUX_PRIORITY=0` to skip the scope.
 The bridge is tied to [NukeAV v5.1.4](https://github.com/AnarchByte0/NukeAV/tree/v5.1.4/src/plugin/importer).
 The entry points correspond to opening a video in `file.rs`, fetching a
 frame in `image.rs` and handling an async read hint in `async_importer.rs`.
+The patched plug-in also declares footage without alpha as `alphaOpaque`,
+since NukeAV and the reader both fill that channel. Premiere then skips its
+own [copy of each frame](../docs/performance.md#4k-playback-and-the-alpha-channel).
 Only the context that successfully returned native pixels skips redundant
 speculative decoding. The reader keeps decoded frames as 4:2:0, at most
 352 MiB of them, and converts a frame to BGRA when Premiere asks for it,
@@ -51,9 +54,11 @@ to 112 frames with 48 ahead at 1080p, or about 29 with 12 ahead at 3840×2160.
 The frames behind the playhead cover the step back that Premiere makes when
 playback stops. During reverse playback, the decoder retains up to 48 earlier
 frames on a seek and prepares just two ahead.
-A forward jump past a keyframe continues at that keyframe without a decoder
-flush when the stream has no reordered frames. Other jumps of up to 120 frames
-decode the frames between, without converting them.
+Without reordered frames, a step back or a forward jump past a keyframe
+continues at the keyframe without a decoder flush, which would destroy the
+NVDEC session. Other forward jumps decode the frames between, without
+converting them. Streams with reordered frames flush on a step back and on
+jumps of more than 120 frames.
 Four libswscale threads share each full-resolution conversion, using the
 same BT.709 matrix, interpolation and rounding as the single-thread path.
 Preview time follows the source timestamps.

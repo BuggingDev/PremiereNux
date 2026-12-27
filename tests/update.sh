@@ -116,6 +116,29 @@ with patch.dict(update.os.environ, WINE_BIN_DIR=str(home / "runner/bin")):
         dll.symlink_to(dll.with_suffix(".original"))
         assert not list(update.drawing_library(home))
 
+# Our earlier NukeAV build moves to the current one, from the saved original.
+prefix = Path(sys.argv[1]) / "native"
+plugin = prefix / update.playback.PLUGIN
+state = prefix / "premierenux-playback"
+module = prefix / "drive_c/windows/system32/prnux-video.dll"
+for path, data in ((plugin, b"earlier"), (state / "NukeAV-5.1.4.original", b"stock"), (module, b"decoder"),
+                   (state / "NukeAV-5.1.4.sha256", update.sha256(b"decoder").hexdigest().encode())):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+with patch.dict(update.os.environ, WINE_BIN_DIR="/nonexistent/bin"), \
+        patch.object(update.playback, "PREVIOUS", {update.sha256(b"earlier").hexdigest()}), \
+        patch.object(update.playback, "build_image", lambda data, temp: bytearray(data + b" with opaque alpha")), \
+        patch.object(update.playback, "build_module", lambda gcc, temp: b"new decoder"):
+    found = {path: data for path, data, _ in update.playback_files(prefix, Path(sys.argv[1]))}
+    assert found[plugin] == b"stock with opaque alpha" and found[module] == b"new decoder"
+    plugin.write_bytes(b"unknown")
+    try:
+        list(update.playback_files(prefix, Path(sys.argv[1])))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted an unknown plug-in")
+
 directory = Path(sys.argv[1]) / "rollback"
 directory.mkdir()
 first, second, third = (directory / name for name in ["first", "second", "third"])
