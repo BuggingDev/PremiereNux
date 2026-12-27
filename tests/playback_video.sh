@@ -24,6 +24,17 @@ clip() {
     timeout 45 "$tmp/check" "$@"
 }
 clip 642 360 170
+# Shift frame 95 by 0.6 frames so it falls in slot 96, leaving a timestamp
+# gap at the first scrub target without changing the clip's overall rate.
+sync=(-fps_mode passthrough)
+if ! ffmpeg -hide_banner -h full 2>/dev/null | grep -q -- '-fps_mode'; then
+    sync=(-vsync 0)  # FFmpeg 5.0
+fi
+ffmpeg -nostdin -loglevel error -y -f lavfi -i "testsrc2=size=642x360:rate=30" \
+    -vf 'settb=1/300,setpts=PTS+6*eq(N\,95)' -enc_time_base 1/300 "${sync[@]}" \
+    -frames:v 170 -c:v libx264 -threads 3 -g 12 -bf 2 -preset ultrafast \
+    -colorspace bt709 -color_range tv "$tmp/dosdevices/c:/test.MP4"
+TEST_GAP=1 timeout 45 "$tmp/check" 642 360 170
 clip 720 1280 8
 clip 1920 1080 170
 clip 2560 1440 8

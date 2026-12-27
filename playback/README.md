@@ -49,10 +49,12 @@ memory for decoding. Forward playback keeps up to 56 frames with 32 ahead
 at 1080p, or 14 with 8 ahead at 3840×2160. During reverse playback, the
 decoder retains up to 12 earlier frames on a seek and prepares just two
 ahead. It can fill other slots while Premiere receives a frame.
+For forward jumps 9 to 120 frames beyond the decoder head, the reader
+decodes the intermediate frames but skips converting them to BGRA. It keeps
+the preceding image for timestamp gaps. Longer jumps seek to a keyframe.
 Three libswscale workers share each full-resolution conversion, using the
 same BT.709 matrix, interpolation and rounding as the single-thread path.
-Timestamp gaps hold the preceding source image. Preview time follows the
-source timestamps.
+Preview time follows the source timestamps.
 
 To measure playback in Premiere, set the Program Monitor to **Full** in
 a test project. Enable **Show Dropped Frame Indicator**, play the sequence

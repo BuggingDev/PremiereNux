@@ -135,13 +135,28 @@ the same.
 
 ### Popup checks on X11
 
-The popup helper checks focus before listing windows. It asks X11 for the window owners in a single batch
-and reads pixels only from Premiere popup candidates. It still checks the entire interior before lowering
-a black popup. A lit centre pixel lets it reject a visible popup immediately.
+The C helper batches X11 ownership checks and reads pixels only from matching
+[Premiere popups](how-it-works.md#leftover-black-popups). It waits for window events
+between checks and wakes every two seconds when idle. A lit centre pixel rules out
+a blank popup before the full image read.
 
-In a local Xvfb test, scanning 80 windows belonging to other processes took 1.18 ms per pass, down from
-5.64 ms. Checking the pixels of a 640×400 black popup took 0.50 ms, down from 6.61 ms. These times measure
-the helper running separately from Premiere.
+In five Xvfb trials with a 550×79 black popup, median time from mapping to lowering
+fell from 1,757 ms with the Python helper to 398 ms with the C helper. Resident memory
+before the first popup was 20.9 MiB and 2.4 MiB respectively. This measures how long
+a leftover popup can intercept clicks.
+
+### Forward scrubbing with NVDEC
+
+A local test on an RTX 4060 Ti used a 1920×1080 H.264 MP4 at 59.94 fps with a keyframe every 120 frames.
+Each of four runs requested frame 0 followed by 88, 165, 237, 307, 409, 496, 572, 676,
+755 and 850. Skipping intermediate BGRA conversions reduced the median number of buffer
+writes per run from 852 to 22. Median read latency across the 40 jumps fell from 197 ms
+to 97 ms. Sequential reads in separate uncapped runs took 2.36 ms before and 2.61 ms
+after. These timings depend on system load.
+
+In Premiere 27.0.1 on Xvfb, playback at **Full** served all 960 requests for that test
+clip from the native cache. The longest read took 7.57 ms. The decoder measures delivery
+to Premiere. Use the [Program Monitor](../playback/README.md) to check for dropped frames.
 
 ## Frames on time
 
@@ -379,8 +394,8 @@ Inside the scope, `scripts/premiere_latency.py` gives the interface thread, the 
 `ML::PlayModuleT` in Linux), *Display Thread*, *AsyncDisplaySurface*, *AR::AudioPrefetch*, the threads of DXVK and vkd3d-proton that
 take a frame to the screen, `gdiplus_flush` and Wine's sound threads (`audio_client_timer`,
 `audio_client_main` and `winmm_devices`, by the names that `wine-speed/` gives them) a time slice of 0.5 ms in place of
-the kernel's default (`chrt --other --sched-runtime`, Linux 6.12 and newer), a lower nice value where the user may set
-one, and a minimum utilization (`uclampset -m`). The scheduler (EEVDF) gives a thread with a shorter slice an earlier
+the kernel's default (Linux 6.12 and newer), a lower nice value where the user may set
+one, and a minimum utilization. The scheduler (EEVDF) gives a thread with a shorter slice an earlier
 deadline, so it runs sooner after it wakes up while other threads keep the cores busy, and the frequency governor
 `schedutil` keeps the core of a thread with a minimum utilization fast while it runs (`intel_pstate` in its active mode
 does not look at it). It looks for these threads while Premiere runs (a project opened later starts its playback
@@ -390,8 +405,11 @@ them out. `tests/thread_hints.sh` checks it on a stand-in process whose threads 
 
 While effects are applied, Premiere starts groups of worker threads that carry the playback thread's Linux name. The
 helper gives its hints to the first `ML::PlayModuleT` only, and looks for a replacement when that thread ends. A thread
-that the playback thread starts gets its nice value, time slice and minimum utilization from Linux anyway, so this only
-saves starting `chrt` and `uclampset` for every worker.
+that the playback thread starts inherits those hints from Linux.
+
+Where libc exposes `sched_getattr` and `sched_setattr`, the helper applies the slice and
+minimum utilization together. It keeps the scheduling policy and utilization ceiling.
+If these calls are unavailable or fail, it tries `chrt` and `uclampset` separately.
 
 ## Waking up on time: timer slack and idle states
 

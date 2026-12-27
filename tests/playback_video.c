@@ -85,6 +85,8 @@ int main(int argc, char **argv) {
     for (int i = 0; i < frames; i++)
         sums[i] = frame(i, 0);
     assert(sums[0] != sums[frames - 1]);
+    if (getenv("TEST_GAP"))
+        assert(sums[94] == sums[95] && sums[96] != sums[95]);
     assert(frame(frames, 0) == sums[frames - 1]);
     GET(int, 0x58) = frames + 2;
     assert(Read(url, image, 0, &key) && !Active(&key));
@@ -98,6 +100,26 @@ int main(int argc, char **argv) {
     int order[] = {frames - 2, 0, frames - 1, 2, 1, 1, 0, 4, 3};
     for (unsigned i = 0; i < sizeof order / sizeof *order; i++)
         assert(frame(order[i], 32) == sums[order[i]]);
+    if (frames >= 170) {
+        // A fast forward jump cannot turn uncached intermediate frames into
+        // a held image. Check the skipped range and the final one-frame hold.
+        assert(frame(0, 0) == sums[0]);
+        pthread_mutex_lock(&lock);
+        unsigned start_head = reader.head;
+        pthread_mutex_unlock(&lock);
+        assert(frame(95, 0) == sums[95]);
+        pthread_mutex_lock(&lock);
+        assert(reader.head - start_head < 80);
+        pthread_mutex_unlock(&lock);
+        for (int i = 65; i <= 97; i++)
+            assert(frame(i, 0) == sums[i]);
+        assert(frame(frames, 0) == sums[frames - 1]);
+        GET(int, 0x58) = frames + 1;
+        assert(Read(url, image, 0, &key));
+        assert(frame(71, 0) == sums[71]);
+        assert(frame(132, 32) == sums[132]);
+        assert(frame(131, 32) == sums[131]);
+    }
     pthread_mutex_lock(&lock);
     stop = 1;
     pthread_cond_broadcast(&signal_frame);

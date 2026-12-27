@@ -377,6 +377,9 @@ prnux_pkg_hint() {
             pacman:pactl) p=libpulse ;;
             apt:pactl|dnf:pactl|zypper:pactl) p=pulseaudio-utils ;;
             pacman:python3) p=python ;;
+            apt:libxcb-dev) p=libxcb1-dev ;;
+            pacman:libxcb-dev) p=libxcb ;;
+            dnf:libxcb-dev|zypper:libxcb-dev) p=libxcb-devel ;;
             pacman:python3-xlib) p=python-xlib ;;
             zypper:python3-xlib) p=python3-python-xlib ;;
         esac

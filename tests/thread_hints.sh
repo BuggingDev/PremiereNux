@@ -119,6 +119,35 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path("scripts").resolve()))
 import premiere_latency as mod
 
+# Exercise both libc versions independently of the build host.
+class Scheduler:
+    def sched_getattr(self, tid, ptr, size, flags):
+        attr = ptr._obj
+        assert tid == 123 and size == 56
+        attr.size, attr.policy, attr.flags = size, os.SCHED_OTHER, 1
+        attr.nice, attr.util_max = -8, 900
+        return 0
+
+    def sched_setattr(self, tid, ptr, flags):
+        attr = ptr._obj
+        assert tid == 123 and attr.flags == (1 | mod.KEEP_POLICY | mod.UTIL_CLAMP_MIN)
+        assert attr.policy == os.SCHED_OTHER and attr.nice == -8
+        assert (attr.runtime, attr.util_min, attr.util_max) == (500000, 640, 900)
+        return 0
+
+with patch.object(mod.os, "sched_getscheduler", return_value=os.SCHED_OTHER) as policy, \
+        patch.object(mod.os, "getpriority", return_value=-8), patch.object(mod, "sched_field", return_value=None), \
+        patch.object(mod, "lower_nice", return_value=True), patch.object(mod, "tool", return_value=True) as tool:
+    with patch.object(mod, "libc", Scheduler()):
+        assert mod.hint(123, 'test', -8, 640)
+        tool.assert_not_called()
+    with patch.object(mod, "libc", object()):
+        assert mod.hint(123, 'test', -8, 640)
+        assert [c.args[0] for c in tool.call_args_list] == ['chrt', 'uclampset']
+        policy.return_value = os.SCHED_FIFO
+        assert not mod.hint(123, 'test', -8, 640)
+        assert tool.call_count == 2
+
 root = Path(sys.argv[1]) / 'native'
 proc = root / '1'
 task = proc / 'task'

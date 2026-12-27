@@ -14,18 +14,20 @@ Direct3D 12 work, vkd3d_fence tells the program when the GPU is done), and gdipl
 winepulse.so and winmm.dll give them: audio_client_timer (one per stream: it moves the sound on by a period and wakes
 the program), audio_client_main (it talks to the sound server, and the timer waits for its answer) and winmm_devices
 (it hands the buffers of waveOut, which Premiere plays through, to the stream).
-  - a time slice of 0.5 ms in place of the kernel's default (1.6 ms on the test machine; chrt --other --sched-runtime,
+  - a time slice of 0.5 ms in place of the kernel's default (1.6 ms on the test machine,
     Linux 6.12 and newer): the scheduler (EEVDF) gives a thread with a shorter slice an earlier deadline, so it runs
     sooner after it wakes up, also when other threads keep the cores busy;
   - a lower nice value, as far as RLIMIT_NICE allows (most systems allow none; Wine sets nice values from the Windows
     thread priorities in that same range, and when it raises one again, it is lowered again);
-  - a minimum utilization (uclampset -m): the frequency governor (schedutil) keeps the core fast while it runs.
+  - a minimum utilization to keep the core fast when the schedutil governor is active.
+The helper uses sched_setattr where supported and falls back to chrt and uclampset.
 A hint that the kernel or the tools do not have is skipped; realtime policies are never used. Threads are looked for
 every 200 ms at startup, then every second for half a minute and every 3 s afterwards (a project opened later starts its
 playback threads then); a thread's name is read during its first 10 s only, as Windows programs name a thread when it
 starts. With NVDEC, new threads are checked every 200 ms and older names are refreshed every 3 s.
 Ends when Premiere ends. Prints one line per thread it changed, with what the kernel reports then.
 """
+import ctypes
 import os
 import shutil
 import subprocess
@@ -148,6 +150,35 @@ def sched_field(tid, field):
     return None
 
 
+class SchedAttr(ctypes.Structure):
+    # Linux sched_attr v1. Use libc's wrappers when available (glibc 2.41+).
+    _fields_ = [('size', ctypes.c_uint32), ('policy', ctypes.c_uint32),
+                ('flags', ctypes.c_uint64), ('nice', ctypes.c_int32),
+                ('priority', ctypes.c_uint32), ('runtime', ctypes.c_uint64),
+                ('deadline', ctypes.c_uint64), ('period', ctypes.c_uint64),
+                ('util_min', ctypes.c_uint32), ('util_max', ctypes.c_uint32)]
+
+
+libc = ctypes.CDLL(None)
+KEEP_POLICY = 0x08
+UTIL_CLAMP_MIN = 0x20
+
+
+def set_hints(tid, util_min):
+    """Apply both hints together, preserving the thread's policy, nice and utilization ceiling."""
+    if not (hasattr(libc, 'sched_getattr') and hasattr(libc, 'sched_setattr')):
+        return False
+    attr = SchedAttr()
+    if libc.sched_getattr(tid, ctypes.byref(attr), ctypes.sizeof(attr), 0):
+        return False
+    if attr.policy != os.SCHED_OTHER or attr.size != ctypes.sizeof(attr):
+        return False
+    attr.flags |= KEEP_POLICY | UTIL_CLAMP_MIN
+    attr.runtime = SLICE_NS
+    attr.util_min = util_min
+    return libc.sched_setattr(tid, ctypes.byref(attr), 0) == 0
+
+
 def hint(tid, name, nice, util_min):
     """True when the thread got its hints."""
     try:
@@ -155,11 +186,13 @@ def hint(tid, name, nice, util_min):
             return False
     except OSError:
         return False
-    # the slice before the nice value: an older chrt passes nice 0 to sched_setattr with the slice
-    short = tool('chrt', '--other', '--sched-runtime', SLICE_NS, '--pid', 0, tid)
+    # Avoid starting two processes per thread during startup and project loads.
+    # On older systems the tools can still apply each supported hint separately.
+    applied = set_hints(tid, util_min)
+    short = applied or tool('chrt', '--other', '--sched-runtime', SLICE_NS, '--pid', 0, tid)
     if not lower_nice(tid, nice):
         return False
-    boost = tool('uclampset', '-m', util_min, '-p', tid)
+    boost = applied or tool('uclampset', '-m', util_min, '-p', tid)
     try:
         now = os.getpriority(os.PRIO_PROCESS, tid)
     except OSError:

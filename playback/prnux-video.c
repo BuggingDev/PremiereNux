@@ -143,6 +143,8 @@ static int next(Reader *r) {
         int err = avcodec_receive_frame(r->codec, r->src);
         if (!err)
             break;
+        if (err == AVERROR_EOF)
+            return AVERROR_EOF;
         if (err != AVERROR(EAGAIN) || r->flush)
             return -1;
         for (;;) {
@@ -320,8 +322,28 @@ static void *prefetch(void *arg) {
         pthread_mutex_unlock(&lock);
         int p = next(r);
         pthread_mutex_lock(&lock);
+        // During a forward scrub, decode the reference frames but do not
+        // expand each discarded YUV frame into a full BGRA surface. Start
+        // a fresh contiguous run so find() cannot mistake skipped frames
+        // for a variable-rate hold. Keep short jumps in the normal ring.
+        if (!seeking && !r->reverse && last != MISS && pos - last > 8 && p > last && p < pos) {
+            first = pos;
+            for (int j = 0; j < r->slots; j++)
+                r->pos[j] = MISS;
+            last = before_pos = MISS;
+            seeking = 1;
+        }
+        // A jump can end just beyond the final frame. Publish the actual
+        // last image for the one-frame hold and allow a later seek back.
+        if (p == AVERROR_EOF && r->flush && seeking && before_pos != MISS) {
+            av_frame_unref(r->src);
+            av_frame_move_ref(r->src, before);
+            p = before_pos;
+            eof = p + 1;
+            seeking = 0;
+        }
         if (p < 0) {
-            if (r->flush && last >= 0) {
+            if (p == AVERROR_EOF && r->flush && last >= 0) {
                 // One final held frame is valid. A request beyond it must
                 // fall back without invalidating the decoder for later seeks.
                 eof = last + 1;

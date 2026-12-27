@@ -7,6 +7,11 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- A native X11 helper clears black menu remnants sooner on X11 and Xwayland.
+  The Python fallback remains available.
+- The optional NVDEC reader skips unused colour conversions on forward jumps.
+  Thread scheduling hints now use Linux directly when supported.
+
 - NuxLink loads in Premiere 27.0.1 and verifies relinks against the actual media path.
   Sending a single clip skips timeline scans. Automatic sync checks a small notification
   file while visible and leaves Premiere idle between renders.

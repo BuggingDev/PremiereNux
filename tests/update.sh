@@ -43,6 +43,9 @@ if command -v cc >/dev/null; then
     ./update.sh >/dev/null
     [ -s "$PRNUX_HOME/lib/premierenux_drop.so" ]
     [ -s "$PRNUX_HOME/lib/premierenux_present.so" ]
+    if pkg-config --exists xcb 2>/dev/null; then
+        [ -x "$PRNUX_HOME/lib/premierenux-panels" ]
+    fi
     python3 -I - "$PRNUX_HOME" <<'PY'
 import json, sys
 from pathlib import Path

@@ -105,7 +105,7 @@ The install folder contains the following files.
 | `logs/` | the installer's logs, and a folder for each start of Premiere |
 | `scripts/` | copies of `scripts/` of the repository: the launcher, `doctor.sh`, `uninstall.sh`, the plug-in installer |
 | `bin/winetricks` | the pinned winetricks script |
-| `lib/`, `share/vulkan/` | the drop library and the Vulkan present layer, built on your machine from `x11-drop/` and `vk-present/` |
+| `lib/`, `share/vulkan/` | locally built X11 drop library, popup helper and Vulkan present layer |
 | `dzn/`, `mesa-gl/` | only on hosts with `/dev/dxg` (WSL): Mesa's Vulkan driver on Direct3D 12 and its OpenGL driver |
 | `plugin-backups/` | what the plug-in installer replaced or removed, and the previous prefix after an EXE or MSI installer |
 | `cache/` | the launcher's record of the extensions' signature checks, so that a start reads a signed extension again only after it changed |
@@ -208,8 +208,8 @@ prefix, and Adobe's `Set-up.exe` does its own network traffic, as it does on Win
 
 `install.sh` uses a shipped file only when its SHA-256 is the pinned one; otherwise the runner keeps its own file, or
 the shim is built from source with MinGW-w64. `--build-wine-speed` and `--build-shim` build them on your machine in
-any case, and `--stock-wine` leaves the runner as it came. The drop library (`x11-drop/`) and the present layer
-(`vk-present/`) are never shipped: the installer builds them with your C compiler.
+any case, and `--stock-wine` leaves the runner as it came. The installer builds the drop library (`x11-drop/`), popup helper
+(`x11-panels/`) and present layer (`vk-present/`) with your C compiler.
 
 `tools/verify-binaries.sh` checks the shipped files:
 

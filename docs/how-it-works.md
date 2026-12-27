@@ -82,12 +82,17 @@ files whose path has such a letter, rename the folder, or start with `PRNUX_LOCA
 
 ## Leftover black popups
 
-Beside Premiere, `scripts/premiere_panels.py` watches for the popup windows that Wine leaves behind as black boxes
-after a menu or a tool flyout closes (`OS_PopupWindow`, `Uploading File...`), and for the wide black strip that a closed
-notification leaves (*Premiere quit unexpectedly...*, *Premiere recovered the latest version...*); they hide part of the
-interface and take its clicks. One that stays black for more than a second while the main window has the focus is moved behind the main
-window. `PRNUX_PANEL_FIX=0` turns this off. Both scripts need `python3`; the window helper also needs python-xlib (the
-installer adds both).
+Wine can leave an empty menu or notification on top of the editor, blocking clicks.
+On X11 and Xwayland, `premierenux-panels` watches window events while Premiere runs.
+It checks only `OS_PopupWindow` and `Uploading File...` windows belonging to the launched
+Premiere process. After three black samples at least 180 ms apart, it moves the popup
+behind the focused editor. A lit interior pixel or another window covering the popup
+stops the move. It never closes a window.
+
+The installer builds the helper from `x11-panels/` with libxcb. If the executable is
+missing, the launcher uses `scripts/premiere_panels.py` with python-xlib and a longer
+delay. Set `PRNUX_PANEL_FIX=python` to select that version or `PRNUX_PANEL_FIX=0` to
+disable both. Native Wine Wayland sessions run neither helper.
 
 ## X11 or Wayland
 

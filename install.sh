@@ -420,6 +420,10 @@ if [ "$PACKAGES" = 1 ]; then
     for t in git curl tar gzip xz zstd cabextract awk pgrep which rsync fc-list pactl python3; do have "$t" || MISSING_ANY=1; done
     # the launcher's window helper (scripts/premiere_panels.py) talks to X through python-xlib
     python3 -c 'import Xlib' > /dev/null 2>&1 || MISSING_ANY=1
+    if ! pkg-config --exists xcb 2>/dev/null; then
+        BASE+=(libxcb-dev)
+        MISSING_ANY=1
+    fi
     # the drop library (x11-drop/) is built with the C compiler
     have cc || have gcc || have clang || MISSING_ANY=1
     if [[ $COMPOSER != 0 ]]; then
@@ -950,6 +954,7 @@ step "Drop library"
 # black, and so do Premiere's eyedroppers without it. The launcher loads it with LD_PRELOAD.
 DROP_LIB="$PRNUX_HOME/lib/premierenux_drop.so"
 if have cc || have gcc || have clang; then
+    soft "building the native X11 popup helper" bash "$HERE/x11-panels/build.sh" "$PRNUX_HOME/lib/premierenux-panels"
     soft "building premierenux_drop.so" bash "$HERE/x11-drop/build.sh" "$DROP_LIB"
 else
     note "no C compiler: a dialog that Premiere opens for dropped files will take no input, and the eyedroppers take black on Xwayland ($(prnux_pkg_hint gcc))"

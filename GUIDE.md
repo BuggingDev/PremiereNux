@@ -104,11 +104,13 @@ git pull --ff-only
 ./update.sh
 ```
 
-The updater works offline once you have the checkout. It refreshes the scripts, X11 drop library,
+The updater works offline once you have the checkout. It refreshes the scripts, X11 helpers,
 Vulkan layer and the [optional NVIDIA decoder](playback/README.md) if already installed. It preserves
 the Wine runner, plug-ins, preferences, CUDA selection, projects and media.
 
 - Run `./update.sh --dry-run` to build and compare without installing.
+- Install `pkg-config` and libxcb headers to build the native popup helper (Debian and Ubuntu use
+  `libxcb1-dev`, Fedora uses `libxcb-devel`, Arch uses `libxcb`).
 - Run `./update.sh --scripts-only` if you don't have the native build tools.
 - Run `./install.sh` for the Wine runner or new desktop actions. Include `--cuda` to use CUDA.
 
@@ -481,7 +483,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_EXTRA_OVERRIDES=...` | none | more Wine DLL overrides, as in `WINEDLLOVERRIDES` |
 | `PP_DIR=DIR` | set by the installer | the Premiere folder in the prefix to start |
 | `PRNUX_PRIORITY=0` *(env)* | 1 | do not run Premiere in its own systemd scope, ahead of other applications for CPU and disk |
-| `PRNUX_PANEL_FIX=0` *(env)* | 1 | do not move popups that are left behind as black boxes |
+| `PRNUX_PANEL_FIX=0` *(env)* | 1 | disable [black popup cleanup](docs/how-it-works.md#leftover-black-popups) on X11 and Xwayland. Use `python` for the older helper. |
 | `PRNUX_STRIP_FIX=0` | 1 | disable the Premiere 27 monitor seam correction in the X11 drop library (MIT-SHM) |
 | `PRNUX_DROP_FIX=0` *(env)* | 1 | leave out the drop library (a dialog after a file drop may freeze, and the eyedroppers take black on Xwayland) |
 | `PRNUX_SCREEN_READ=0` *(env)* | 1 | leave Wine's reads of the screen as they are: on Xwayland every color that an eyedropper takes is then black |

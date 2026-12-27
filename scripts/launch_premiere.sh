@@ -6,7 +6,7 @@
 # Before the start premiere_settings.py writes the settings Premiere needs under Wine (PRNUX_PREMIERE_SETTINGS=0 leaves
 # them alone, PRNUX_SCR_DIALOG=1 keeps the System Compatibility Report at start), and premiere_extensions.py checks the
 # extension panels and UXP plug-ins: PlayerDebugMode for extensions without a signature (PRNUX_EXT_CHECK=0 leaves the
-# check out). Beside Premiere premiere_panels.py moves empty popup windows out of the way (PRNUX_PANEL_FIX=0 turns that
+# check out). Beside Premiere a helper lowers abandoned popups (PRNUX_PANEL_FIX=0 turns that
 # off). Wine loads premierenux_drop.so, which lets a dialog that Premiere opens for dropped files take clicks and keys,
 # and the eyedroppers take colors from the screen on Xwayland (PRNUX_DROP_FIX=0 leaves it out, PRNUX_SCREEN_READ=0 only
 # the latter). Premiere runs in a systemd scope of its own that comes first for CPU and disk time and keeps it in memory
@@ -443,10 +443,16 @@ else
         latency_pid=$!
     fi
     panel_pid=
-    if [ "$DISPLAY_MODE" = x11 ] && [ -n "${DISPLAY:-}" ] && [ "${PRNUX_PANEL_FIX:-1}" = 1 ] &&
-            python3 -c 'import Xlib' > /dev/null 2>&1; then
-        python3 "$HERE/premiere_panels.py" "$premiere_pid" > "$LOGD/panels.log" 2>&1 &
-        panel_pid=$!
+    panel_mode=${PRNUX_PANEL_FIX:-1}
+    if [[ $DISPLAY_MODE == x11 && -n ${DISPLAY:-} && ( $panel_mode == 1 || $panel_mode == python ) ]]; then
+        panel_helper="$PRNUX_HOME/lib/premierenux-panels"
+        if [ "$panel_mode" = 1 ] && [ -x "$panel_helper" ]; then
+            "$panel_helper" "$premiere_pid" > "$LOGD/panels.log" 2>&1 &
+            panel_pid=$!
+        elif command -v python3 >/dev/null; then
+            python3 "$HERE/premiere_panels.py" "$premiere_pid" > "$LOGD/panels.log" 2>&1 &
+            panel_pid=$!
+        fi
     fi
     wait "$premiere_pid"
     rc=$?

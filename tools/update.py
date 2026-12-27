@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -40,6 +41,12 @@ def helpers(home, prefix, temp):
         out = temp / name
         subprocess.run(["bash", ROOT / folder / "build.sh", out], stdout=subprocess.DEVNULL, check=True)
         yield home / "lib" / name, out.read_bytes(), 0o755
+    if shutil.which("pkg-config") and not subprocess.run(["pkg-config", "--exists", "xcb"]).returncode:
+        panel = temp / "premierenux-panels"
+        subprocess.run(["bash", ROOT / "x11-panels/build.sh", panel], check=True)
+        yield home / "lib" / panel.name, panel.read_bytes(), 0o755
+    else:
+        print("Skipping the native popup helper build (requires pkg-config and libxcb headers).")
     manifest = "premierenux_present.json"
     layer = json.loads((temp / manifest).read_bytes())
     layer["layer"]["library_path"] = str(home / "lib/premierenux_present.so")

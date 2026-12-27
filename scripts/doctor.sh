@@ -78,7 +78,9 @@ case "$PPMAJOR" in ''|*[!0-9]*) PPMAJOR=0 ;; esac
 if command -v python3 > /dev/null 2>&1; then
     if [ "$PPMAJOR" -ge 26 ] && [ "${PRNUX_PREMIERE_SETTINGS:-1}" != 0 ]; then ok "the launcher writes Premiere's settings for Wine (premiere_settings.py)"
     elif [ "$PPMAJOR" -ge 26 ]; then warn "PRNUX_PREMIERE_SETTINGS=0: Premiere's settings for Wine are not written"; fi
-    if python3 -c 'import Xlib' > /dev/null 2>&1; then ok "python-xlib found: the window helper moves empty popup windows away"
+    if [ "${PRNUX_PANEL_FIX:-1}" = 0 ]; then ok "X11 popup helper disabled"
+    elif [ "${PRNUX_PANEL_FIX:-1}" = 1 ] && [ -x "$PRNUX_HOME/lib/premierenux-panels" ]; then ok "native X11 popup helper available"
+    elif python3 -c 'import Xlib' > /dev/null 2>&1; then ok "X11 popup helper uses python-xlib"
     else warn "python-xlib missing: empty popup windows can stay on top ($(prnux_pkg_hint python3-xlib))"; fi
 else
     warn "python3 missing: Premiere's settings for Wine are not written ($(prnux_pkg_hint python3 python3-xlib))"
