@@ -179,7 +179,19 @@ ok "$tool" "$pkg/signed.zxp"
 if grep -q 'no signature\|differ' "$t/out"; then cat "$t/out"; exit 1; fi
 ok "$tool" --list
 grep -A1 'Test (com.test.signed) 1.0.0' "$t/out" | grep -q '^     signed$'
-echo "var x = 2;" > "$cep/com.test.signed/js/main.js"
+# A warm launch leaves the cache alone. Replacement with preserved metadata
+# must invalidate the result even for a same-length edit.
+check 0
+ln "$t/cache.json" "$t/first-cache"
+check 0
+[ "$t/first-cache" -ef "$t/cache.json" ]
+js="$cep/com.test.signed/js/main.js"
+printf 'var x = 2;' > "$t/new.js"
+touch -r "$js" "$t/new.js"
+mv "$t/new.js" "$js"
+check 0
+says "1 file changed (js/main.js)"
+[ ! "$t/first-cache" -ef "$t/cache.json" ]
 ok "$tool" --list
 says "its files differ from its signature, 1 file changed (js/main.js)"
 echo "var x = 1;" | head -c 10 > "$cep/com.test.signed/js/main.js"

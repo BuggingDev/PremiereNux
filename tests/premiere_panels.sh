@@ -74,7 +74,8 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 bash x11-panels/build.sh "$tmp/panels"
-xvfb-run -a -s '-screen 0 1200x900x24 -nolisten tcp' python3 -IB - "$tmp/panels" <<'PY'
+for options in '' '-extension DAMAGE'; do
+xvfb-run -a -s "-screen 0 1200x900x24 -nolisten tcp $options" python3 -IB - "$tmp/panels" <<'PY'
 import os
 import subprocess
 import sys
@@ -132,6 +133,12 @@ try:
     # A visible popup can lose its contents without an X11 geometry event.
     visible.fill_rectangle(visible.create_gc(foreground=0), 0, 0, 100, 70)
     wait_below(visible, frame)
+    # A previously lit popup can come back black with the same window ID.
+    pixel.unmap()
+    pixel.map()
+    pixel.clear_area()
+    d.sync()
+    wait_below(pixel, frame)
     # Repainting during the grace period cancels the move, even as other windows close.
     transient = make(990, 0)
     d.sync()
@@ -153,3 +160,4 @@ finally:
     d.close()
 print('native panels: passed')
 PY
+done

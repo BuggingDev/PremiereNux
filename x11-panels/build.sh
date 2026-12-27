@@ -11,7 +11,10 @@ mkdir -p "$(dirname "$out")"
 tmp=$(mktemp "$out.XXXXXXXX")
 trap 'rm -f -- "$tmp"' EXIT
 flags=(-lxcb)
-if pkg-config --exists xcb 2>/dev/null; then
+if pkg-config --exists xcb xcb-damage 2>/dev/null; then
+    read -r -a flags <<< "$(pkg-config --cflags --libs xcb xcb-damage)"
+    flags+=(-DHAVE_XCB_DAMAGE)
+elif pkg-config --exists xcb 2>/dev/null; then
     read -r -a flags <<< "$(pkg-config --cflags --libs xcb)"
 fi
 "$cc" -O2 -std=c11 -Wall -Wextra -o "$tmp" "$here/panels.c" "${flags[@]}"

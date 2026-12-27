@@ -213,28 +213,33 @@ fi
 # (regedit) when such an extension is there, or CEP refused one at the last start, and it is off. A UXP plug-in that the
 # user's list of UXP plug-ins leaves out is entered in it. extensions.log in the log folder has a line for each one; a
 # signature is read again only after a file of the extension changed (PRNUX_EXT_CHECK=0 leaves the check out).
-PPV=
-if [ "${PRNUX_EXT_CHECK:-1}" = 1 ] && command -v python3 > /dev/null 2>&1; then
-    REGTMP=$(mktemp)
-    mkdir -p "$PRNUX_HOME/cache"
-    if PPV=$(python3 -I "$HERE/premiere_extensions.py" launch-check "$WINEPREFIX" "$PP_DIR" "$REGTMP" \
-            "$PRNUX_HOME/cache/extensions.json" 2>> "$EXT_LOG"); then
-        wine regedit /s "$REGTMP" >> "$EXT_LOG" 2>&1 || echo "CEP: regedit failed" >> "$EXT_LOG"
-    fi
-    rm -f "$REGTMP"
-fi
 
 # Premiere's menu bar is a Windows menu that Wine draws in the prefix's system colors, a white band over the dark
 # interface, and a window that Premiere leaves for Windows to fill shows the white window color (a strip under the
 # Program monitor): dark_menu.py gives both Premiere's dark grey, and the menus flat drop-downs. Windows' own dialogs
 # (Import, message boxes) get a dark face, on which their light labels show (PRNUX_DARK_MENU=0 leaves the colors as
 # they are). regedit runs only when user.reg has other values.
-if [ "${PRNUX_DARK_MENU:-1}" = 1 ] && command -v python3 > /dev/null 2>&1; then
-    REGTMP=$(mktemp)
-    if python3 -I "$HERE/dark_menu.py" "$WINEPREFIX/user.reg" "$REGTMP"; then
-        wine regedit /s "$REGTMP" > "$LOGD/menu.log" 2>&1 && echo "menu: dark menu and window colors, flat menus set" >> "$LOGD/menu.log"
+
+# Premiere's settings for Wine (premiere_settings.py says what each one is for). Its settings folders are named after the
+# major version: 26.0 for Premiere Pro 2026, 27.0 for 2027. The sound output gets 20 ms of latency with the winmm.dll and
+# winepulse.so of wine-speed/, which give buffers back as soon as they have played, and 30 ms with others.
+MME_MS=30
+if LC_ALL=C grep -qa 'due back by the audio clock' "$WINE_BIN_DIR/../lib/wine/x86_64-windows/winmm.dll" 2> /dev/null &&
+   LC_ALL=C grep -qa 'steady clock offset' "$WINE_BIN_DIR/../lib/wine/x86_64-unix/winepulse.so" 2> /dev/null; then
+    MME_MS=20
+fi
+prepared_types=
+if command -v python3 > /dev/null 2>&1; then
+    prepared_types=$(python3 -IB "$HERE/launch_prepare.py" "$LOGD" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}" \
+        "$MME_MS" 2>> "$LOGD/prepare.log") || prepared_types=
+    if [ -s "$LOGD/cep.reg" ]; then
+        wine regedit /s "$LOGD/cep.reg" >> "$EXT_LOG" 2>&1 || echo "CEP: regedit failed" >> "$EXT_LOG"
+        rm -f "$LOGD/cep.reg"
     fi
-    rm -f "$REGTMP"
+    if [ -s "$LOGD/menu.reg" ]; then
+        wine regedit /s "$LOGD/menu.reg" >> "$LOGD/menu.log" 2>&1 && echo "menu: dark menu and window colors, flat menus set" >> "$LOGD/menu.log"
+        rm -f "$LOGD/menu.reg"
+    fi
 fi
 
 # Sound: pick a server that answers before Wine opens its audio. Without one Premiere stops at a modal box.
@@ -248,20 +253,6 @@ if [ "${PRNUX_AUDIO_CHECK:-1}" = 1 ]; then
             notify_user "$MSG"
             ;;
     esac
-fi
-
-# Premiere's settings for Wine (premiere_settings.py says what each one is for). Its settings folders are named after the
-# major version: 26.0 for Premiere Pro 2026, 27.0 for 2027. The sound output gets 20 ms of latency with the winmm.dll and
-# winepulse.so of wine-speed/, which give buffers back as soon as they have played, and 30 ms with others.
-[ -n "$PPV" ] || PPV=$(prnux_pp_version "$PP_DIR")
-MME_MS=30
-if LC_ALL=C grep -qa 'due back by the audio clock' "$WINE_BIN_DIR/../lib/wine/x86_64-windows/winmm.dll" 2> /dev/null &&
-   LC_ALL=C grep -qa 'steady clock offset' "$WINE_BIN_DIR/../lib/wine/x86_64-unix/winepulse.so" 2> /dev/null; then
-    MME_MS=20
-fi
-if command -v python3 > /dev/null 2>&1; then
-    python3 "$HERE/premiere_settings.py" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}" "${PPV:+${PPV%%.*}.0}" "$MME_MS" \
-        > "$LOGD/settings.log" 2>&1 || true
 fi
 
 # A wrapper can opt in for a dedicated local projects directory. No disk crawl.
@@ -399,7 +390,8 @@ if [ "${PRNUX_IMPORT_CONVERT:-1}" = 0 ]; then
     echo "import: Premiere's Import lists the files that Premiere imports itself (PRNUX_IMPORT_CONVERT=0)" \
         > "$LOGD/import.log"
 elif command -v ffmpeg > /dev/null 2>&1 && command -v ffprobe > /dev/null 2>&1 &&
-        PRNUX_IMPORT_TYPES=$(python3 -I "$HERE/prepare_media.py" --types 2> /dev/null) && [ -n "$PRNUX_IMPORT_TYPES" ]; then
+        [ -n "$prepared_types" ]; then
+    PRNUX_IMPORT_TYPES=$prepared_types
     export PRNUX_IMPORT_CONVERT="$HERE/import_media.sh" PRNUX_IMPORT_TYPES
     echo "import: editing copies of ${PRNUX_IMPORT_TYPES//;/ } in ${PRNUX_MEDIA_OUTPUT:-$PRNUX_HOME/editing-copies}" \
         > "$LOGD/import.log"

@@ -240,6 +240,10 @@ def no_startup_report(path, create):
 def main():
     user_dir, version = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else ''
     mme = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3].isdigit() and int(sys.argv[3]) > 0 else MME_STOCK
+    apply(user_dir, version, mme)
+
+
+def apply(user_dir, version, mme):
     roaming = os.path.join(user_dir, 'AppData', 'Roaming', 'Adobe', 'Premiere Pro')
     major = version.split('.')[0]
     checked = major.isdigit() and int(major) >= 26  # the versions these settings were checked with

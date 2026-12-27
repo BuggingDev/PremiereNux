@@ -148,6 +148,26 @@ p.activeSequence.videoTracks=new Proxy({numTracks:1000},{
 });
 assert.match(pr.NuxLink.send(),/^1 clip/);
 
+// Distant cuts, reversed selection order, equal starts on different tracks.
+let reads = 0;
+const tail = clip(9999,10000,0,"tail"), early = clip(2,3,0,"early"), top = clip(2,3,0,"top");
+function largeTrack(chosen) {
+    return {clips:new Proxy({numItems:10000}, {get(t,k) {
+        if (k === "numItems") return t[k];
+        reads++;
+        return chosen[k] || {start:{seconds:Number(k)},isSelected:()=>false};
+    }})};
+}
+const large = [largeTrack({2:early,9999:tail}), largeTrack({2:top})];
+large.numTracks=2;
+p.activeSequence.videoTracks=large;
+p.activeSequence.getSelection=()=>[top,tail,early];
+assert.match(pr.NuxLink.send(),/^3 clip/);
+const sent=files.get(dirs[dirs.length-1]+"request.tsv").trim().split("\n").slice(1);
+assert.deepEqual(sent.map(s=>s.split("\t")[4]),["early","tail","top"]);
+assert.ok(reads < 80, reads);
+console.log("NuxLink: 20,000 cuts, "+reads+" track item reads");
+
 // Hundreds of completed jobs should cost one bin traversal, not one per job.
 let mediaReads=0;
 const jobCount=500;

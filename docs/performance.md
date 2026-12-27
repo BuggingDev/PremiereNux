@@ -133,6 +133,37 @@ During playback the interface thread was busy 97–98% of the time with the stoc
 version); the 95th percentile changes little. The screenshots of both runs, at the start and after the last step, are
 the same.
 
+### Launch and extensions
+
+The launcher reads Wine’s user registry once for menus and extensions. Extension
+checks, menu colours, version-specific settings and the Import filter share one
+Python process. An unchanged extension cache stays on disk without a rewrite.
+
+Local medians over 16 runs per version, alternating the order after warm-up,
+compared the new launcher with `1b85620`.
+
+| Operation | Before | After |
+| --- | ---: | ---: |
+| Launcher with a stand-in for Wine | 366 ms | 225 ms |
+| Fingerprint a generated extension with 10,000 files | 74.8 ms | 38.3 ms |
+
+The first test used a private copy of a Premiere 27.0.1 prefix. It excludes editor
+startup, audio probing and background helpers. The second timed just the directory
+walk and metadata digest.
+
+### Sending clips from NuxLink
+
+For sparse multi-clip selections, NuxLink searches long tracks by start time and
+checks selection on the matching cuts. It keeps Premiere’s track order for layers.
+Short tracks, dense selections and hosts without sequence selection use the
+original scan.
+
+In Premiere 27.0.1 build 7 under Wine on Xvfb, sending cuts 148 and 150 from a
+150-cut track took **26.5 ms** at the median, down from **60 ms**. The test
+alternated implementations for ten timed sends each after one warm-up each.
+All 22 requests were byte-identical. The timing ends when the Premiere panel
+publishes the request, before After Effects reads it.
+
 ### Popup checks on X11
 
 The C helper batches X11 ownership checks and reads pixels only from matching
@@ -144,6 +175,15 @@ In five Xvfb trials with a 550×79 black popup, median time from mapping to lowe
 fell from 1,757 ms with the Python helper to 398 ms with the C helper. Resident memory
 before the first popup was 20.9 MiB and 2.4 MiB respectively. This measures how long
 a leftover popup can intercept clicks.
+
+With `xcb-damage` available at build time and DAMAGE enabled on the X server,
+the C helper waits for a repaint before rereading a lit popup. The three-sample
+check for black windows still runs. Without DAMAGE the helper keeps polling.
+
+A three-second Xvfb test left a 640×400 black popup with one lit pixel away from
+the centre on screen. Counting GetImage requests in the helper gave 4 reads
+(2,048,008 bytes of pixel data), down from 34 (17,408,068 bytes). Both versions
+kept the popup visible.
 
 ### Forward scrubbing with NVDEC
 

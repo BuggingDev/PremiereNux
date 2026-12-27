@@ -411,17 +411,19 @@ def describe(problems):
 def fingerprint(folder):
     """A hash of the names, sizes and times of the files in a folder."""
     digest = hashlib.sha1()
-    top = os.path.realpath(folder)
-    for root, dirs, files in os.walk(top):
-        dirs.sort()
-        for name in sorted(files):
-            path = os.path.join(root, name)
-            try:
-                st = os.stat(path)
-            except OSError:
-                continue
-            line = "%s\0%d\0%d\n" % (os.path.relpath(path, top), st.st_size, st.st_mtime_ns)
-            digest.update(line.encode("utf-8", "surrogateescape"))
+    stack = [(os.path.realpath(folder), "")]
+    while stack:
+        root, prefix = stack.pop()
+        with os.scandir(root) as entries:
+            for entry in sorted(entries, key=lambda e: e.name):
+                name = prefix + entry.name
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((entry.path, name + "/"))
+                    continue
+                st = entry.stat()
+                # An installer can preserve size and mtime when replacing a file.
+                line = "%s\0%d\0%d\0%d\0%d\n" % (name, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
+                digest.update(line.encode("utf-8", "surrogateescape"))
     return digest.hexdigest()
 
 
@@ -431,7 +433,11 @@ def signature(folder, cache=None):
         return "unsigned", {}
     if cache is None:
         return check_signature(folder)
-    key, mark = str(folder), fingerprint(folder)
+    try:
+        key, mark = str(folder), fingerprint(folder)
+    except OSError:
+        # Never reuse a partial directory scan.
+        return check_signature(folder)
     hit = cache.get(key)
     if isinstance(hit, dict) and hit.get("fingerprint") == mark and hit.get("state") in ("signed", "changed"):
         return hit["state"], hit.get("problems") or {}
@@ -474,13 +480,14 @@ def debug_value(text, version):
     return m.group(1) if m else None
 
 
-def debug_mode(px):
+def debug_mode(px, text=None):
     """The CEP versions (CSXS.<n>) of this Premiere, and those of them with PlayerDebugMode "1" in user.reg."""
     versions = (px.csxs,) if px.csxs else CEP_VERSIONS
-    try:
-        text = (px.root / "user.reg").read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        text = ""
+    if text is None:
+        try:
+            text = (px.root / "user.reg").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
     return versions, [v for v in versions if debug_value(text, v) == "1"]
 
 
@@ -1161,11 +1168,11 @@ def install(px, package, backups):
 
 # What is installed
 
-def inventory(px, cache=None, kinds=KINDS):
+def inventory(px, cache=None, kinds=KINDS, mode=None):
     """Each extension and plug-in: {"kind", "id", "name", "version", "path", "state" (of a CEP signature), "fit" (why
     this Premiere leaves it out, or None), "loads", "note", "linked"}."""
     items = []
-    _versions, on = debug_mode(px)
+    _versions, on = mode or debug_mode(px)
     debug = ("it opens, PlayerDebugMode is on" if on
              else "CEP opens it only with PlayerDebugMode, which the launcher turns on at the next start")
     if "CEP" in kinds:
@@ -1274,7 +1281,8 @@ def remove(px, name, backups):
 
 def report(px, cache=None):
     """The inventory as text."""
-    items = inventory(px, cache)
+    versions, on = debug_mode(px)
+    items = inventory(px, cache, mode=(versions, on))
     titles = {"CEP": "Extension panels (CEP), in Window > Extensions", "UXP": "UXP plug-ins, in Window > UXP Plugins",
               "MediaCore": "MediaCore plug-ins (effects, importers, exporters)", "VST3": "VST3 audio plug-ins"}
     out = ["Premiere %s%s, prefix %s" % (dotted(px.version) if px.version else "(version not known)",
@@ -1289,16 +1297,16 @@ def report(px, cache=None):
             out.append("  %s %s%s" % ("ok" if i["loads"] else "--", label, " " + i["version"] if i["version"] else ""))
             out.append("     %s" % i["note"])
             out.append("     %s" % (px.shown(i["path"]) if i["path"] is not None else "?"))
-    versions, on = debug_mode(px)
     out += ["", "PlayerDebugMode (CSXS.%s): %s" % ("/".join(map(str, versions)), "on" if on else "off")]
     return "\n".join(out)
 
 
-def check(px, out_reg, cache=None):
+def check(px, out_reg, cache=None, registry=None):
     """Before a start (see the text of the module). Returns (lines for the log, whether OUT_REG was written)."""
     lines = sync_user_list(px)
     need, bundles = [], {}
-    for item in inventory(px, cache, ("CEP", "UXP")):
+    versions, on = debug_mode(px, registry)
+    for item in inventory(px, cache, ("CEP", "UXP"), (versions, on)):
         lines.append("%s %s%s: %s" % (item["kind"], item["id"], " " + item["version"] if item["version"] else "",
                                       item["note"] if item["loads"] or item["fit"] else "not loaded, " + item["note"]))
         if item["kind"] == "CEP" and item["fit"] is None:
@@ -1306,10 +1314,10 @@ def check(px, out_reg, cache=None):
                 need.append(item["id"])
             for ext in item["extensions"]:
                 bundles[ext] = item["id"]
-    versions, on = debug_mode(px)
     # CEP's log names the extensions of a bundle: those of an extension that is still there and not counted already
     refused = []
-    for ext in [] if on else cep_refused(px):
+    unchecked = set(bundles.values()).difference(need)
+    for ext in cep_refused(px) if unchecked and not on else ():
         if bundles.get(ext) and bundles[ext] not in need + refused:
             refused.append(bundles[ext])
             lines.append("CEP: %s was refused at the last start (Signature verification failed in CEP's log)" %
@@ -1341,6 +1349,17 @@ def save_cache(path, cache):
         pass
 
 
+def check_cached(px, out_reg, path, registry=None):
+    cache = load_cache(path) if path else None
+    before = cache.copy() if cache is not None else None
+    result = check(px, out_reg, cache, registry)
+    if cache is not None:
+        current = {k: v for k, v in cache.items() if os.path.isdir(k)}
+        if current != before or not Path(path).is_file():
+            save_cache(path, current)
+    return result
+
+
 def main(argv):
     if len(argv) == 3 and argv[1] == "version":
         print(".".join(map(str, premiere_version(argv[2]))))
@@ -1350,10 +1369,7 @@ def main(argv):
         return 0
     if len(argv) in (5, 6) and argv[1] in ("check", "launch-check"):
         px = Prefix(argv[2], argv[3])
-        cache = load_cache(argv[5]) if len(argv) == 6 else None
-        lines, wrote = check(px, argv[4], cache)
-        if cache is not None:
-            save_cache(argv[5], {k: v for k, v in cache.items() if os.path.isdir(k)})
+        lines, wrote = check_cached(px, argv[4], argv[5] if len(argv) == 6 else None)
         launch = argv[1] == "launch-check"
         print("\n".join(lines) if lines else "extensions: none apart from Premiere's own",
               file=sys.stderr if launch else sys.stdout)

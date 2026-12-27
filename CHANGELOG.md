@@ -7,6 +7,13 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- The launcher shares one Wine registry read across menu and extension checks.
+  Extension scans avoid rewriting an unchanged cache.
+- On X11 and Xwayland, the native helper can wait for repaint events on visible
+  popups. It falls back to polling when DAMAGE is unavailable.
+- NuxLink finds sparse selections on long tracks by start time. See the
+  [Premiere 27.0.1 measurements](docs/performance.md#sending-clips-from-nuxlink).
+
 - Premiere 26.5.2 now gets its Wine display and audio defaults even when the AMT
   file omits the product version. Installation, diagnostics and extension checks
   share the same version detection.

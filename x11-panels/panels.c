@@ -12,6 +12,9 @@
 #include <strings.h>
 #include <time.h>
 #include <xcb/xcb.h>
+#ifdef HAVE_XCB_DAMAGE
+#include <xcb/damage.h>
+#endif
 
 enum { SAMPLE_MS = 180, SETTLE_MS = 35, IDLE_MS = 2000, BATCH = 64 };
 static xcb_connection_t *conn;
@@ -95,9 +98,10 @@ static int black(xcb_window_t w, int x, int y, int width, int height)
     xcb_get_image_cookie_t cookie = xcb_get_image(conn, XCB_IMAGE_FORMAT_Z_PIXMAP, w,
                                                   x, y, width, height, UINT32_MAX);
     xcb_get_image_reply_t *image = xcb_get_image_reply(conn, cookie, NULL);
-    int ok = 0;
+    int ok = -1;
     if (!image || (image->depth != 24 && image->depth != 32) ||
         xcb_get_image_data_length(image) != width * height * 4) goto out;
+    ok = 0;
     const uint8_t *p = xcb_get_image_data(image);
     for (int j = 0; j < height; j++) {
         for (int i = 0; i < width; i++, p += 4) {
@@ -150,6 +154,66 @@ static struct sample pending[BATCH];
 static int count;
 static xcb_window_t last_focus;
 
+#ifdef HAVE_XCB_DAMAGE
+// Only a confirmed lit pixel lets a popup sleep. A failed subscription,
+// failed read, or a black sample keeps the ordinary sampling interval.
+struct watch {
+    xcb_window_t window;
+    xcb_damage_damage_t damage;
+    int seen, lit;
+};
+static struct watch watches[BATCH];
+static int damage_event;
+
+static void init_damage(void)
+{
+    const xcb_query_extension_reply_t *ext = xcb_get_extension_data(conn, &xcb_damage_id);
+    if (!ext || !ext->present) return;
+    xcb_damage_query_version_reply_t *v = xcb_damage_query_version_reply(conn,
+        xcb_damage_query_version(conn, 1, 1), NULL);
+    if (v && v->major_version >= 1) damage_event = ext->first_event + XCB_DAMAGE_NOTIFY;
+    free(v);
+}
+
+static struct watch *watch_popup(xcb_window_t w)
+{
+    if (!damage_event) return NULL;
+    struct watch *slot = NULL;
+    for (int i = 0; i < BATCH; i++) {
+        struct watch *watch = &watches[i];
+        if (watch->window == w) {
+            watch->seen = 1;
+            return watch;
+        }
+        if (!watch->window && !slot) slot = watch;
+    }
+    if (!slot) return NULL;
+    xcb_damage_damage_t id = xcb_generate_id(conn);
+    xcb_generic_error_t *error = xcb_request_check(conn,
+        xcb_damage_create_checked(conn, id, w, XCB_DAMAGE_REPORT_LEVEL_NON_EMPTY));
+    if (error) {
+        free(error);
+        return NULL;
+    }
+    *slot = (struct watch){w, id, 1, 0};
+    return slot;
+}
+
+static void retire_watches(void)
+{
+    for (int i = 0; i < BATCH; i++) {
+        struct watch *watch = &watches[i];
+        if (!watch->window) continue;
+        if (!watch->seen) {
+            xcb_damage_destroy(conn, watch->damage);
+            watch->window = XCB_NONE;
+        }
+        watch->seen = 0;
+    }
+    xcb_flush(conn);
+}
+#endif
+
 static int inspect(void)
 {
     xcb_window_t focus = focused(), frame;
@@ -194,8 +258,22 @@ static int inspect(void)
                 !((width <= 650 && height <= 420) ||
                   (width <= 2400 && height <= 200 && width >= 4 * height))) continue;
             // A visible notification can turn black without a map event.
+#ifdef HAVE_XCB_DAMAGE
+            struct watch *watch = watch_popup(w);
+            if (watch && watch->lit) continue;
+            // Rearm before reading so even a repaint during GetImage wakes us.
+            if (watch) xcb_damage_subtract(conn, watch->damage, XCB_NONE, XCB_NONE);
+#endif
+            int dark = black(w, width / 2, height / 2, 1, 1);
+            if (dark == 1) dark = black(w, 0, 0, width, height);
+#ifdef HAVE_XCB_DAMAGE
+            if (watch && dark == 0) {
+                watch->lit = 1;
+                continue;
+            }
+#endif
             delay = SAMPLE_MS;
-            if (!black(w, width / 2, height / 2, 1, 1) || !black(w, 0, 0, width, height)) continue;
+            if (dark != 1) continue;
             struct sample s = {w, width, height, title, 1, now_ms()};
             for (int j = 0; j < count; j++) {
                 struct sample old = pending[j];
@@ -252,22 +330,48 @@ int main(int argc, char **argv)
     uint32_t mask = XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY;
     xcb_change_window_attributes(conn, root, XCB_CW_EVENT_MASK, &mask);
     struct pollfd fd = {xcb_get_file_descriptor(conn), POLLIN, 0};
+#ifdef HAVE_XCB_DAMAGE
+    init_damage();
+#endif
     int64_t due = 0;
     while (!xcb_connection_has_error(conn) && (kill(pid, 0) == 0 || errno == EPERM)) {
         if (now_ms() >= due) {
             int delay = inspect();
+#ifdef HAVE_XCB_DAMAGE
+            retire_watches();
+#endif
             due = now_ms() + delay;
         }
         xcb_generic_event_t *event;
         int batch;
         for (batch = 0; batch < 512 && (event = xcb_poll_for_event(conn)); batch++) {
             int type = event->response_type & 127;
+#ifdef HAVE_XCB_DAMAGE
+            if (damage_event && type == damage_event) {
+                xcb_damage_notify_event_t *note = (xcb_damage_notify_event_t *)event;
+                for (int i = 0; i < BATCH; i++) {
+                    struct watch *watch = &watches[i];
+                    if (watch->window != note->drawable || watch->damage != note->damage) continue;
+                    watch->lit = 0;
+                    int64_t wake = now_ms() + SAMPLE_MS;
+                    if (wake < due) due = wake;
+                    break;
+                }
+            }
+#endif
             if (type == XCB_UNMAP_NOTIFY || type == XCB_DESTROY_NOTIFY || type == XCB_MAP_NOTIFY ||
                 type == XCB_REPARENT_NOTIFY || type == XCB_CONFIGURE_NOTIFY) {
                 // The affected window follows the event window in all five events.
                 xcb_window_t w = ((xcb_map_notify_event_t *)event)->window;
                 for (int j = 0; j < count; j++)
                     if (pending[j].id == w) pending[j].id = XCB_NONE;
+#ifdef HAVE_XCB_DAMAGE
+                for (int i = 0; i < BATCH; i++) {
+                    if (watches[i].window != w) continue;
+                    watches[i].lit = 0;
+                    if (type == XCB_DESTROY_NOTIFY) watches[i].window = XCB_NONE;
+                }
+#endif
                 int64_t wake = now_ms() + SETTLE_MS;
                 if (wake < due) due = wake;
             }

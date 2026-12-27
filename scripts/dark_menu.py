@@ -43,8 +43,15 @@ FLAT_BYTE, FLAT_BIT = 2, 0x02
 
 def section(text, name):
     """The value lines of a key of user.reg (its name as user.reg writes it, with doubled backslashes)."""
-    m = re.search(r"^\[" + re.escape(name) + r"\][^\n]*\n(.*?)(?:\n\n|\Z)", text, re.M | re.S)
-    return m.group(1) if m else ""
+    header = "[" + name + "]"
+    start = 0 if text.startswith(header) else text.find("\n" + header)
+    if start < 0:
+        return ""
+    start = text.find("\n", start + len(header))
+    if start < 0:
+        return ""
+    end = text.find("\n\n", start + 1)
+    return text[start + 1:end if end >= 0 else None]
 
 
 def value(lines, name):
@@ -69,6 +76,15 @@ def main():
             text = f.read()
     except OSError:
         text = ""
+    update = changes(text)
+    if update is None:
+        return 1
+    with open(sys.argv[2], "w", encoding="utf-8", newline="\r\n") as f:
+        f.write(update)
+    return 0
+
+
+def changes(text):
     colors = section(text, "Control Panel\\\\Colors")
     desktop = section(text, "Control Panel\\\\Desktop")
 
@@ -85,15 +101,13 @@ def main():
     want = dict(COLORS, ButtonText=BUTTON_TEXT[themed(text)])
     same = flat and all(value(colors, k) == '"%s"' % v for k, v in want.items())
     if same:
-        return 1
+        return None
     mask[FLAT_BYTE] |= FLAT_BIT
     out = ["Windows Registry Editor Version 5.00", "", "[HKEY_CURRENT_USER\\Control Panel\\Colors]"]
     out += ['"%s"="%s"' % kv for kv in want.items()]
     out += ["", "[HKEY_CURRENT_USER\\Control Panel\\Desktop]",
             '"UserPreferencesMask"=hex:' + ",".join("%02x" % b for b in mask), ""]
-    with open(sys.argv[2], "w", encoding="utf-8", newline="\r\n") as f:
-        f.write("\n".join(out))
-    return 0
+    return "\n".join(out)
 
 
 if __name__ == "__main__":

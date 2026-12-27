@@ -45,6 +45,36 @@ var NuxLink = (function () {
             throw Error("Unsupported or missing sequence dimensions or frame rate.");
         return {width:width, height:height, fps:fps};
     }
+    // Track clips are chronological. For sparse selections, find the first
+    // possible clip at each selected time without asking every cut for its state.
+    function candidates(track, size, chosen) {
+        if (size < 64 || !chosen.length || chosen.length * 16 >= size) return null;
+        var times = [], hits = [], i, start, lo = 0, hi, mid, at;
+        try {
+            for (i = 0; i < chosen.length; i++) {
+                start = seconds(chosen[i].start);
+                if (!isFinite(start)) return null;
+                times.push(start);
+            }
+            times.sort(function (a, b) { return a - b; });
+            for (i = 0; i < times.length && lo < size; i++) {
+                if (i && times[i] === times[i - 1]) continue;
+                hi = size;
+                while (lo < hi) {
+                    mid = Math.floor((lo + hi) / 2);
+                    at = seconds(track[mid].start);
+                    if (!isFinite(at)) return null;
+                    if (at < times[i]) lo = mid + 1;
+                    else hi = mid;
+                }
+                while (lo < size && seconds(track[lo].start) === times[i]) hits.push(track[lo++]);
+            }
+        } catch (e) {
+            // Older hosts can expose timing only on some track items.
+            return null;
+        }
+        return hits;
+    }
     function selection(seq) {
         var picked = seq.getSelection ? seq.getSelection() : null;
         var chosen = [], byId = {}, ordered = [], i, c;
@@ -72,6 +102,11 @@ var NuxLink = (function () {
         var tracks = seq.videoTracks, count = tracks.numTracks, playhead = null;
         for (var t = 0; t < count; t++) {
             var track = tracks[t].clips, size = track.numItems;
+            var hits = picked && candidates(track, size, chosen);
+            if (hits) {
+                track = hits;
+                size = hits.length;
+            }
             for (i = 0; i < size; i++) {
                 c = track[i];
                 if (c.isSelected) {
