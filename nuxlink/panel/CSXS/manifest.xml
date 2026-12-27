@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="org.buggingdev.nuxlink" ExtensionBundleVersion="1.0.0" ExtensionBundleName="NuxLink">
-  <ExtensionList><Extension Id="org.buggingdev.nuxlink.panel" Version="1.0.0"/></ExtensionList>
+<ExtensionManifest Version="4.0" ExtensionBundleId="org.buggingdev.nuxlink" ExtensionBundleVersion="1.1.0" ExtensionBundleName="NuxLink">
+  <ExtensionList><Extension Id="org.buggingdev.nuxlink.panel" Version="1.1.0"/></ExtensionList>
   <ExecutionEnvironment>
-    <HostList><Host Name="PPRO" Version="[24.0,99.9]"/></HostList>
+    <HostList><Host Name="PPRO" Version="7.0"/></HostList>
     <LocaleList><Locale Code="All"/></LocaleList>
-    <RequiredRuntimeList><RequiredRuntime Name="CSXS" Version="11.0"/></RequiredRuntimeList>
+    <RequiredRuntimeList><RequiredRuntime Name="CSXS" Version="4.0"/></RequiredRuntimeList>
   </ExecutionEnvironment>
   <DispatchInfoList>
     <Extension Id="org.buggingdev.nuxlink.panel">

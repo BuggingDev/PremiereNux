@@ -28,42 +28,101 @@ var NuxLink = (function () {
             throw Error("Unmapped drive or unsupported source. Run pairing again. " + path);
         return "Z:" + map[match[1].toUpperCase()] + "/" + match[2];
     }
+    function seconds(time) {
+        if (!time) throw Error("Missing timeline timing.");
+        return time.seconds !== undefined ? Number(time.seconds) : Number(time.ticks) / 254016000000;
+    }
+    function format(seq) {
+        var width = Number(seq.frameSizeHorizontal), height = Number(seq.frameSizeVertical);
+        var fps = 254016000000 / Number(seq.timebase);
+        if ((!width || !height || !isFinite(fps) || !fps) && seq.getSettings) {
+            var settings = seq.getSettings();
+            width = width || Number(settings.videoFrameWidth);
+            height = height || Number(settings.videoFrameHeight);
+            if (!isFinite(fps) || !fps) fps = 1 / seconds(settings.videoFrameRate);
+        }
+        if (!(width >= 4 && width <= 30000 && height >= 4 && height <= 30000 && fps >= 1 && fps <= 99))
+            throw Error("Unsupported or missing sequence dimensions or frame rate.");
+        return {width:width, height:height, fps:fps};
+    }
+    function selection(seq) {
+        var picked = seq.getSelection ? seq.getSelection() : null;
+        var chosen = [], byId = {}, ordered = [], i, c;
+        if (picked) {
+            for (i = 0; i < picked.length; i++) {
+                c = picked[i];
+                if (!c.mediaType) {
+                    // Track membership identifies video in older host objects.
+                    picked = null;
+                    break;
+                }
+                if (c.mediaType === "Video" && !c.disabled) chosen.push(c);
+            }
+            // A single video selection needs no scan across thousands of unrelated cuts.
+            if (picked && chosen.length <= 1) return chosen;
+            if (picked && !chosen[0].isSelected) {
+                for (i = 0; i < chosen.length; i++) {
+                    var node = chosen[i].nodeId;
+                    if (node !== undefined) byId["#" + node] = true;
+                }
+            }
+        }
+        // Earlier hosts expose selection only on individual track items.
+        // Iterate bottom to top so AE can prepend each successive layer.
+        var tracks = seq.videoTracks, count = tracks.numTracks, playhead = null;
+        for (var t = 0; t < count; t++) {
+            var track = tracks[t].clips, size = track.numItems;
+            for (i = 0; i < size; i++) {
+                c = track[i];
+                if (c.isSelected) {
+                    if (!c.isSelected()) continue;
+                } else if (picked) {
+                    if (c.nodeId === undefined || !byId["#" + c.nodeId]) continue;
+                } else {
+                    // Never silently send the entire sequence on a host without selection APIs.
+                    if (playhead === null) {
+                        if (!seq.getPlayerPosition || typeof confirm === "undefined" ||
+                            !confirm("This Premiere cannot read selections. Send all enabled video clips under the playhead instead?"))
+                            throw Error("Selection unavailable. No clips sent.");
+                        playhead = seconds(seq.getPlayerPosition());
+                    }
+                    if (!(seconds(c.start) <= playhead && playhead < seconds(c.end))) continue;
+                }
+                if (c.disabled) continue;
+                ordered.push(c);
+                if (picked && ordered.length === chosen.length) return ordered;
+            }
+        }
+        if (picked) throw Error("Selection changed. Select the clips again.");
+        return ordered;
+    }
     function send() {
         var owner = project(), seq = app.project.activeSequence;
         if (!seq) throw Error("Open a sequence first.");
-        var map = drives(), clips = [], start = Infinity, end = 0;
-        // Iterate bottom to top so AE can prepend each successive layer.
-        var selected = seq.getSelection(), single = null, count = 0;
-        for (var n = 0; n < selected.length; n++) {
-            if (selected[n].mediaType === "Video" && !selected[n].disabled) {
-                single = selected[n];
-                count++;
-            }
+        var selected = selection(seq);
+        if (!selected.length) throw Error("Select video clips in the timeline.");
+        var spec = format(seq), map = drives(), clips = [], start = Infinity, end = 0;
+        for (var i = 0; i < selected.length; i++) {
+            var c = selected[i], item = c.projectItem;
+            var a = seconds(c.start), b = seconds(c.end), trim = seconds(c.inPoint);
+            if (!(a >= 0 && b > a && isFinite(b) && trim >= 0 && isFinite(trim)))
+                throw Error("Invalid timing for " + c.name);
+            var speed = c.getSpeed ? Number(c.getSpeed()) : null;
+            var normal = speed === null ?
+                c.outPoint && Math.abs(seconds(c.outPoint) - trim - (b - a)) < 0.5 / spec.fps :
+                Math.abs(speed - 1) <= 0.00001;
+            if (!item || !item.getMediaPath || (item.isSequence && item.isSequence()) ||
+                (item.isOffline && item.isOffline()) || (c.isAdjustmentLayer && c.isAdjustmentLayer()) ||
+                (c.isSpeedReversed && c.isSpeedReversed()) || !normal)
+                throw Error("Select online, normal-speed video files only. Check " + c.name);
+            var path = source(item.getMediaPath(), map);
+            clips.push([encodeURIComponent(path), a, b, trim, encodeURIComponent(c.name)]);
+            start = Math.min(start, a);
+            end = Math.max(end, b);
         }
-        if (!count) throw Error("Select video clips in the timeline.");
-        // A single video selection needs no scan across thousands of unrelated cuts.
-        var tracks = seq.videoTracks, trackCount = count === 1 ? 1 : tracks.numTracks;
-        for (var t = 0; t < trackCount && clips.length < count; t++) {
-            var track = count === 1 ? null : tracks[t].clips;
-            var size = track ? track.numItems : 1;
-            for (var i = 0; i < size && clips.length < count; i++) {
-                var c = track ? track[i] : single;
-                if (track && (!c.isSelected() || c.disabled)) continue;
-                if (!c.projectItem || c.projectItem.isSequence() || c.projectItem.isOffline() ||
-                    c.isAdjustmentLayer() || c.isSpeedReversed() || Math.abs(c.getSpeed() - 1) > 0.00001)
-                    throw Error("Select online, normal-speed video files only. Check " + c.name);
-                var path = source(c.projectItem.getMediaPath(), map);
-                var a = c.start.seconds, b = c.end.seconds;
-                if (!(b > a)) throw Error("Invalid clip duration.");
-                clips.push([encodeURIComponent(path), a, b, c.inPoint.seconds, encodeURIComponent(c.name)]);
-                start = Math.min(start, a);
-                end = Math.max(end, b);
-            }
-        }
-        if (clips.length !== count) throw Error("Selection changed. Select the clips again.");
         var id = "NL" + new Date().getTime() + "-" + Math.floor(Math.random() * 1000000);
-        var lines = [["NUX1", owner, encodeURIComponent(seq.name), seq.frameSizeHorizontal,
-                      seq.frameSizeVertical, 254016000000 / Number(seq.timebase), start, end].join("\t")];
+        var lines = [["NUX1", owner, encodeURIComponent(seq.name), spec.width,
+                      spec.height, spec.fps, start, end].join("\t")];
         for (var j = 0; j < clips.length; j++) lines.push(clips[j].join("\t"));
         var folder = new Folder(root + id);
         if (folder.exists || !folder.create()) throw Error("Cannot create NuxLink job.");
@@ -77,8 +136,9 @@ var NuxLink = (function () {
     // ProjectItem access crosses into Premiere. Read the bin once per sync.
     function indexBin(state) {
         var items = app.project.rootItem.children, i, size = items.numItems;
+        var binType = typeof ProjectItemType === "undefined" ? 2 : ProjectItemType.BIN;
         for (i = 0; i < size; i++) {
-            if (items[i].type === ProjectItemType.BIN && items[i].name === "NuxLink") {
+            if (items[i].type === binType && items[i].name === "NuxLink") {
                 state.bin = items[i];
                 break;
             }
@@ -89,10 +149,15 @@ var NuxLink = (function () {
         size = items.numItems;
         for (i = 0; i < size; i++) {
             var item = items[i];
-            if (item.type === ProjectItemType.BIN) continue;
+            if (item.type === binType) continue;
             var path = String(item.getMediaPath()).replace(/\\/g, "/");
             var match = /^C:\/NuxLink\/(NL\d{13}-\d+)\/v\d{13}\.(avi|mp4)$/i.exec(path);
-            if (match) state.links[match[1].toUpperCase()] = {item:item, path:path.toLowerCase()};
+            if (match) {
+                var id = match[1].toUpperCase(), previous = state.links[id];
+                // A legacy host may have imported each version as a separate item.
+                if (!previous || previous.path < path.toLowerCase())
+                    state.links[id] = {item:item, path:path.toLowerCase()};
+            }
         }
     }
     function syncJob(id, owner, state) {
@@ -114,9 +179,10 @@ var NuxLink = (function () {
         if (!state.bin) indexBin(state);
         var title = decodeURIComponent(header[2]) + " \u00b7 " + id;
         var linked = state.links[id], bin = state.bin;
-        if (linked) {
-            if (linked.path === file.fsName.replace(/\\/g, "/").toLowerCase()) return "";
-            if (!linked.item.canChangeMediaPath()) throw Error("Cannot refresh " + title);
+        if (linked && linked.path === file.fsName.replace(/\\/g, "/").toLowerCase()) return "";
+        if (linked && linked.item.changeMediaPath) {
+            if (linked.item.canChangeMediaPath && !linked.item.canChangeMediaPath())
+                throw Error("Cannot refresh " + title);
             // Premiere 27 can relink successfully without returning numeric zero.
             linked.item.changeMediaPath(file.fsName, false);
             if (String(linked.item.getMediaPath()).replace(/\\/g, "/").toLowerCase() !==
@@ -124,11 +190,11 @@ var NuxLink = (function () {
             return "Updated " + title;
         }
         var before = bin.children.numItems;
-        if (!app.project.importFiles([file.fsName], true, bin, false)) throw Error("Import failed for " + title);
-        if (bin.children.numItems === before + 1) {
-            var imported = bin.children[before];
-            if (imported.getMediaPath() === file.fsName) imported.name = title;
-        }
+        var ok = app.project.importFiles([file.fsName], true, bin, false);
+        var imported = bin.children.numItems === before + 1 ? bin.children[before] : null;
+        if (imported && imported.getMediaPath() === file.fsName) imported.name = title;
+        else if (!ok) throw Error("Import failed for " + title);
+        if (linked) return "Imported a new version of " + title + ". Replace the previous timeline clip manually.";
         return "Imported " + title + " at " + Number(header[6]).toFixed(3) + " s into the NuxLink bin.";
     }
     function sync() {

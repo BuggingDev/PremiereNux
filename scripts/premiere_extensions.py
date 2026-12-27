@@ -90,19 +90,24 @@ class Prefix:
         self.drive = self.root / "drive_c"
         self.user = user_dir(self.drive)
         self.pp_dir = Path(pp_dir) if pp_dir else premiere_dir(self.drive)
+        self.version = premiere_version(self.pp_dir)
+        self.csxs = cep_version(self.pp_dir)
+        # Some CC releases lack PlugPlug version metadata. Only infer runtimes
+        # where the major release identifies the legacy CEP generation.
+        if not self.csxs and self.version:
+            self.csxs = {7: 4, 8: 5, 9: 6, 10: 6, 11: 6, 12: 8}.get(self.version[0])
+        cep = "CEPServiceManager4" if self.csxs == 4 else "CEP"
         common = self.drive / "Program Files" / "Common Files"
         roaming = self.user / "AppData" / "Roaming" / "Adobe"
         # in the order in which CEP reads them; the first is where Adobe's installers put an extension
-        self.cep_dirs = [self.drive / "Program Files (x86)" / "Common Files" / "Adobe" / "CEP" / "extensions",
-                         common / "Adobe" / "CEP" / "extensions", roaming / "CEP" / "extensions"]
+        self.cep_dirs = [self.drive / "Program Files (x86)" / "Common Files" / "Adobe" / cep / "extensions",
+                         common / "Adobe" / cep / "extensions", roaming / cep / "extensions"]
         self.uxp = [Scope("all users", common / "Adobe" / "UXP", "$systemPlugins"),
                     Scope("user", roaming / "UXP", "$localPlugins",
                           [common / "Adobe" / "UXP" / "Plugins" / self.user.name / "External"])]
         self.vst3 = common / "VST3"
         self.media_core = self.drive / "Program Files" / "Adobe" / "Common" / "Plug-ins" / "7.0" / "MediaCore"
         self.temp = self.user / "AppData" / "Local" / "Temp"
-        self.version = premiere_version(self.pp_dir)
-        self.csxs = cep_version(self.pp_dir)
 
     def shown(self, path):
         """A path for messages: C:\\... for one in drive_c, else as it is."""

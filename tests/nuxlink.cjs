@@ -107,6 +107,20 @@ if(fs.existsSync(aePath)){
     controls[4].onClick();
     assert.match(controls.at(-1).text,/Ready in Premiere/);
     console.log("NuxFX companion: layer order, trims, timing, reuse and render passed");
+    // An older ScriptUI palette lacks optional viewer and import methods.
+    {
+        delete ae.Panel;
+        delete ae.ImportAsType;
+        delete CompItem.prototype.openInViewer;
+        delete ae.ImportOptions.prototype.canImportAs;
+        controls.length=layers.length=comps.length=aeProject.numItems=0;
+        vm.runInNewContext(fs.readFileSync(aePath,"latin1"),ae);
+        controls[2].onClick();
+        assert.equal(layers.length,2,controls.at(-1).text);
+        controls[2].onClick();
+        assert.equal(comps.length,1);
+        assert.match(controls.at(-1).text,/Project panel/);
+    }
 } else {
     files.set(folder+name,"render");
     files.set(folder+name+".done","6");
@@ -149,3 +163,53 @@ for(let n=0;n<jobCount;n++){
 assert.equal(pr.NuxLink.sync(),"idle");
 assert.equal(mediaReads,jobCount);
 console.log("NuxLink: 500 linked renders, 500 media path reads");
+
+// Legacy host: per-item selection, tick-only times, no speed or relink APIs.
+const ticks = seconds => ({ticks:String(254016000000 * seconds)});
+const legacy = (start,end,name) => ({
+    name, start:ticks(start), end:ticks(end), inPoint:ticks(3), outPoint:ticks(3+end-start),
+    isSelected:()=>true, projectItem:{getMediaPath:()=>"E:\\✳ İlk çekim.mp4"}
+});
+const low=legacy(10,15,"low"), high=legacy(12,17,"high"), muted=legacy(11,12,"muted");
+muted.disabled=true;
+const oldTracks=[{clips:collection([low,muted])},{clips:collection([high])}];
+oldTracks.numTracks=2;
+const old=p.activeSequence={name:"CC",videoTracks:oldTracks,
+    getSettings:()=>({videoFrameWidth:1280,videoFrameHeight:720,videoFrameRate:ticks(1/25)})};
+assert.match(pr.NuxLink.send(),/^2 clip/);
+const oldRows=files.get(dirs.at(-1)+"request.tsv").split("\n").map(line=>line.split("\t"));
+assert.deepEqual(oldRows[0].slice(3),["1280","720","25","10","17"]);
+assert.deepEqual(oldRows.slice(1).map(row=>row.slice(1)),[["10","15","3","low"],["12","17","3","high"]]);
+low.outPoint=ticks(10);
+assert.match(pr.NuxLink.send(),/normal-speed/);
+low.outPoint=ticks(8);
+delete low.isSelected;
+delete high.isSelected;
+old.getPlayerPosition=()=>ticks(15);
+const before=dirs.length;
+pr.confirm=()=>false;
+assert.match(pr.NuxLink.send(),/No clips sent/);
+assert.equal(dirs.length,before);
+pr.confirm=()=>true;
+assert.match(pr.NuxLink.send(),/^1 clip/);
+assert.match(files.get(dirs.at(-1)+"request.tsv"),/\thigh$/);
+low.nodeId="low"; high.nodeId="high";
+low.mediaType=high.mediaType="Video";
+old.getSelection=()=>[high,low];
+assert.match(pr.NuxLink.send(),/^2 clip/);
+assert.match(files.get(dirs.at(-1)+"request.tsv"),/\tlow\n.*\thigh$/);
+old.getSelection=()=>[];
+assert.match(pr.NuxLink.send(),/Select video/);
+
+const oldPath=dirs.at(-1)+"v1700000000000.avi";
+bin.children.push({getMediaPath:()=>oldPath});
+const replacement=dirs.at(-1)+"v1700000000001.avi";
+files.set(replacement,"video");
+files.set(replacement+".done","5");
+const savedImport=p.importFiles;
+p.importFiles=(...args)=>{ savedImport(...args); }; // successful legacy void return
+assert.match(pr.NuxLink.sync(),/manually/);
+const afterImport=bin.children.length;
+assert.equal(pr.NuxLink.sync(),"idle");
+assert.equal(bin.children.length,afterImport);
+console.log("Legacy selection, playhead consent, timing, layer order and manual replacement passed");

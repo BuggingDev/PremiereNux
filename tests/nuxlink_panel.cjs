@@ -40,3 +40,22 @@ assert.equal(command,"NuxLink.send()");
 done("Sent");
 assert.equal(nodes.send.disabled,false);
 assert.equal(nodes.status.textContent,"Sent");
+
+// Older Chromium uses prefixed visibility events and can lack the CEP file API.
+delete document.hidden;
+document.webkitHidden=false;
+delete window.cep;
+nodes.auto.checked=false;
+let delay;
+document.addEventListener=(type,fn)=>{assert.equal(type,"webkitvisibilitychange");changed=fn;};
+vm.runInNewContext(fs.readFileSync('nuxlink/panel/panel.js','utf8'),{
+    window,document,navigator:{language:'en'},setTimeout(fn,ms){timer=fn;delay=ms;return 1;},clearTimeout(){timer=null;}
+});
+nodes.auto.checked=true;nodes.auto.onchange();done("idle");
+assert.equal(delay,30000);
+document.webkitHidden=true;changed();
+assert.equal(timer,null);
+nodes.sync.onclick();
+assert.equal(command,"NuxLink.sync()");
+done("idle");
+assert.equal(timer,null);

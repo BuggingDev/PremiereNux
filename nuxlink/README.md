@@ -7,6 +7,25 @@ It does not implement Adobe's live Dynamic Link protocol.
 
 For clips using the .influx suffix, [install Influx in both editors](../INFLUX.md).
 
+## Compatibility
+
+The panel targets **Premiere Pro CC 7.0 and later** with CEP 4 or newer. The
+[CEP manifest](panel/CSXS/manifest.xml) specifies a minimum version with
+[no upper limit](https://github.com/Adobe-CEP/CEP-Resources/blob/master/CEP_7.x/ExtensionManifest_v_7_0.xsd).
+Future hosts still need CEP and ExtendScript. See Adobe’s
+[host and CEP versions](https://github.com/Adobe-CEP/CEP-Resources/blob/master/CEP_8.x/Documentation/CEP%208.0%20HTML%20Extension%20Cookbook.md).
+
+Premiere 7.x through 23.x are experimental targets. The panel can only run
+once the editor itself starts. PremiereNux and NuxFX have separate Wine requirements.
+The editors can use different release years.
+
+- If Premiere lacks sequence selection, the panel checks individual clips. If neither
+  API exists, it asks before sending enabled video clips under the playhead.
+- On older hosts, use normal-speed, forward clips. Without speed metadata the panel
+  compares source and timeline durations. That check cannot detect every reversed clip.
+- If Premiere lacks media relinking, a new render appears as a separate bin item.
+  Replace the timeline clip manually. Repeated syncs skip the same version.
+
 ## Pair the editors
 
 Keep current checkouts of [NuxFX](https://github.com/BuggingDev/NuxFX) and PremiereNux
@@ -20,6 +39,8 @@ the PremiereNux checkout.
 
 Use `--premiere-repo "/path/to/PremiereNux"` for a different layout. To install the
 panels alone, omit `--plugins both`. See [plug-in sharing and removal](https://github.com/BuggingDev/NuxFX/tree/main/nuxlink).
+For Premiere CC 7.x, pairing also checks the legacy CEPServiceManager4 folder.
+Add `--cep4` to the pairing command for a custom 7.x installation.
 Keep both checkouts in place. The panels link directly to these files and pick up updates
 on restart. Pair only trusted checkouts. The Premiere panel uses PremiereNux's existing
 unsigned CEP extension support.
@@ -57,6 +78,10 @@ older After Effects panel. Update both checkouts together.
 | --- | --- | --- |
 | 26.5.2 and 27.0.1 | Premiere side · 1080p60 | Sent one selected clip, imported a local MP4 and relinked the same bin item to a second MP4. The next sync returned idle. |
 | 27.0.1 with After Effects 27.0.1 | Full round trip · 640×360 | Sent a two-second clip with a Turkish filename, imported the lossless AVI and automatically updated the same item. All three renders decoded to the same 60 frames. |
+
+The updated panel also opened from the Extensions menu in Premiere 27.0.1 under
+Wine. Its Send button produced a request for a selected clip. Tests for older CEP
+engines and missing host APIs use simulated objects.
 
 The MP4 test used local files in place of After Effects renders. We haven’t verified
 a full round trip with Premiere 26.5.2 or the H.264 output template in After Effects.
