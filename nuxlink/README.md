@@ -51,13 +51,15 @@ the NuxLink bin once. If CEP cannot read the notification, the panel falls back 
 every 30 seconds. Use **Import finished renders** after changing projects or when using an
 older After Effects panel. Update both checkouts together.
 
-On Premiere 26.5.2 and 27.0.1 under Wine, a 1080p60 timeline selection produced a
-one-clip request. Two local test files exercised import and relink in the NuxLink bin.
-A subsequent sync returned idle. This test covered the Premiere side of the exchange.
+## Tested workflows
 
-A Wine smoke test with Premiere and After Effects 27.0.1 sent a two-second 640×360 clip
-with a Turkish filename, imported the lossless AVI, then updated the same item automatically.
-All three renders decoded to the same 60 frames. This test covered the AVI workflow only.
+| Premiere Pro under Wine | Workflow | Result |
+| --- | --- | --- |
+| 26.5.2 and 27.0.1 | Premiere side · 1080p60 | Sent one selected clip, imported a local MP4 and relinked the same bin item to a second MP4. The next sync returned idle. |
+| 27.0.1 with After Effects 27.0.1 | Full round trip · 640×360 | Sent a two-second clip with a Turkish filename, imported the lossless AVI and automatically updated the same item. All three renders decoded to the same 60 frames. |
+
+The MP4 test used local files in place of After Effects renders. We haven’t verified
+a full round trip with Premiere 26.5.2 or the H.264 output template in After Effects.
 
 ## Scope and recovery
 
@@ -72,5 +74,7 @@ All three renders decoded to the same 60 frames. This test covered the AVI workf
   updating the project item. A failed or cancelled render keeps the previous link.
   Lossless files can be large. Keep referenced versions under `~/.local/share/nuxlink/jobs`.
   To roll back, manually relink the item to an earlier version with automatic sync off.
-- For the headless contract test, run `bash tests/nuxlink.sh`. The test exercises both host
-  scripts with mock Adobe objects when the NuxFX checkout is adjacent. It does not run Wine.
+- Run `bash tests/nuxlink.sh` from the repository root to check the panel manifest.
+  With Node.js installed, the tests also check selection, relinking, render names and idle
+  polling using mock Adobe objects. An adjacent NuxFX checkout enables the After Effects
+  script tests. These checks run without Wine.

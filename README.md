@@ -39,9 +39,12 @@ Launch Premiere from your applications menu.
 
 | Version | Checked on Linux |
 | --- | --- |
-| **2027** · 27.0.1 | [NukeAV and Influx 1.7.1 imports](INFLUX.md), [NuxLink round trip](nuxlink/README.md), Sapphire and Continuum effects |
-| **2026** · 26.5.2 | CUDA playback, mask tracking, software and NVENC exports |
+| **2027** · 27.0.1 | [Influx 1.7.1 imports](INFLUX.md), [NuxLink round trip with After Effects](nuxlink/README.md#tested-workflows), Sapphire and Continuum effects |
+| **2026** · 26.5.2 | CUDA playback, Sapphire `S_Glow`, [NuxLink import and relink](nuxlink/README.md#tested-workflows), mask tracking, software and NVENC exports |
 | **2024** · 24.4.1 | Home, New Project and Import screens |
+
+**2026 and 2027** both played the same 84-second 1080p H.264/Opus MP4 at **Full** with NukeAV and NVDEC.
+The file had two Opus streams, but only one stereo clip appeared on the timeline. [Compare playback results](playback/README.md#premiere-playback-results).
 
 GPU tests used an RTX 4060 Ti. AMD and Intel GPUs remain unverified in PremiereNux.
 [Playback measurements](GUIDE.md#measure-playback) · [Known limitations](GUIDE.md#known-limitations) · [Automated tests](docs/development.md#tests)

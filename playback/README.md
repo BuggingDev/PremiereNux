@@ -56,20 +56,41 @@ Three libswscale workers share each full-resolution conversion, using the
 same BT.709 matrix, interpolation and rounding as the single-thread path.
 Preview time follows the source timestamps.
 
+## Premiere playback results
+
+Both versions played the same 84.17-second, variable-frame-rate 1920×1080 H.264 MP4
+at **Full** under Wine 11.17 on Xvfb. The test used an RTX 4060 Ti, CUDA rendering,
+NukeAV 5.1.4 and the optional NVDEC reader. Premiere read the original file from
+a read-only mount.
+
+| Premiere Pro | Cache hits / requests | Importer fallbacks | Longest reader call |
+| --- | ---: | ---: | ---: |
+| 2027 · 27.0.1 build 7 | 4,800 / 4,800 | 0 | 10.38 ms |
+| 2026 · 26.5.2 build 5 | 4,800 / 4,800 | 0 | 12.83 ms |
+
+These are the last logged counters from one run per version. The reader logs the first
+request, every 120th request and each fallback. A cache hit means the frame was ready when Premiere
+asked for it. Displayed frame drops were not measured in these runs.
+
+Both versions produced sound through **PipeWire**. The source had two Opus
+streams. Premiere exposed one stereo clip on A1 in both versions. The test did
+not establish whether both streams were audible.
+
+## Check for dropped frames
+
 To measure playback in Premiere, set the Program Monitor to **Full** in
 a test project. Enable **Show Dropped Frame Indicator**, play the sequence
 from beginning to end, then hover over the indicator to read the drop count.
 The decoder trace records frame delivery to Premiere. Only the Program
 Monitor reports how many frames Premiere dropped during playback.
 
-
 ## Test the reader
 
 Run these from the repository root with FFmpeg development headers and
 libx264. The first run uses software decoding for machines without an NVIDIA
 GPU. The second runs the production CUVID decoder. Each run generates
-temporary clips, checks frame order, reverse reads, seeks, buffer sizes
-and row padding, then removes the clips.
+temporary clips up to 3840×2160, checks frame order, reverse reads, forward jumps,
+timestamp gaps, buffer sizes and row padding, then removes the clips.
 
 ```sh
 bash tests/playback_video.sh
