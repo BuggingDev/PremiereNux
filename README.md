@@ -47,7 +47,7 @@ Launch Premiere from your applications menu.
 The file had two Opus streams, but only one stereo clip appeared on the timeline. [Compare playback results](playback/README.md#premiere-playback-results).
 
 GPU tests used an RTX 4060 Ti. AMD and Intel GPUs remain unverified in PremiereNux.
-[Playback measurements](GUIDE.md#measure-playback) · [Known limitations](GUIDE.md#known-limitations) · [Automated tests](docs/development.md#tests)
+[Native timings in ms](docs/performance.md#native-helper-timings) · [Playback measurements](GUIDE.md#measure-playback) · [Known limitations](GUIDE.md#known-limitations) · [Automated tests](docs/development.md#tests)
 
 ## Screenshots
 

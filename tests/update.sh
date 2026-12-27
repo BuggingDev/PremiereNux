@@ -50,6 +50,13 @@ if command -v cc >/dev/null; then
     if pkg-config --exists libpulse 2>/dev/null; then
         [ -x "$PRNUX_HOME/lib/premierenux-audio" ]
     fi
+    if pkg-config --exists glib-2.0 2>/dev/null; then
+        [ -x "$PRNUX_HOME/lib/premierenux-fonts" ]
+        [ -x "$PRNUX_HOME/lib/premierenux-import" ]
+    fi
+    if pkg-config --exists libavformat libavcodec libavutil json-c 2>/dev/null; then
+        [ -x "$PRNUX_HOME/lib/premierenux-probe" ]
+    fi
     if pkg-config --exists xcb 2>/dev/null; then
         [ -x "$PRNUX_HOME/lib/premierenux-panels" ]
     fi

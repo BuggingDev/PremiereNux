@@ -166,7 +166,12 @@ fi
 export PRNUX_UI_TEXT="${PRNUX_UI_TEXT:-1}"
 fonts="$WINEPREFIX/drive_c/windows/Fonts"
 if [[ $PRNUX_UI_TEXT != 1 || ! -f "$fonts/tahoma.ttf" || ! -f "$fonts/tahomabd.ttf" ]]; then
-    if command -v python3 >/dev/null && [ -f "$HERE/ui_fonts.py" ]; then
+    font_helper="$PRNUX_HOME/lib/premierenux-fonts"
+    if [ "${PRNUX_NATIVE_LAUNCH:-1}" = 1 ] && [ -x "$font_helper" ] &&
+            [ ! "$HERE/ui_fonts.py" -nt "$font_helper" ] &&
+            "$font_helper" "$WINE_BIN_DIR" "$WINEPREFIX" "$PRNUX_UI_TEXT"; then
+        :
+    elif command -v python3 >/dev/null && [ -f "$HERE/ui_fonts.py" ]; then
         python3 -I "$HERE/ui_fonts.py" "$WINE_BIN_DIR" "$WINEPREFIX" "$PRNUX_UI_TEXT" ||
             echo "Could not update Wine font smoothing" >&2
     fi

@@ -7,6 +7,10 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- C helpers handle session lookup, Tahoma smoothing, cached imports and
+  media scans. [Compare median and p95 times](docs/performance.md#native-helper-timings)
+  or run the benchmark against a local clip.
+
 - Premiere 2026 and 2027 can skip starting Python for unchanged profiles.
   The native audio check queries the server and outputs in one connection.
   See [launcher measurements](docs/performance.md#launch-and-extensions).

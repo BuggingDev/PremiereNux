@@ -3,6 +3,7 @@
 How PremiereNux makes Premiere answer sooner and play more evenly under Wine, and how each part was measured.
 Back to the [README](../README.md).
 
+- [Native helper timings](#native-helper-timings)
 - [The interface](#the-interface)
 - [Frames on time](#frames-on-time)
 - [The sound clock](#the-sound-clock)
@@ -10,6 +11,49 @@ Back to the [README](../README.md).
 - [Premiere first: CPU, disk and memory](#premiere-first-cpu-disk-and-memory)
 - [Thread hints](#thread-hints)
 - [Media analysis](#media-analysis)
+
+## Native helper timings
+
+Local measurements in **milliseconds**. Each row compares the fallback with
+the C helper on the same input. The profile row also covers the earlier
+native launch change. These are separate tasks, so the numbers do not add
+up to a Premiere startup or playback time.
+
+| Operation | Fallback median | C median | Fallback p95 | C p95 | Median reduction |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Check for a running editor, idle prefix | 10.93 | 5.35 | 11.58 | 5.65 | 51.0% |
+| Check prepared 27.0 profile | 67.25 | 0.63 | 72.04 | 0.74 | 99.1% |
+| Prepare two Tahoma files | 30.10 | 2.47 | 35.17 | 3.69 | 91.8% |
+| Return a cached FLAC import | 36.35 | 1.71 | 38.85 | 1.99 | 95.3% |
+| Scan streams and keyframes, 480 MiB local MP4 | 226.10 | 118.34 | 234.22 | 123.53 | 47.7% |
+| Same scan, one generated MP4 | 110.48 | 57.69 | 113.88 | 60.80 | 47.8% |
+| Same scan, eight generated MP4s | 635.64 | 61.85 | 686.36 | 64.59 | 90.3% |
+
+The [benchmark](../tools/benchmark-native.py) alternates the order, discards
+one warm-up per path and measures 20 runs per path including process startup.
+The p95 column is the 19th fastest of 20. All compared outputs matched.
+The synthetic batch uses eight files with the same one-second H.264/AAC
+content. The local file was a screen recording on an external drive.
+The test reads only stream metadata and up to 600 video packets per clip.
+The FLAC row excludes initial conversion and the Wine dialog's polling time.
+
+Run from the repository root with a C compiler, pkg-config, Python 3, FFmpeg
+with libx264, and development headers for GLib, json-c, libavformat,
+libavcodec and libavutil. The test builds into a temporary directory.
+The optional runner supplies the two original Wine 11.17 fonts. The optional
+video is opened read-only. Neither command launches Premiere.
+
+```sh
+python3 -IB tools/benchmark-native.py
+python3 -IB tools/benchmark-native.py --runs 20 --runner "$HOME/.local/share/premierenux/runner" --clip "/path/to/video.mp4"
+```
+
+The import helper checks a whole selection before returning cached paths.
+On a miss, Python coordinates conversion. Each preparation thread can reuse
+a separate libavformat process across files. With `--seek`, H.264 stream
+discovery and keyframe scanning share the same open file. Failed probes
+fall back to ffprobe. Set `PRNUX_NATIVE_MEDIA=0` to compare the original path.
+Use `PRNUX_NATIVE_LAUNCH=0` for the original session, font and launch checks.
 
 ## The interface
 

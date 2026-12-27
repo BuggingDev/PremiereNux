@@ -211,6 +211,51 @@ static int same_prefix(int dir, const char *prefix)
     return found;
 }
 
+// Match pgrep -f across argument boundaries, including paths with spaces.
+// Only inspect the environment after matching the requested command line.
+static int premiere_command(int dir)
+{
+    int fd = openat(dir, "cmdline", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    static const char name[] = "Adobe Premiere Pro.exe";
+    char buf[4096];
+    size_t keep = 0;
+    ssize_t n;
+    int match = 0;
+    while ((n = read(fd, buf + keep, sizeof(buf) - keep)) > 0) {
+        size_t size = keep + n;
+        for (size_t i = keep; i < size; i++) if (!buf[i]) buf[i] = ' ';
+        if (memmem(buf, size, name, sizeof(name) - 1)) { match = 1; break; }
+        keep = size < sizeof(name) ? size : sizeof(name) - 2;
+        memmove(buf, buf + size - keep, keep);
+    }
+    close(fd);
+    return match;
+}
+
+static int prefix_pids(int all)
+{
+    const char *prefix = getenv("WINEPREFIX");
+    if (!prefix || !*prefix) return 2;
+    DIR *proc = opendir("/proc");
+    if (!proc) return 2;
+    struct dirent *entry;
+    uid_t uid = geteuid();
+    pid_t self = getpid();
+    while ((entry = readdir(proc))) {
+        int pid = number(entry->d_name);
+        if (pid <= 0 || pid == self) continue;
+        int dir = openat(dirfd(proc), entry->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dir < 0) continue;
+        struct stat st;
+        if (!fstat(dir, &st) && st.st_uid == uid && (all || premiere_command(dir)) &&
+            same_prefix(dir, prefix)) printf("%d\n", pid);
+        close(dir);
+    }
+    closedir(proc);
+    return 0;
+}
+
 static int find_server(int proc, struct task *server)
 {
     const char *prefix = getenv("WINEPREFIX");
@@ -377,6 +422,8 @@ static int watch(int pid, int hints, int us)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "premiere-pids")) return prefix_pids(0);
+    if (argc == 2 && !strcmp(argv[1], "prefix-pids")) return prefix_pids(1);
     if (argc == 2 && !strcmp(argv[1], "probe")) {
         set_hints(0, 512);
         struct attrs a;

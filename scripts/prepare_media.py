@@ -74,13 +74,14 @@ class Cancelled(Exception):
 
 
 class Media:
-    def __init__(self, streams, duration):
+    def __init__(self, streams, duration, gap=None):
         self.video = next((s for s in streams if s['codec_type'] == 'video' and s.get('width') and s.get('height')
                            and not s.get('disposition', {}).get('attached_pic')), None)
         self.audio = [s for s in streams if s['codec_type'] == 'audio']
         self.codecs = [s['codec_name'] for s in self.audio]
         self.subtitles = [s for s in streams if s['codec_type'] == 'subtitle']
         self.duration = duration
+        self.gap = gap
 
 
 def last_line(data):
@@ -93,7 +94,73 @@ def identity(path):
     return hashlib.sha256(os.fsencode(path) + ('/%s/%s/v1' % (st.st_size, st.st_mtime_ns)).encode()).hexdigest()[:24]
 
 
-def probe(path):
+# One isolated libavformat process per active preparation thread. Each
+# request opens its own input, so replacements cannot return stale metadata.
+_probe_worker = threading.local()
+
+
+def _native_probe(path, mode=b'P'):
+    if os.environ.get('PRNUX_NATIVE_MEDIA', '1') != '1':
+        return None
+    raw = os.fsencode(path)
+    if not raw.startswith(b'/') or len(raw) >= 4096 or b'\0' in raw:
+        return None
+    if not hasattr(_probe_worker, 'channel'):
+        import atexit
+        import socket
+        script = Path(__file__).resolve()
+        helper = script.parent.parent / 'lib/premierenux-probe'
+        _probe_worker.channel = None
+        try:
+            if not os.access(helper, os.X_OK) or helper.stat().st_mtime_ns < script.stat().st_mtime_ns:
+                return None
+            client, child = socket.socketpair()
+            with child:
+                try:
+                    proc = subprocess.Popen([helper], stdin=child, stdout=child, stderr=subprocess.DEVNULL)
+                except OSError:
+                    client.close()
+                    return None
+        except OSError:
+            return None
+
+        def stop():
+            client.close()
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+
+        atexit.register(stop)
+        _probe_worker.channel = (client, stop)
+    if not _probe_worker.channel:
+        return None
+    client, stop = _probe_worker.channel
+    try:
+        client.settimeout(60 if mode != b'P' else 20)
+        client.sendall(mode + raw + b'\0')
+        response = bytearray()
+        while len(response) < 1024 * 1024:
+            chunk = client.recv(65536)
+            if not chunk:
+                break
+            response.extend(chunk)
+            if response.endswith(b'\n'):
+                return json.loads(response)
+    except TimeoutError as exc:
+        stop()
+        _probe_worker.channel = None
+        raise subprocess.TimeoutExpired(['ffprobe', str(path)], 60 if mode != b'P' else 20) from exc
+    except (OSError, ValueError):
+        pass
+    stop()
+    _probe_worker.channel = None
+    return None
+
+
+def probe(path, seek=False):
+    native_info = _native_probe(path, b'S' if seek else b'P')
+    if isinstance(native_info, dict) and 'streams' in native_info:
+        return Media(native_info['streams'], native_info.get('duration'), native_info.get('gap'))
     command = ['ffprobe', '-v', 'error', *INPUT, '-show_entries',
                'format=duration:stream=codec_type,codec_name,pix_fmt,width,height,nb_frames,duration,sample_fmt,'
                'bits_per_raw_sample,sample_rate:stream_disposition=attached_pic', '-of', 'json', str(path)]
@@ -111,6 +178,10 @@ def probe(path):
 
 def keyframe_gap(path, packets=600):
     """The most frames between two key frames among the first video packets (that many when there is only one)."""
+    if packets == 600:
+        gap = _native_probe(path, b'K')
+        if isinstance(gap, int) and gap > 0:
+            return gap
     command = ['ffprobe', '-v', 'error', *INPUT, '-select_streams', 'V:0', '-read_intervals', '%%+#%d' % packets,
                '-show_entries', 'packet=flags', '-of', 'csv=p=0', str(path)]
     result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=60, check=True)
@@ -268,7 +339,7 @@ def prepare(src, out, force=False, seek=False, progress=None, cancel=None):
     ready = cached()
     if ready:
         return ready
-    media = probe(src)
+    media = probe(src, seek=seek and not force)
     video = media.video
     if ext in CAPTION or ext == 'srt':
         if not media.subtitles:
@@ -286,7 +357,8 @@ def prepare(src, out, force=False, seek=False, progress=None, cancel=None):
         suffix = '.wav'
     else:
         raise ValueError('No video or image stream' if ext in PICTURE | NATIVE_PICTURE else 'No video or sound')
-    seek = seek and not force and suffix == '.mp4' and is_h264(video) and keyframe_gap(src) > LONG_GOP
+    seek = (seek and not force and suffix == '.mp4' and is_h264(video)
+            and (media.gap or keyframe_gap(src)) > LONG_GOP)
     if identity(src) != key:
         raise ValueError('Source changed during probe')
     if not force and not seek and not long_path and native(ext, media):

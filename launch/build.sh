@@ -23,3 +23,13 @@ fi
 if pkg-config --exists libpulse 2>/dev/null; then
     build audio libpulse
 fi
+if pkg-config --exists glib-2.0 2>/dev/null; then
+    python3 -IB "$here/defaults.py" fonts >"$tmp/faces.h"
+    build fonts glib-2.0
+    python3 -IB "$here/defaults.py" media >"$tmp/media.h"
+    build import glib-2.0
+fi
+if pkg-config --exists libavformat libavcodec libavutil json-c 2>/dev/null; then
+    python3 -IB "$here/defaults.py" formats >"$tmp/formats.h"
+    build probe "libavformat libavcodec libavutil json-c"
+fi

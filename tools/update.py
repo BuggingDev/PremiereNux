@@ -66,7 +66,7 @@ def helpers(home, prefix, temp):
         subprocess.run(["bash", ROOT / folder / "build.sh", out], stdout=subprocess.DEVNULL, check=True)
         yield home / "lib" / name, out.read_bytes(), 0o755
     subprocess.run(["bash", ROOT / "launch/build.sh", temp], check=True)
-    for name in ("premierenux-prepare", "premierenux-audio"):
+    for name in ("premierenux-prepare", "premierenux-audio", "premierenux-fonts", "premierenux-import", "premierenux-probe"):
         if (temp / name).is_file():
             yield home / "lib" / name, (temp / name).read_bytes(), 0o755
     if shutil.which("pkg-config") and not subprocess.run(["pkg-config", "--exists", "xcb"]).returncode:
@@ -143,19 +143,24 @@ def update(home, prefix, args):
         files = list(scripts(home))
         # Refresh the timestamp even if a change in a source file left
         # the compiled defaults identical (including after --scripts-only).
-        prepare = home / "lib/premierenux-prepare"
-        refresh = prepare.is_file() and any(
-            path.is_file() and path.stat().st_mtime_ns > prepare.stat().st_mtime_ns
-            for path, _, _ in files if path.suffix == ".py")
+        inputs = {
+            "premierenux-prepare": ("dark_menu", "premiere_settings", "prepare_media", "premiere_extensions", "launch_prepare"),
+            "premierenux-fonts": ("ui_fonts",),
+            "premierenux-import": ("prepare_media",),
+            "premierenux-probe": ("prepare_media",),
+        }
+        changed_scripts = set()
         if not args.scripts_only:
             files.extend(helpers(home, prefix, Path(folder)))
         for path, data, mode in files:
             validate(path, prefix if path.is_relative_to(prefix) else home)
             if path.is_file() and stat.S_IMODE(path.stat().st_mode) == mode and path.read_bytes() == data:
-                if path != prepare or not refresh:
+                if not any(name in changed_scripts or
+                           (home / "scripts" / (name + ".py")).stat().st_mtime_ns > path.stat().st_mtime_ns
+                           for name in inputs.get(path.name, ())):
                     continue
             if path.suffix == ".py":
-                refresh = True
+                changed_scripts.add(path.stem)
             changes.append((path, data, mode))
             print(f"  {path}")
     if not changes:

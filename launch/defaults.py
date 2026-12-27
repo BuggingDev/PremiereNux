@@ -6,9 +6,29 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+if sys.argv[1:] == ["fonts"]:
+    import ui_fonts
+    print("static const struct face faces[] = {")
+    for name, hashes in ui_fonts.FONTS.items():
+        print("    {%s}," % ", ".join(map(json.dumps, (name, *hashes))))
+    print("};")
+    sys.exit(0)
+
 import dark_menu
 import premiere_settings as settings
 import prepare_media
+
+if sys.argv[1:] == ["formats"]:
+    assert prepare_media.INPUT[:3] == ["-protocol_whitelist", "file", "-format_whitelist"]
+    print("static const char formats[] = %s;" % json.dumps(prepare_media.INPUT[3]))
+    sys.exit(0)
+
+if sys.argv[1:] == ["media"]:
+    for name, types in (("kinds", prepare_media.KINDS), ("native", prepare_media.NATIVE)):
+        print("static const char *const %s[] = {%s, NULL};" %
+              (name, ", ".join(map(json.dumps, sorted(types)))))
+    sys.exit(0)
+
 
 def table(name, pairs):
     print("static const struct pair " + name + "[] = {")
