@@ -73,7 +73,7 @@ dll.write_bytes(b"custom")
 dll.chmod(0o644)
 with patch.dict(update.os.environ, WINE_BIN_DIR=str(home / "runner/bin")):
     assert not list(update.drawing_library(home))
-    with patch.object(update, "PREVIOUS_GDIPLUS", update.sha256(b"custom").hexdigest()):
+    with patch.object(update, "PREVIOUS_GDIPLUS", {update.sha256(b"custom").hexdigest()}):
         changes = list(update.drawing_library(home))
         assert changes == [(dll, Path("wine-speed/gdiplus.dll").read_bytes(), 0o644)]
         with patch.object(update, "ROOT", home):

@@ -139,8 +139,9 @@ For an axis-aligned nearest-neighbour draw, GDI+ can read the selected pixels
 directly from a 24-bit BGR or 32-bit premultiplied bitmap. It computes the source
 columns once per thumbnail. The fast path uses the original sampling order and
 rounding. Draws wider than 1,024 pixels, custom image attributes and rotated
-images keep the general sampler. In bitmap controls, transparent groups of four
-pixels between icons can be skipped and opaque groups copied.
+images keep the general sampler. In premultiplied control strips, transparent groups of four
+pixels between icons can be skipped and opaque groups copied. Rows with fewer than
+128 pixels left after trimming and straight-alpha text use the scalar loop.
 
 A Wine 11.17 comparison with commit `6b056ce` used five alternating runs of
 `gdipbench.sh`, 450 rounds each. Medians in microseconds per draw on this machine
@@ -148,10 +149,10 @@ varied with system load.
 
 | Draw | Previous | Updated |
 | --- | ---: | ---: |
-| Cropped thumbnail from a 640×360 frame | 397.27 | 14.79 |
-| 961×35 bitmap strip | 79.02 | 51.97 |
-| Text on a bitmap | 19.54 | 21.21 |
-| Text on a memory DC | 33.75 | 35.94 |
+| Cropped thumbnail from a 640×360 frame | 195.40 | 14.35 |
+| 961×35 bitmap strip | 46.23 | 34.11 |
+| Text on a bitmap | 13.71 | 13.78 |
+| Text on a memory DC | 22.88 | 21.24 |
 
 All five pairs produced identical pixel hashes. The three seeds of
 `gdipdiff.sh` also matched, including 128 thumbnail cases per seed. A separate

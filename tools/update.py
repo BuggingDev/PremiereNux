@@ -36,9 +36,12 @@ def scripts(home):
         yield home / "scripts" / path.name, data, 0o755
 
 
-# The shipped PremiereNux build before the timeline sampler. Leave stock
+# The shipped PremiereNux builds before the timeline and text updates. Leave stock
 # Wine, custom builds and runners outside this installation untouched.
-PREVIOUS_GDIPLUS = "2a6da8e583fcdff03a921179ebfd186f37c0534f9a8a0ee850a970affcd3f646"
+PREVIOUS_GDIPLUS = {
+    "2a6da8e583fcdff03a921179ebfd186f37c0534f9a8a0ee850a970affcd3f646",
+    "d2caae72f124bffc808d49f6beef08edbc69d3950db6553b3b7e5f33813f9efc",
+}
 
 
 def drawing_library(home):
@@ -46,7 +49,7 @@ def drawing_library(home):
     if Path(os.environ.get("WINE_BIN_DIR", "")).absolute() != runner / "bin":
         return
     path = runner / "lib/wine/x86_64-windows/gdiplus.dll"
-    if not path.is_file() or path.resolve() != path or sha256(path.read_bytes()).hexdigest() != PREVIOUS_GDIPLUS:
+    if not path.is_file() or path.resolve() != path or sha256(path.read_bytes()).hexdigest() not in PREVIOUS_GDIPLUS:
         return
     source = ROOT / "wine-speed/gdiplus.dll"
     validate(source, ROOT)

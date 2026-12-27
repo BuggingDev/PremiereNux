@@ -11,7 +11,7 @@ SPDX-License-Identifier: LGPL-2.1-or-later
 +            /* Between toolbar icons there are long transparent runs too.
 +             * Whole opaque groups need no read of the destination. */
 +            x = first;
-+            if (comp_mode != CompositingModeSourceCopy)
++            if (fmt == PixelFormat32bppPARGB && last - first >= 128 && comp_mode != CompositingModeSourceCopy)
 +            {
 +                for (; x <= last - 4; x += 4)
 +                {
