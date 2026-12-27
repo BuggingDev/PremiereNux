@@ -470,6 +470,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_LOCALE_FIX=0` | 1 | keep a Turkish (`tr_TR`) locale for Premiere (see [Troubleshooting](#troubleshooting)) |
 | `PRNUX_NVDEC=0` | 1 when installed | let NukeAV handle all frames without the [optional native H.264 reader](playback/README.md) |
 | `PRNUX_VIDEO_TRACE=1` | 0 | log native cache hits, seeks, fallbacks and request times for `scripts/doctor.sh` |
+| `PRNUX_NATIVE_LAUNCH=0` | 1 | use Python for launch checks and pactl for audio discovery |
 | `PRNUX_NATIVE_LATENCY=0` | 1 | use the Python helpers for timer slack, CPU wake-up and thread scheduling |
 | `PRNUX_THREAD_HINTS=0` | 1 | leave out the priority hints for the threads that playback and clicks wait for |
 | `PRNUX_SURFACE_FLUSH_MS=N` | 1 | how often, in ms, `wine-speed/`'s gdiplus hands what was drawn to the screen; 0 turns it off |

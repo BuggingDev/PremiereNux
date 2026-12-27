@@ -7,6 +7,10 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- Premiere 2026 and 2027 can skip starting Python for unchanged profiles.
+  The native audio check queries the server and outputs in one connection.
+  See [launcher measurements](docs/performance.md#launch-and-extensions).
+
 - A native Linux helper sets timer slack and handles thread scheduling and CPU
   wake-up requests. The Python helpers remain available. See the
   [watcher measurements](docs/performance.md#thread-hints).

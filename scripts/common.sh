@@ -9,7 +9,7 @@
 # (~/.config/premierenux/premierenux.conf, KEY=value lines), else from the defaults below.
 
 PRNUX_CONFIG="${PRNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/premierenux/premierenux.conf}"
-PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_NOTIFY PRNUX_DISABLE_CUDA PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_NVDEC PRNUX_VIDEO_TRACE PRNUX_THREAD_HINTS PRNUX_NATIVE_LATENCY PRNUX_LOCALE_FIX PRNUX_START_PROJECT PRNUX_PRESENT_FIX PRNUX_SURFACE_FLUSH_MS PRNUX_DISPLAY PRNUX_DARK_MENU PRNUX_UI_TEXT PRNUX_CPU_WAKE_US PRNUX_TIMER_SLACK_NS PRNUX_PREVIEW_DIVISOR PRNUX_STRIP_FIX PRNUX_IMPORT_CONVERT PRNUX_IMPORT_JOIN PRNUX_MEDIA_OUTPUT"
+PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_NOTIFY PRNUX_DISABLE_CUDA PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_NVDEC PRNUX_VIDEO_TRACE PRNUX_THREAD_HINTS PRNUX_NATIVE_LATENCY PRNUX_NATIVE_LAUNCH PRNUX_LOCALE_FIX PRNUX_START_PROJECT PRNUX_PRESENT_FIX PRNUX_SURFACE_FLUSH_MS PRNUX_DISPLAY PRNUX_DARK_MENU PRNUX_UI_TEXT PRNUX_CPU_WAKE_US PRNUX_TIMER_SLACK_NS PRNUX_PREVIEW_DIVISOR PRNUX_STRIP_FIX PRNUX_IMPORT_CONVERT PRNUX_IMPORT_JOIN PRNUX_MEDIA_OUTPUT"
 if [ -f "$PRNUX_CONFIG" ]; then
     while IFS= read -r _line || [ -n "$_line" ]; do
         _line=${_line%$'\r'}
@@ -23,7 +23,10 @@ if [ -f "$PRNUX_CONFIG" ]; then
 fi
 
 PRNUX_VERSION=0.1.0
-PRNUX_SCRIPTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+case ${BASH_SOURCE[0]} in
+    /*) PRNUX_SCRIPTS_DIR=${BASH_SOURCE[0]%/*} ;;
+    *) PRNUX_SCRIPTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) ;;
+esac
 PRNUX_HOME="${PRNUX_HOME:-$HOME/.local/share/premierenux}"
 WINE_BIN_DIR="${WINE_BIN_DIR:-$PRNUX_HOME/runner/bin}"
 WINEPREFIX="${WINEPREFIX:-$PRNUX_HOME/wineprefix}"
@@ -219,6 +222,16 @@ prnux_desktop_dir() {
 prnux_pulse_probe() {
     if [ -n "$1" ]; then export PULSE_SERVER="$1"; else unset PULSE_SERVER; fi
     local info sinks line name=PulseAudio count=0
+    if [ "${PRNUX_NATIVE_LAUNCH:-1}" = 1 ] && [ -x "$PRNUX_HOME/lib/premierenux-audio" ]; then
+        if info=$("$PRNUX_HOME/lib/premierenux-audio" 2>/dev/null); then
+            PRNUX_AUDIO_INFO="$info, server ${1:-by default}"
+            return 0
+        else
+            # A missing library can still use pactl. A failed or timed out
+            # connection should move straight to the next candidate.
+            case $? in 1|142) return 1 ;; esac
+        fi
+    fi
     info=$(LC_ALL=C timeout 4 pactl info 2> /dev/null) || return 1
     sinks=$(timeout 4 pactl list short sinks 2> /dev/null) || return 1
     [ -n "$sinks" ] || return 1
@@ -237,7 +250,9 @@ prnux_pulse_probe() {
 # unchecked (no pactl), and PRNUX_AUDIO_INFO to a one-line description.
 prnux_audio_setup() {
     PRNUX_AUDIO=unchecked; PRNUX_AUDIO_INFO=""
-    command -v pactl > /dev/null 2>&1 || return 0
+    if [ "${PRNUX_NATIVE_LAUNCH:-1}" != 1 ] || [ ! -x "$PRNUX_HOME/lib/premierenux-audio" ]; then
+        command -v pactl > /dev/null 2>&1 || return 0
+    fi
     local rt=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} was="${PULSE_SERVER-}" was_set=0 cand key seen=" "
     [ -n "${PULSE_SERVER+x}" ] && was_set=1
     # as the environment has it, libpulse's own search, then the usual sockets of PulseAudio and pipewire-pulse

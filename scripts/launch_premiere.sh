@@ -27,7 +27,10 @@ set -u
 # DXVK: a queue of one frame, no wait for the vertical blank, and Direct3D names the NVIDIA GPU as what it is (DXVK can
 # report it as an AMD one). A DXVK_CONFIG from the environment replaces this.
 export DXVK_CONFIG="${DXVK_CONFIG:-dxgi.maxFrameLatency = 1; dxgi.syncInterval = 0; dxgi.hideNvidiaGpu = False}"
-HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+case ${BASH_SOURCE[0]} in
+    /*) HERE=${BASH_SOURCE[0]%/*} ;;
+    *) HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) ;;
+esac
 . "$HERE/common.sh"
 notify_user() {
     if [ "${PRNUX_NOTIFY:-1}" = 1 ] && command -v notify-send >/dev/null; then
@@ -144,8 +147,9 @@ trap cleanup_session EXIT
 if [ "${PRNUX_RESTART:-0}" != 1 ] && [ -n "$(prnux_prefix_pids 'Adobe Premiere Pro[.]exe' | head -n 1)" ]; then
     launch_error "Premiere Pro already runs in this prefix. Open projects with File > Open Project."
 fi
-mkdir -p -- "$PRNUX_LOG_DIR" || launch_error "Cannot create $PRNUX_LOG_DIR"
-LOGD=$(mktemp -d "$PRNUX_LOG_DIR/premiere_$(date +%Y%m%d_%H%M%S)_XXXXXX") ||
+[ -d "$PRNUX_LOG_DIR" ] || mkdir -p -- "$PRNUX_LOG_DIR" || launch_error "Cannot create $PRNUX_LOG_DIR"
+printf -v stamp '%(%Y%m%d_%H%M%S)T' -1
+LOGD=$(mktemp -d "$PRNUX_LOG_DIR/premiere_${stamp}_XXXXXX") ||
     launch_error "Cannot write logs in $PRNUX_LOG_DIR"
 if ! printf '%s\n' "$LOGD" > "$LOGD/LATEST" || ! mv -fT -- "$LOGD/LATEST" "$PRNUX_LOG_DIR/LATEST"; then
     launch_error "Cannot update $PRNUX_LOG_DIR/LATEST"
@@ -230,15 +234,33 @@ fi
 # Premiere's settings for Wine (premiere_settings.py says what each one is for). Its settings folders are named after the
 # major version: 26.0 for Premiere Pro 2026, 27.0 for 2027. The sound output gets 20 ms of latency with the winmm.dll and
 # winepulse.so of wine-speed/, which give buffers back as soon as they have played, and 30 ms with others.
-MME_MS=30
-if LC_ALL=C grep -qa 'due back by the audio clock' "$WINE_BIN_DIR/../lib/wine/x86_64-windows/winmm.dll" 2> /dev/null &&
-   LC_ALL=C grep -qa 'steady clock offset' "$WINE_BIN_DIR/../lib/wine/x86_64-unix/winepulse.so" 2> /dev/null; then
-    MME_MS=20
-fi
 prepared_types=
 if command -v python3 > /dev/null 2>&1; then
-    prepared_types=$(python3 -IB "$HERE/launch_prepare.py" "$LOGD" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}" \
-        "$MME_MS" 2>> "$LOGD/prepare.log") || prepared_types=
+    user_dir="$WINEPREFIX/drive_c/users/${USER:-$(id -un)}"
+    prepare="$PRNUX_HOME/lib/premierenux-prepare"
+    # A scripts-only update may have changed the compiled defaults.
+    for source in dark_menu premiere_settings prepare_media premiere_extensions launch_prepare; do
+        if [ "$HERE/$source.py" -nt "$prepare" ]; then prepare=; break; fi
+    done
+    # Only the unchanged case returns success. All writes, including CEP
+    # and UXP updates, remain in the regular preparation routines.
+    if [ "${PRNUX_NATIVE_LAUNCH:-1}" = 1 ] && [ -x "$prepare" ] &&
+            prepared_types=$("$prepare" "$user_dir" auto 2>> "$LOGD/prepare.log"); then
+        echo 'native: settings already prepared' >> "$LOGD/prepare.log"
+        if [ "${PRNUX_EXT_CHECK:-1}" = 1 ]; then
+            echo "extensions: none apart from Premiere's own" >> "$EXT_LOG"
+        fi
+        if [ "${PRNUX_DARK_MENU:-1}" = 1 ]; then : > "$LOGD/menu.log"; fi
+        : > "$LOGD/settings.log"
+    else
+        MME_MS=30
+        if LC_ALL=C grep -qa 'due back by the audio clock' "$WINE_BIN_DIR/../lib/wine/x86_64-windows/winmm.dll" 2> /dev/null &&
+           LC_ALL=C grep -qa 'steady clock offset' "$WINE_BIN_DIR/../lib/wine/x86_64-unix/winepulse.so" 2> /dev/null; then
+            MME_MS=20
+        fi
+        prepared_types=$(python3 -IB "$HERE/launch_prepare.py" "$LOGD" "$user_dir" "$MME_MS" \
+            2>> "$LOGD/prepare.log") || prepared_types=
+    fi
     if [ -s "$LOGD/cep.reg" ]; then
         wine regedit /s "$LOGD/cep.reg" >> "$EXT_LOG" 2>&1 || echo "CEP: regedit failed" >> "$EXT_LOG"
         rm -f "$LOGD/cep.reg"
@@ -253,7 +275,10 @@ fi
 if [ "${PRNUX_AUDIO_CHECK:-1}" = 1 ]; then
     prnux_audio_setup
     case "$PRNUX_AUDIO" in
-        ok) echo "audio: $PRNUX_AUDIO_INFO" | tee "$LOGD/audio.log" ;;
+        ok)
+            echo "audio: $PRNUX_AUDIO_INFO" > "$LOGD/audio.log"
+            echo "audio: $PRNUX_AUDIO_INFO"
+            ;;
         none)
             MSG="no sound server answers (PulseAudio, or PipeWire with pipewire-pulse): Premiere will ask about the audio hardware"
             echo "audio: $MSG" | tee "$LOGD/audio.log" >&2

@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-export XDG_RUNTIME_DIR=$tmp PRNUX_CONFIG=/nonexistent PATH="$tmp:$PATH"
+export PRNUX_HOME="$tmp/app" XDG_RUNTIME_DIR=$tmp PRNUX_CONFIG=/nonexistent PATH="$tmp:$PATH"
 . scripts/common.sh
 cat > "$tmp/pactl" <<'PROBE'
 #!/bin/bash
@@ -32,6 +32,20 @@ for server in "" explicit empty down; do
     [ "$(grep -c "^$want " "$tmp/calls")" -eq 2 ]
     [ "$PRNUX_AUDIO_INFO" = "Test (PipeWire), 2 output(s), server ${PULSE_SERVER:-by default}" ]
 done
+mkdir -p "$PRNUX_HOME/lib"
+helper="$PRNUX_HOME/lib/premierenux-audio"
+printf '#!/bin/bash\necho "Native, 1 output(s)"\n' > "$helper"
+chmod +x "$helper"
+: > "$tmp/calls"
+export PULSE_SERVER=explicit
+prnux_audio_setup
+[ "$PRNUX_AUDIO_INFO" = 'Native, 1 output(s), server explicit' ]
+[ ! -s "$tmp/calls" ]
+PRNUX_NATIVE_LAUNCH=0 prnux_audio_setup
+[ "$(wc -l < "$tmp/calls")" = 2 ]
+printf '#!/bin/bash\nexit 127\n' > "$helper"
+prnux_audio_setup
+[ "$(wc -l < "$tmp/calls")" = 4 ]
 printf '#!/bin/bash\nexit 1\n' > "$tmp/pactl"
 export PULSE_SERVER=original
 if prnux_audio_setup; then exit 1; fi

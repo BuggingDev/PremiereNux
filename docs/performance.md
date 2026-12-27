@@ -166,9 +166,33 @@ background, the check took 35 µs of CPU time at the median, down from 391 µs
 
 ### Launch and extensions
 
-The launcher reads Wine’s user registry once for menus and extensions. Extension
-checks, menu colours, version-specific settings and the Import filter share one
-Python process. An unchanged extension cache stays on disk without a rewrite.
+For an unchanged Premiere 26 or 27 profile, a C helper checks the menu colours,
+audio latency, report settings, preview preferences and extension folders.
+It returns the Import filter without writing to the prefix. A changed setting,
+a third-party CEP or UXP panel, or an unknown profile sends preparation through
+the Python routines. These still share one interpreter. A second C helper
+queries the sound server and its outputs over one PulseAudio connection.
+
+The installer and `./update.sh` build the two helpers independently with
+`pkg-config` and the development files for `json-c` and `libpulse`
+(`libjson-c-dev` and `libpulse-dev` on Debian and Ubuntu). With either helper
+missing, its original Python or pactl path remains available.
+`PRNUX_NATIVE_LAUNCH=0` disables both helpers.
+
+Local medians over 20 warm runs per version, alternating the order, with a
+private copy of Premiere 27.0.1 settings and no third-party panels.
+
+| Operation | `af09c70` | Native launch checks |
+| --- | ---: | ---: |
+| Prepare unchanged settings and Import filter | 112.2 ms | 2.9 ms |
+| Launcher including audio discovery | 168.3 ms | 33.0 ms |
+
+The first row times the preparation helper alone at a fixed MME latency.
+The second includes that work, detection of the Wine audio patches and a
+live PipeWire server with two outputs. Wine was a stand-in, with background
+helpers disabled. These timings exclude Premiere startup and playback.
+
+#### Previous Python optimizations
 
 Local medians over 16 runs per version, alternating the order after warm-up,
 compared the new launcher with `1b85620`.

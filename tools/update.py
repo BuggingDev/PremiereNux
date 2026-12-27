@@ -65,6 +65,10 @@ def helpers(home, prefix, temp):
         out = temp / name
         subprocess.run(["bash", ROOT / folder / "build.sh", out], stdout=subprocess.DEVNULL, check=True)
         yield home / "lib" / name, out.read_bytes(), 0o755
+    subprocess.run(["bash", ROOT / "launch/build.sh", temp], check=True)
+    for name in ("premierenux-prepare", "premierenux-audio"):
+        if (temp / name).is_file():
+            yield home / "lib" / name, (temp / name).read_bytes(), 0o755
     if shutil.which("pkg-config") and not subprocess.run(["pkg-config", "--exists", "xcb"]).returncode:
         panel = temp / "premierenux-panels"
         subprocess.run(["bash", ROOT / "x11-panels/build.sh", panel], check=True)
@@ -137,12 +141,21 @@ def update(home, prefix, args):
     changes = []
     with tempfile.TemporaryDirectory() as folder:
         files = list(scripts(home))
+        # Refresh the timestamp even if a change in a source file left
+        # the compiled defaults identical (including after --scripts-only).
+        prepare = home / "lib/premierenux-prepare"
+        refresh = prepare.is_file() and any(
+            path.is_file() and path.stat().st_mtime_ns > prepare.stat().st_mtime_ns
+            for path, _, _ in files if path.suffix == ".py")
         if not args.scripts_only:
             files.extend(helpers(home, prefix, Path(folder)))
         for path, data, mode in files:
             validate(path, prefix if path.is_relative_to(prefix) else home)
             if path.is_file() and stat.S_IMODE(path.stat().st_mode) == mode and path.read_bytes() == data:
-                continue
+                if path != prepare or not refresh:
+                    continue
+            if path.suffix == ".py":
+                refresh = True
             changes.append((path, data, mode))
             print(f"  {path}")
     if not changes:
