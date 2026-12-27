@@ -50,10 +50,21 @@ cat > "$t/make.py" <<'PY'
 import base64, hashlib, json, struct, sys, zipfile
 kind, out = sys.argv[1], sys.argv[2]
 opt = dict(a.split("=", 1) for a in sys.argv[3:])
-if kind == "plugplug":
+if kind in ("plugplug", "premiere"):
+    # A minimal PE with a resource section on a non-page-aligned boundary.
+    # Deliberately distinct file and product versions exercise both fields.
+    data = bytearray(2048)
+    data[:2] = b"MZ"
+    struct.pack_into("<I", data, 60, 128)
+    struct.pack_into("<4sHH", data, 128, b"PE\0\0", 0x8664, 1)
+    struct.pack_into("<H", data, 148, 240)
+    struct.pack_into("<8s8xII", data, 392, b".rsrc", 512, 1024)
+    struct.pack_into("<3H", data, 1056, 92, 52, 0)
+    data[1062:1094] = "VS_VERSION_INFO\0".encode("utf-16-le")
+    struct.pack_into("<6I", data, 1096, 0xfeef04bd, 0x10000, (12 << 16) | 2, 1,
+                     (26 << 16) | 5, (2 << 16) | 5)
     with open(out, "wb") as f:
-        f.write(b"MZ" + b"\0" * 300 + "VS_VERSION_INFO".encode("utf-16-le") + b"\0" * 4 + b"\xbd\x04\xef\xfe"
-                + struct.pack("<II", 0x10000, (12 << 16) | 2) + b"\0" * 64)
+        f.write(data)
 elif kind == "zxp":
     bundle, version = opt["id"], opt.get("version", "1.0.0")
     files = {"mimetype": b"application/vnd.adobe.air-ucf-package+zip",
@@ -91,6 +102,22 @@ elif kind == "ccx":
 PY
 make() { python3 "$t/make.py" "$@"; }
 make plugplug "$PP_DIR/PlugPlug.dll"
+make premiere "$PP_DIR/Adobe Premiere Pro.exe"
+version() { python3 -IB scripts/premiere_extensions.py version "$PP_DIR"; }
+[ "$(version)" = 27.0.1 ]
+mv "$PP_DIR/AMT/application.xml" "$t/full.xml"
+[ "$(version)" = 26.5.2 ]
+printf '<Data key="Specifier">premierepro-26.0</Data>\n' > "$PP_DIR/AMT/application.xml"
+[ "$(version)" = 26.5.2 ]
+rc=0
+detected=$(python3 -IB scripts/premiere_extensions.py launch-check "$WINEPREFIX" "$PP_DIR" "$t/reg" 2>"$t/log") || rc=$?
+[ "$rc" = 1 ] && [ "$detected" = 26.5.2 ] || exit 1
+grep -q 'extensions:' "$t/log"
+truncate -s 1350 "$PP_DIR/Adobe Premiere Pro.exe"
+[ "$(version)" = 26.0 ]
+rm "$PP_DIR/AMT/application.xml"
+[ -z "$(version)" ]
+mv "$t/full.xml" "$PP_DIR/AMT/application.xml"
 
 # a CEP extension without a signature: installed for all users, and the check turns PlayerDebugMode on for CEP 12
 make zxp "$pkg/one.zxp" id=com.test.one name="Test One"

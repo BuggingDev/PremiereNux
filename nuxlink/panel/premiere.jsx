@@ -72,7 +72,7 @@ var NuxLink = (function () {
         if (!file.open("w")) throw Error("Cannot write request.");
         var ok = file.write(lines.join("\n"));
         if (!file.close() || !ok || !file.rename("request.tsv")) throw Error("Could not publish request.");
-        return clips.length + " clip(s) sent. Open NuxLink in After Effects.\n" + seq.name + " · " + id;
+        return clips.length + " clip(s) sent. Open NuxLink in After Effects.\n" + seq.name + " \u00b7 " + id;
     }
     // ProjectItem access crosses into Premiere. Read the bin once per sync.
     function indexBin(state) {
@@ -112,7 +112,7 @@ var NuxLink = (function () {
         var file = new File(base + latest.slice(0, -5));
         if (!file.exists || !file.length || Number(read(base + latest)) !== file.length) return "";
         if (!state.bin) indexBin(state);
-        var title = decodeURIComponent(header[2]) + " · " + id;
+        var title = decodeURIComponent(header[2]) + " \u00b7 " + id;
         var linked = state.links[id], bin = state.bin;
         if (linked) {
             if (linked.path === file.fsName.replace(/\\/g, "/").toLowerCase()) return "";

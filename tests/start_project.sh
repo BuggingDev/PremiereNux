@@ -54,4 +54,21 @@ MOCK_STATUS=42 scripts/launch_premiere.sh > /dev/null || status=$?
 [ "$status" = 42 ]
 grep -qx 'rc=42' "$(cat "$PRNUX_LOG_DIR/LATEST")/rc"
 grep -qx 'rc=0' "$last/rc"
+# 26.5.2 can ship a base Specifier but no ProductVersion. The 26.0 profile
+# must be selected before the first start even if the extension scan is off.
+if command -v python3 >/dev/null; then
+    export PRNUX_PREMIERE_SETTINGS=1 PRNUX_SCR_DIALOG=0
+    mkdir -p "$PP_DIR/AMT"
+    printf '%s\n' '<Data key="Specifier">premierepro-26.0</Data>' > "$PP_DIR/AMT/application.xml"
+    roaming="$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/AppData/Roaming/Adobe/Premiere Pro"
+    mkdir -p "$roaming/27.0"
+    printf '{"show_issues_at_startup":true}\n' > "$roaming/27.0/SCRPriorState.json"
+    for mode in 1 0; do
+        PRNUX_EXT_CHECK="$mode" check_start "" --home
+        grep -q 'DS.DisableDirectXDisplay' "$roaming/26.0/Debug Database.txt"
+        grep -q '"show_issues_at_startup":false' "$roaming/26.0/SCRPriorState.json"
+        grep -q '"show_issues_at_startup":true' "$roaming/27.0/SCRPriorState.json"
+        rm "$roaming/26.0/Debug Database.txt"
+    done
+fi
 echo 'start_project: passed'

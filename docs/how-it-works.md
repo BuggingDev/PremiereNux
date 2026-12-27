@@ -43,6 +43,14 @@ What the installer puts in place, what the launcher does at each start of Premie
 
 ## Settings the launcher writes for Premiere
 
+PremiereNux reads `ProductVersion` from `AMT/application.xml`. Some Premiere 26.5.2
+installations only provide the base specifier `premierepro-26.0` there. In that case
+the installer, launcher and doctor read the product version from the executable's
+Windows resources. The base specifier is the last fallback. This lets extension
+checks use 26.5.2 while the launcher prepares the correct `26.0` profile. The launcher
+reuses the extension check's result and reads only the resource section of `PlugPlug.dll`
+to identify CEP.
+
 Before each start the launcher runs `scripts/premiere_settings.py`, which writes what Premiere Pro 2026 needs under
 Wine (2027 gets the same, in its `27.0` folders). Each setting was checked with 26.5.2 on an RTX 4060 Ti, with the CUDA
 renderer, on a new profile (before the first start) and on a used one:

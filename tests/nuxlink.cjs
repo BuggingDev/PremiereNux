@@ -56,7 +56,8 @@ const p={path:"C:\\İş.prproj",rootItem:{children:collection([bin])},
         return true;
     }};
 const pr={File,Folder,app:{project:p},ProjectItemType:{BIN:2}};
-vm.runInNewContext(fs.readFileSync("nuxlink/panel/premiere.jsx","utf8"),pr);
+// ExtendScript on Wine can read JSX literals in the Windows ANSI code page.
+vm.runInNewContext(fs.readFileSync("nuxlink/panel/premiere.jsx","latin1"),pr);
 first.getSpeed=()=>2;
 assert.match(pr.NuxLink.send(),/normal-speed/);
 first.getSpeed=()=>1;
@@ -113,14 +114,14 @@ if(fs.existsSync(aePath)){
 p.path="C:\\Other.prproj";
 assert.equal(pr.NuxLink.sync(),"idle");
 p.path="C:\\İş.prproj";
-assert.match(pr.NuxLink.sync(),/^Imported/);
+assert.match(pr.NuxLink.sync(),/^Imported Edit · NL/);
 assert.equal(pr.NuxLink.sync(),"idle");
 const next=folder+"v9999999999999.avi";
 files.set(next,"half");
 files.set(next+".done","8");
 assert.equal(pr.NuxLink.sync(),"idle");
 files.set(next,"complete");
-assert.match(pr.NuxLink.sync(),/^Updated/);
+assert.match(pr.NuxLink.sync(),/^Updated Edit · NL/);
 assert.equal(bin.children.length,1);
 assert.equal(bin.children[0].getMediaPath(),next);
 assert.equal(files.get(source),"original");

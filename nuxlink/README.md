@@ -51,6 +51,10 @@ the NuxLink bin once. If CEP cannot read the notification, the panel falls back 
 every 30 seconds. Use **Import finished renders** after changing projects or when using an
 older After Effects panel. Update both checkouts together.
 
+On Premiere 26.5.2 and 27.0.1 under Wine, a 1080p60 timeline selection produced a
+one-clip request. Two local test files exercised import and relink in the NuxLink bin.
+A subsequent sync returned idle. This test covered the Premiere side of the exchange.
+
 A Wine smoke test with Premiere and After Effects 27.0.1 sent a two-second 640×360 clip
 with a Turkish filename, imported the lossless AVI, then updated the same item automatically.
 All three renders decoded to the same 60 frames. This test covered the AVI workflow only.

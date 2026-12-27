@@ -213,11 +213,12 @@ fi
 # (regedit) when such an extension is there, or CEP refused one at the last start, and it is off. A UXP plug-in that the
 # user's list of UXP plug-ins leaves out is entered in it. extensions.log in the log folder has a line for each one; a
 # signature is read again only after a file of the extension changed (PRNUX_EXT_CHECK=0 leaves the check out).
+PPV=
 if [ "${PRNUX_EXT_CHECK:-1}" = 1 ] && command -v python3 > /dev/null 2>&1; then
     REGTMP=$(mktemp)
     mkdir -p "$PRNUX_HOME/cache"
-    if python3 -I "$HERE/premiere_extensions.py" check "$WINEPREFIX" "$PP_DIR" "$REGTMP" \
-            "$PRNUX_HOME/cache/extensions.json" >> "$EXT_LOG" 2>&1; then
+    if PPV=$(python3 -I "$HERE/premiere_extensions.py" launch-check "$WINEPREFIX" "$PP_DIR" "$REGTMP" \
+            "$PRNUX_HOME/cache/extensions.json" 2>> "$EXT_LOG"); then
         wine regedit /s "$REGTMP" >> "$EXT_LOG" 2>&1 || echo "CEP: regedit failed" >> "$EXT_LOG"
     fi
     rm -f "$REGTMP"
@@ -252,7 +253,7 @@ fi
 # Premiere's settings for Wine (premiere_settings.py says what each one is for). Its settings folders are named after the
 # major version: 26.0 for Premiere Pro 2026, 27.0 for 2027. The sound output gets 20 ms of latency with the winmm.dll and
 # winepulse.so of wine-speed/, which give buffers back as soon as they have played, and 30 ms with others.
-PPV=$(sed -n 's/.*<Data key="ProductVersion">\([0-9][0-9.]*\).*/\1/p' "$PP_DIR/AMT/application.xml" 2> /dev/null | head -n 1)
+[ -n "$PPV" ] || PPV=$(prnux_pp_version "$PP_DIR")
 MME_MS=30
 if LC_ALL=C grep -qa 'due back by the audio clock' "$WINE_BIN_DIR/../lib/wine/x86_64-windows/winmm.dll" 2> /dev/null &&
    LC_ALL=C grep -qa 'steady clock offset' "$WINE_BIN_DIR/../lib/wine/x86_64-unix/winepulse.so" 2> /dev/null; then

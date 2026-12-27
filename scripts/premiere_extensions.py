@@ -22,9 +22,12 @@ UXP plug-in client 2.6.0) under Wine 11, in CEP12-PPRO.log and UXPLogs_*.log wit
 - VST3 plug-ins are in Program Files\\Common Files\\VST3. Premiere looks for them at its first start; one added later
   shows after Scan for Plug-Ins in Preferences > Audio > Audio Plug-in Manager.
 
+    premiere_extensions.py version PP_DIR
     premiere_extensions.py list PREFIX PP_DIR
     premiere_extensions.py check PREFIX PP_DIR OUT_REG [CACHE]
 
+version reads the host version without starting Wine. launch-check has the same arguments and exit status as check.
+It writes the version to stdout and the check log to stderr so the launcher only needs one probe.
 list prints what is installed and whether Premiere loads it. check prints a line for each extension and UXP plug-in
 (for the log of a start), enters in the user's list of UXP plug-ins a plug-in folder that the list leaves out (and
 moves a list that UXP cannot read out of the way), and writes OUT_REG, a file for `wine regedit /s` that turns
@@ -37,6 +40,7 @@ import base64
 import errno
 import hashlib
 import json
+import mmap
 import os
 from pathlib import Path
 import re
@@ -62,6 +66,7 @@ LINK_MARKER = ".premierenux-source"  # a MediaCore folder that premiere_ext.py (
 VST3_ARCHES = ("x86_64-win", "arm64ec-win", "arm64x-win", "arm64-win", "x86-win")
 KINDS = ("CEP", "UXP", "MediaCore", "VST3")
 USAGE = """usage: premiere_extensions.py list PREFIX PP_DIR
+       premiere_extensions.py version PP_DIR
        premiere_extensions.py check PREFIX PP_DIR OUT_REG [CACHE]"""
 
 
@@ -181,32 +186,69 @@ def in_range(version, spec):
     return True
 
 
+def executable_version(path, *, product=True):
+    """Read VS_FIXEDFILEINFO from the PE resource section without loading a 750 MiB executable."""
+    try:
+        with path.open("rb") as stream:
+            if stream.read(2) != b"MZ":
+                return ()
+            stream.seek(60)
+            stream.seek(struct.unpack("<I", stream.read(4))[0])
+            header = stream.read(24)
+            if len(header) != 24 or header[:4] != b"PE\0\0":
+                return ()
+            count = struct.unpack_from("<H", header, 6)[0]
+            stream.seek(struct.unpack_from("<H", header, 20)[0], 1)
+            for _ in range(min(count, 96)):
+                section = stream.read(40)
+                if section[:8] != b".rsrc\0\0\0":
+                    continue
+                size, start = struct.unpack_from("<II", section, 16)
+                if not 32 <= size <= 64 * 1024 * 1024 or start + size > os.fstat(stream.fileno()).st_size:
+                    return ()
+                offset = start - start % mmap.ALLOCATIONGRANULARITY
+                with mmap.mmap(stream.fileno(), start + size - offset, access=mmap.ACCESS_READ, offset=offset) as data:
+                    tag = "VS_VERSION_INFO\0".encode("utf-16-le")
+                    at = data.rfind(tag, start - offset)
+                    if at < start - offset + 6:
+                        return ()
+                    length, value_size, kind = struct.unpack_from("<3H", data, at - 6)
+                    fixed = (at + len(tag) + 3) & ~3
+                    end = at - 6 + length
+                    if kind or value_size != 52 or not fixed + value_size <= end <= len(data):
+                        return ()
+                    if data[fixed:fixed + 4] != b"\xbd\x04\xef\xfe":
+                        return ()
+                    # The low word comes first in each little-endian DWORD.
+                    minor, major, _, patch = struct.unpack_from("<4H", data, fixed + (16 if product else 8))
+                    return (major, minor, patch) if major else ()
+    except (OSError, ValueError, struct.error):
+        pass
+    return ()
+
+
 def premiere_version(pp_dir):
-    """Premiere's version from its AMT\\application.xml, as numbers; () when it cannot be read."""
+    """Some 26.5.2 packages ship only the BridgeTalk base version in AMT."""
     if not pp_dir:
         return ()
     try:
         text = (Path(pp_dir) / "AMT" / "application.xml").read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return ()
-    m = re.search(r'<Data key="ProductVersion">\s*([0-9][0-9.]*)', text)
-    return numbers(m.group(1)) if m else ()
+        text = ""
+    m = re.search(r'<Data key="ProductVersion">\s*([0-9]+(?:\.[0-9]+)*)', text)
+    if m:
+        return numbers(m.group(1))
+    version = executable_version(Path(pp_dir) / "Adobe Premiere Pro.exe")
+    if version:
+        return version
+    base = re.search(r'<Data key="Specifier">\s*premierepro-(\d+\.\d+)\s*</Data>', text)
+    return numbers(base.group(1)) if base else ()
 
 
 def cep_version(pp_dir):
-    """The major version of Premiere's CEP (12 for PlugPlug.dll 12.2.0.6) from the version resource of PlugPlug.dll,
-    the VS_FIXEDFILEINFO after the name VS_VERSION_INFO; None when it cannot be read."""
-    if not pp_dir:
-        return None
-    try:
-        data = (Path(pp_dir) / "PlugPlug.dll").read_bytes()
-    except OSError:
-        return None
-    at = data.rfind("VS_VERSION_INFO".encode("utf-16-le"))
-    at = data.find(b"\xbd\x04\xef\xfe", at, at + 128) if at >= 0 else -1
-    if at < 0 or at + 12 > len(data):
-        return None
-    return struct.unpack_from("<I", data, at + 8)[0] >> 16 or None
+    """Major file version of PlugPlug.dll, independently of Premiere's product version."""
+    version = executable_version(Path(pp_dir) / "PlugPlug.dll", product=False) if pp_dir else ()
+    return version[0] if version else None
 
 
 def child(folder, *parts):
@@ -1295,16 +1337,23 @@ def save_cache(path, cache):
 
 
 def main(argv):
+    if len(argv) == 3 and argv[1] == "version":
+        print(".".join(map(str, premiere_version(argv[2]))))
+        return 0
     if len(argv) == 4 and argv[1] == "list":
         print(report(Prefix(argv[2], argv[3])))
         return 0
-    if len(argv) in (5, 6) and argv[1] == "check":
+    if len(argv) in (5, 6) and argv[1] in ("check", "launch-check"):
         px = Prefix(argv[2], argv[3])
         cache = load_cache(argv[5]) if len(argv) == 6 else None
         lines, wrote = check(px, argv[4], cache)
         if cache is not None:
             save_cache(argv[5], {k: v for k, v in cache.items() if os.path.isdir(k)})
-        print("\n".join(lines) if lines else "extensions: none apart from Premiere's own")
+        launch = argv[1] == "launch-check"
+        print("\n".join(lines) if lines else "extensions: none apart from Premiere's own",
+              file=sys.stderr if launch else sys.stdout)
+        if launch:
+            print(".".join(map(str, px.version)))
         return 0 if wrote else 1
     print(USAGE, file=sys.stderr)
     return 2

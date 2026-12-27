@@ -55,7 +55,7 @@ fi
 
 sec "Premiere Pro"
 if [ -f "$PP_DIR/Adobe Premiere Pro.exe" ]; then
-    PPV=$(sed -n 's/.*<Data key="ProductVersion">\([0-9][0-9.]*\).*/\1/p' "$PP_DIR/AMT/application.xml" 2> /dev/null | head -n 1)
+    PPV=$(prnux_pp_version "$PP_DIR")
     ok "$PP_DIR (version $PPV)"
     # the Object Mask tool (Premiere Pro 25 and newer) loads its models from a folder of the Windows installation
     case "${PPV%%.*}" in

@@ -131,8 +131,6 @@ ask_yn() { # "question" default(y|n)
     case "${a:-$2}" in [yYeE]*) return 0 ;; *) return 1 ;; esac
 }
 
-pp_version_of() { sed -n 's/.*<Data key="ProductVersion">\([0-9][0-9.]*\).*/\1/p' "$1/AMT/application.xml" 2> /dev/null | head -n 1; }
-
 # Windows partitions that are mounted here (also a dual-boot disk): they have a "Program Files" folder.
 windows_drives() {
     local d
@@ -183,7 +181,7 @@ else
         # the newest version is the default: the launcher writes the settings that 26 (2026) and 27 (2027) need
         i=1; DEF=1; DEF_V=""
         for d in "${CANDS[@]}"; do
-            v=$(pp_version_of "$d")
+            v=$(prnux_pp_version "$d")
             say "    $i) $d  (version ${v:-unknown})"
             if [ -n "$v" ] && { [ -z "$DEF_V" ] || [ "$(printf '%s\n%s\n' "$DEF_V" "$v" | sort -V | tail -n 1)" = "$v" ]; }; then
                 DEF=$i; DEF_V=$v
@@ -205,7 +203,7 @@ else
     if [ -z "$WIN" ] && [ -n "$PP_SRC" ]; then case "$PP_SRC" in */Program\ Files/Adobe/*) WIN=${PP_SRC%/Program Files/Adobe/*} ;; esac; fi
 fi
 [ -f "$PP_SRC/Adobe Premiere Pro.exe" ] || die "Adobe Premiere Pro.exe not found in: ${PP_SRC:-(none)}"
-PP_V=$(pp_version_of "$PP_SRC")
+PP_V=$(prnux_pp_version "$PP_SRC")
 good "Premiere Pro folder: $PP_SRC (version ${PP_V:-unknown})"
 case "$PP_V" in 24.4.*|25.*|26.*|27.*) ;; *) note "PremiereNux knows Premiere Pro 24.4, 25, 26 and 27; version ${PP_V:-unknown} may not start" ;; esac
 PP_MAJOR=$(printf '%s' "$PP_V" | cut -d. -f1)

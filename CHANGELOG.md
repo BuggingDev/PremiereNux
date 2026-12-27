@@ -7,6 +7,11 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- Premiere 26.5.2 now gets its Wine display and audio defaults even when the AMT
+  file omits the product version. Installation, diagnostics and extension checks
+  share the same version detection.
+- NuxLink keeps the separator in render names readable on Windows code pages.
+
 - A native X11 helper clears black menu remnants sooner on X11 and Xwayland.
   The Python fallback remains available.
 - The optional NVDEC reader skips unused colour conversions on forward jumps.

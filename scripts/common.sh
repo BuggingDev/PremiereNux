@@ -42,6 +42,14 @@ PRNUX_LOG_DIR="${PRNUX_LOG_DIR:-$PRNUX_HOME/logs}"
 PRNUX_VULKAN="${PRNUX_VULKAN:-auto}"
 export PRNUX_CONFIG PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_VULKAN
 
+# Standalone lookup for the installer, doctor and launches without extension checks.
+prnux_pp_version() {
+    if command -v python3 >/dev/null && [ -f "$PRNUX_SCRIPTS_DIR/premiere_extensions.py" ]; then
+        python3 -IB "$PRNUX_SCRIPTS_DIR/premiere_extensions.py" version "$1" && return 0
+    fi
+    sed -n 's/.*<Data key="ProductVersion">\([0-9][0-9.]*\).*/\1/p' "$1/AMT/application.xml" 2>/dev/null | head -n 1
+}
+
 # True when the GPU is reachable through Direct3D 12 (/dev/dxg): Vulkan then comes from Mesa's dzn and OpenGL from Mesa's
 # d3d12 driver. False on a host with a native GPU driver (NVIDIA, AMD, Intel): its own Vulkan and OpenGL are used.
 is_d3d12_host() { [ -e /dev/dxg ]; }
