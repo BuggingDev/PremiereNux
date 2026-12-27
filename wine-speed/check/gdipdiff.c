@@ -1313,6 +1313,44 @@ static void run_text_cache(void)
     target_destroy(&target);
 }
 
+/* Axis-aligned timeline thumbnails. Cover both scan directions, padded
+ * rows, fractional clipping, edge rounding and mirrored destinations. */
+static void run_thumbnails(void)
+{
+    DWORD source[53][76], target[46][96];
+    GpBitmap *src, *dst;
+    GpGraphics *g;
+    int i, x, y;
+
+    for (y = 0; y < 53; y++)
+        for (x = 0; x < 76; x++)
+            source[y][x] = 0x80000000 | (x * 123 + y * 19571) % 0x7fffff;
+    for (i = 0; i < 128; i++)
+    {
+        int stride = (i & 1 ? -1 : 1) * (int)sizeof(source[0]);
+        PixelFormat fmt = i & 2 ? PixelFormat24bppRGB : PixelFormat32bppPARGB;
+        REAL width = 12.25f + i % 74, height = 6.5f + i % 41;
+        REAL left = -3.25f, top = -2.75f;
+        GpStatus status;
+
+        memset(target, 0x40, sizeof(target));
+        if (i & 4) { left += width; width = -width; }
+        if (i & 8) { top += height; height = -height; }
+        GdipCreateBitmapFromScan0(73, 53, stride, fmt, (BYTE *)source[stride < 0 ? 52 : 0], &src);
+        GdipCreateBitmapFromScan0(96, 46, sizeof(target[0]), PixelFormat32bppARGB, (BYTE *)target, &dst);
+        GdipGetImageGraphicsContext((GpImage *)dst, &g);
+        GdipSetInterpolationMode(g, InterpolationModeNearestNeighbor);
+        GdipSetPixelOffsetMode(g, i & 16 ? PixelOffsetModeHalf : PixelOffsetModeNone);
+        if (i & 32) GdipSetCompositingMode(g, CompositingModeSourceCopy);
+        status = GdipDrawImageRectRect(g, (GpImage *)src, left, top, width, height,
+                i & 64 ? 0.75f : 0, 0, i & 64 ? 69.5f : 73, 53, UnitPixel, NULL, NULL, NULL);
+        GdipDeleteGraphics(g);
+        p("thumb %d %d %llx\n", i, status, fnv(target, sizeof(target)));
+        GdipDisposeImage((GpImage *)src);
+        GdipDisposeImage((GpImage *)dst);
+    }
+}
+
 static void run_targets(int iterations)
 {
     static const PixelFormat formats[] = {PixelFormat32bppARGB, PixelFormat32bppPARGB, PixelFormat32bppRGB,
@@ -1529,6 +1567,7 @@ int main(int argc, char **argv)
     p("families %d\n", family_count);
 
     run_resolutions();
+    run_thumbnails();
     run_targets(iterations);
     run_window(iterations / 10 + 1);
     run_metafiles(iterations / 5 + 1);

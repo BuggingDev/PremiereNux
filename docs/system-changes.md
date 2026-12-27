@@ -33,9 +33,12 @@ full log in `~/.local/share/premierenux/logs/install_<time>.log`.
 ## Fast updates
 
 `./update.sh` takes the plug-in installation lock, checks the scripts and builds the native helpers
-in a temporary directory. It replaces changed files under `scripts/`, the two helpers under `lib/`
+in a temporary directory. It replaces changed files under `scripts/`, the native helpers under `lib/`
 and the Vulkan manifest under `share/vulkan/implicit_layer.d/`. For an existing managed NVIDIA
 decoder, it also replaces `prnux-video.dll` in the prefix and its checksum in `premierenux-playback/`.
+The updater replaces the bundled runner’s GDI+ library only when it matches the previous
+PremiereNux build and the replacement matches the installer checksum. It skips external runners,
+symbolic links, stock Wine and custom builds. The scripts-only option skips all binaries.
 It keeps temporary hard links to the previous files during replacement. Build failures leave the
 installation intact. On a write error it restores previous files and removes newly installed files.
 

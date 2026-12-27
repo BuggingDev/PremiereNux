@@ -92,14 +92,28 @@ static int match_monitor(struct monitor_image *im, int sx, int sy, unsigned w, u
     /* Probe one column per possible minimum panel width. Read only the
      * changed rows and the short tail that can overlap a partial update. */
     for (x = sx; x < sx + (int)w; x += 192) {
-        for (y = sy < 103 ? 78 : sy - 25; y < end; ++y) {
+        for (y = sy < 103 ? 78 : sy - 25; y < end; ) {
             uint32_t *row = (uint32_t *)im->data + (size_t)y * stride;
             unsigned c = RGB(row[x]);
-            if ((c == 0 || c == 0xffffff) && RGB(row[x + stride]) == PANEL_RGB &&
+            /* Each candidate ends seven solid black or white rows, followed
+             * by three panel rows. A different colour rules out seven ends.
+             * A non-panel pixel three rows ahead rules out the next three. */
+            if (c != 0 && c != 0xffffff)
+            {
+                y += 7;
+                continue;
+            }
+            if (RGB(row[x + 3 * stride]) != PANEL_RGB)
+            {
+                y += 3;
+                continue;
+            }
+            if (RGB(row[x + stride]) == PANEL_RGB &&
                 RGB(row[x - 6 * stride]) == c && monitor_band(row, stride, im->width, x, band)) {
                 band->y = y - 6;
                 return 1;
             }
+            ++y;
         }
     }
     return 0;

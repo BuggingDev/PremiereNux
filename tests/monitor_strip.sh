@@ -38,6 +38,17 @@ int main(void)
             for (int j = 165; j < 165+w; ++j) assert(pixels[y+i][j] == 0xff1d1d1d);
         assert(!match_monitor(&image, 0, 0, 1152, 720, &band));
     }
+    /* A seven-row seam at every phase of both skip distances, with no
+     * matching pixels above it and a dirty region only one pixel high. */
+    for (int y = 78; y < 120; ++y) {
+        draw(90, 180, 500, 0, 0x202020);
+        for (int row = 70; row < 210; ++row)
+            for (int x = 90; x < 590; ++x)
+                pixels[row][x] = row >= y && row < y+7 ? 0xff000000 : 0xff1d1d1d;
+        for (int x = 90; x < 150; ++x) pixels[y+21][x] = 0x4096f3;
+        assert(match_monitor(&image, 114, y, 1, 1, &band));
+        assert(band.y == y && band.x == 90 && band.width == 500);
+    }
     draw(90, 320, 500, 0xffffff, 0x4096f3);
     assert(match_monitor(&image, 104, 340, 10, 2, &band));
     assert(pixels[320][91] == 0x1d1d1d);

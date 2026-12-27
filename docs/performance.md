@@ -133,6 +133,36 @@ During playback the interface thread was busy 97–98% of the time with the stoc
 version); the 95th percentile changes little. The screenshots of both runs, at the start and after the last step, are
 the same.
 
+### Timeline thumbnails and controls in Premiere 2027
+
+For an axis-aligned nearest-neighbour draw, GDI+ can read the selected pixels
+directly from a 24-bit BGR or 32-bit premultiplied bitmap. It computes the source
+columns once per thumbnail. The fast path uses the original sampling order and
+rounding. Draws wider than 1,024 pixels, custom image attributes and rotated
+images keep the general sampler. In bitmap controls, transparent groups of four
+pixels between icons can be skipped and opaque groups copied.
+
+A Wine 11.17 comparison with commit `6b056ce` used five alternating runs of
+`gdipbench.sh`, 450 rounds each. Medians in microseconds per draw on this machine
+varied with system load.
+
+| Draw | Previous | Updated |
+| --- | ---: | ---: |
+| Cropped thumbnail from a 640×360 frame | 397.27 | 14.79 |
+| 961×35 bitmap strip | 79.02 | 51.97 |
+| Text on a bitmap | 19.54 | 21.21 |
+| Text on a memory DC | 33.75 | 35.94 |
+
+All five pairs produced identical pixel hashes. The three seeds of
+`gdipdiff.sh` also matched, including 128 thumbnail cases per seed. A separate
+Premiere 27.0.1 build 7 run in Xvfb opened a ten-clip sequence and the NuxLink
+panel with the new DLL. These timings cover individual drawing calls only.
+
+The Linux X11 helper also skips impossible matches when checking the seven-row
+monitor seam. In a 3840×2160 synthetic repaint with a black preview on a dark
+background, the check took 35 µs of CPU time at the median, down from 391 µs
+(five runs of 600 checks per version).
+
 ### Launch and extensions
 
 The launcher reads Wine’s user registry once for menus and extensions. Extension

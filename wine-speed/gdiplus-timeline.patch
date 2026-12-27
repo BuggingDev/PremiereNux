@@ -1,0 +1,164 @@
+PremiereNux: read only the pixels used by timeline thumbnails and skip blank groups between icons.
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -650,7 +650,26 @@
+                                                src_row[last - 4]) & 0xff000000))
+                     last -= 4;
+             }
+-            for (x = first; x < last; x++)
++            /* Between toolbar icons there are long transparent runs too.
++             * Whole opaque groups need no read of the destination. */
++            x = first;
++            if (comp_mode != CompositingModeSourceCopy)
++            {
++                for (; x <= last - 4; x += 4)
++                {
++                    const ARGB *p = src_row + x;
++                    if (!((p[0] | p[1] | p[2] | p[3]) & 0xff000000)) continue;
++                    if (format != PixelFormat32bppRGB && (p[0] & p[1] & p[2] & p[3]) >= 0xff000000)
++                        memcpy(dst_row + (x + dst_x), p, 4 * sizeof(*p));
++                    else
++                    {
++                        INT i;
++                        for (i = 0; i < 4; i++)
++                            blend_32bpp_pixel(format, comp_mode, fmt, &dst_row[x + i + dst_x], p[i]);
++                    }
++                }
++            }
++            for (; x < last; x++)
+                 blend_32bpp_pixel(format, comp_mode, fmt, &dst_row[x + dst_x], src_row[x]);
+         }
+
+@@ -3837,6 +3856,54 @@
+     return TRUE;
+ }
+
++/* Timeline thumbnails sample a few thousand pixels from a much larger
++ * BGR frame. Keep the same sequence of floating point additions as the
++ * general sampler, including the cropped origin and half-pixel rounding. */
++#define THUMBNAIL_COLUMNS 1024
++static void sample_thumbnail(const GpBitmap *bitmap, ARGB *dst, INT width, INT height,
++        GpPointF origin, REAL dx, REAL dy, REAL srcx, REAL srcy, REAL srcwidth, REAL srcheight,
++        PixelOffsetMode mode)
++{
++    INT columns[THUMBNAIL_COLUMNS], x, y, first = width, last = 0;
++    const REAL offset = mode == PixelOffsetModeHalf || mode == PixelOffsetModeHighQuality ? 0.0f : 0.5f;
++    const INT bytes = bitmap->format == PixelFormat24bppRGB ? 3 : 4;
++    REAL pos = origin.X;
++
++    /* The valid part of an axis-aligned row is contiguous. Bits outside
++     * it retain the zero from calloc (default clamp colour). */
++    for (x = 0; x < width; x++, pos += dx)
++    {
++        INT col;
++        if (!(pos >= srcx && pos < srcx + srcwidth)) continue;
++        col = (INT)(pos + offset);
++        if (col >= bitmap->width) continue;
++        if (x < first) first = x;
++        last = x + 1;
++        columns[x] = col * bytes;
++    }
++    if (!last) return;
++    for (y = 0; y < height; y++, origin.Y += dy, dst += width)
++    {
++        const BYTE *row;
++        INT index;
++        if (!(origin.Y >= srcy && origin.Y < srcy + srcheight)) continue;
++        index = (INT)(origin.Y + offset);
++        if (index >= bitmap->height) continue;
++        row = bitmap->bits + (LONGLONG)index * bitmap->stride;
++        if (bytes == 3)
++        {
++            for (x = first; x < last; x++)
++            {
++                const BYTE *p = row + columns[x];
++                dst[x] = 0xff000000u | (p[2] << 16) | (p[1] << 8) | p[0];
++            }
++        }
++        else
++            for (x = first; x < last; x++)
++                memcpy(dst + x, row + columns[x], sizeof(*dst));
++    }
++}
++
+ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image,
+      GDIPCONST GpPointF *points, INT count, REAL srcx, REAL srcy, REAL srcwidth,
+      REAL srcheight, GpUnit srcUnit, GDIPCONST GpImageAttributes* imageAttributes,
+@@ -3937,6 +4004,7 @@
+             int i, x, y, src_stride, dst_stride, dst_width, dst_height;
+             LPBYTE src_data, src_copy, dst_data, dst_dyn_data=NULL;
+             BitmapData lockeddata;
++            BOOL thumbnail = FALSE;
+             InterpolationMode interpolation = graphics->interpolation;
+             PixelOffsetMode offset_mode = graphics->pixeloffset;
+             static const GpImageAttributes defaultImageAttributes = {WrapModeClamp, 0, FALSE};
+@@ -3988,6 +4056,19 @@
+                 src_area.Width > INT_MAX / src_area.Height)
+                 return InvalidParameter;
+
++            /* Keep the image locked until all samples are in the separate destination buffer. */
++            if (do_resampling && interpolation == InterpolationModeNearestNeighbor &&
++                imageAttributes == &defaultImageAttributes && bitmap->bits &&
++                (bitmap->format == PixelFormat24bppRGB || bitmap->format == PixelFormat32bppPARGB) &&
++                ptf[0].X == ptf[2].X && ptf[0].Y == ptf[1].Y &&
++                srcx >= 0 && srcy >= 0 && srcx + srcwidth <= bitmap->width && srcy + srcheight <= bitmap->height &&
++                bitmap->width <= INT_MAX / 4 && bitmap->height <= INT_MAX / 4 &&
++                dst_area.right - dst_area.left <= THUMBNAIL_COLUMNS &&
++                image_lock(&bitmap->image))
++            {
++                thumbnail = !bitmap->lockmode;
++                if (!thumbnail) image_unlock(&bitmap->image);
++            }
+             /* Premultiplied pixels drawn as they are need no copy: the bits of the bitmap are read in place, unless
+              * they are locked, or are those that are drawn on. */
+             src_copy = NULL;
+@@ -4013,7 +4094,9 @@
+             else
+                 src_data = NULL;
+
+-            if (!src_data)
++            if (thumbnail)
++                lockeddata.PixelFormat = PixelFormat32bppPARGB;
++            else if (!src_data)
+             {
+             src_data = src_copy = calloc(src_area.Width * src_area.Height, sizeof(ARGB));
+             if (!src_data)
+@@ -4069,6 +4152,7 @@
+                 stat = GdipInvertMatrix(&dst_to_src);
+                 if (stat != Ok)
+                 {
++                    if (thumbnail) image_unlock(&bitmap->image);
+                     free(src_copy);
+                     return stat;
+                 }
+@@ -4085,12 +4169,14 @@
+                 if (dst_width <= 0 || dst_height <= 0 ||
+                     dst_width > INT_MAX / dst_height)
+                 {
++                    if (thumbnail) image_unlock(&bitmap->image);
+                     free(src_copy);
+                     return InvalidParameter;
+                 }
+                 dst_data = dst_dyn_data = calloc(dst_width * dst_height, sizeof(ARGB));
+                 if (!dst_data)
+                 {
++                    if (thumbnail) image_unlock(&bitmap->image);
+                     free(src_copy);
+                     return OutOfMemory;
+                 }
+@@ -4103,6 +4189,13 @@
+                 src_pointf_row.Y = dst_to_src.matrix[5] +
+                                    dst_area.left * x_dy + dst_area.top * y_dy;
+
++                if (thumbnail)
++                {
++                    sample_thumbnail(bitmap, dst_color, dst_width, dst_height, src_pointf_row,
++                                     x_dx, y_dy, srcx, srcy, srcwidth, srcheight, offset_mode);
++                    image_unlock(&bitmap->image);
++                }
++                else
+                 for (y = dst_area.top; y < dst_area.bottom;
+                      y++, src_pointf_row.X += y_dx, src_pointf_row.Y += y_dy)
+                 {

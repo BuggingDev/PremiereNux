@@ -7,6 +7,10 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- Timeline thumbnails can read just the source pixels they display. The GDI+
+  bitmap renderer skips transparent gaps between icons. The X11 monitor seam
+  check skips rows that cannot match. See the [drawing measurements](docs/performance.md#timeline-thumbnails-and-controls-in-premiere-2027).
+
 - The launcher shares one Wine registry read across menu and extension checks.
   Extension scans avoid rewriting an unchanged cache.
 - On X11 and Xwayland, the native helper can wait for repaint events on visible

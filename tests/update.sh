@@ -66,6 +66,30 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path.cwd()))
 from tools import update
 
+home = Path(sys.argv[1]) / "drawing"
+dll = home / "runner/lib/wine/x86_64-windows/gdiplus.dll"
+dll.parent.mkdir(parents=True)
+dll.write_bytes(b"custom")
+dll.chmod(0o644)
+with patch.dict(update.os.environ, WINE_BIN_DIR=str(home / "runner/bin")):
+    assert not list(update.drawing_library(home))
+    with patch.object(update, "PREVIOUS_GDIPLUS", update.sha256(b"custom").hexdigest()):
+        changes = list(update.drawing_library(home))
+        assert changes == [(dll, Path("wine-speed/gdiplus.dll").read_bytes(), 0o644)]
+        with patch.object(update, "ROOT", home):
+            (home / "wine-speed").mkdir()
+            (home / "wine-speed/gdiplus.dll").write_bytes(b"wrong")
+            (home / "install.sh").write_text("GDIPLUS_SHA=bad")
+            try:
+                list(update.drawing_library(home))
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("accepted a modified build")
+        dll.rename(dll.with_suffix(".original"))
+        dll.symlink_to(dll.with_suffix(".original"))
+        assert not list(update.drawing_library(home))
+
 directory = Path(sys.argv[1]) / "rollback"
 directory.mkdir()
 first, second, third = (directory / name for name in ["first", "second", "third"])

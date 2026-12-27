@@ -36,6 +36,27 @@ def scripts(home):
         yield home / "scripts" / path.name, data, 0o755
 
 
+# The shipped PremiereNux build before the timeline sampler. Leave stock
+# Wine, custom builds and runners outside this installation untouched.
+PREVIOUS_GDIPLUS = "2a6da8e583fcdff03a921179ebfd186f37c0534f9a8a0ee850a970affcd3f646"
+
+
+def drawing_library(home):
+    runner = home / "runner"
+    if Path(os.environ.get("WINE_BIN_DIR", "")).absolute() != runner / "bin":
+        return
+    path = runner / "lib/wine/x86_64-windows/gdiplus.dll"
+    if not path.is_file() or path.resolve() != path or sha256(path.read_bytes()).hexdigest() != PREVIOUS_GDIPLUS:
+        return
+    source = ROOT / "wine-speed/gdiplus.dll"
+    validate(source, ROOT)
+    data = source.read_bytes()
+    pin = "GDIPLUS_SHA=" + sha256(data).hexdigest()
+    if pin not in (ROOT / "install.sh").read_text().splitlines():
+        raise ValueError("gdiplus.dll does not match the pin in install.sh")
+    yield path, data, stat.S_IMODE(path.stat().st_mode)
+
+
 def helpers(home, prefix, temp):
     for folder, name in (("x11-drop", "premierenux_drop.so"), ("vk-present", "premierenux_present.so")):
         out = temp / name
@@ -51,6 +72,8 @@ def helpers(home, prefix, temp):
     layer = json.loads((temp / manifest).read_bytes())
     layer["layer"]["library_path"] = str(home / "lib/premierenux_present.so")
     yield home / "share/vulkan/implicit_layer.d" / manifest, (json.dumps(layer, indent=4) + "\n").encode(), 0o644
+
+    yield from drawing_library(home)
 
     # Refresh only our own installed Winelib decoder. Never patch a plug-in on update.
     receipt = prefix / "premierenux-playback/NukeAV-5.1.4.sha256"

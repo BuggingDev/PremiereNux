@@ -234,6 +234,7 @@ else
     if patch -d "$t/b" -p1 --quiet --forward < wine-speed/gdiplus-draw.patch > /dev/null; then
         echo "wine_speed: gdiplus-draw.patch applies after gdiplus-flush.patch"
         patch -d "$t/b" -p1 --quiet --forward < wine-speed/gdiplus-labels.patch || fail=1
+        patch -d "$t/b" -p1 --quiet --forward < wine-speed/gdiplus-timeline.patch || fail=1
     else
         echo "wine_speed: FAILED: wine-speed/gdiplus-draw.patch does not apply"; fail=1
     fi
