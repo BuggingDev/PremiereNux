@@ -9,7 +9,15 @@ set -eu
 cd "$(dirname "$0")/.."
 command -v python3 > /dev/null 2>&1 || { echo "thread hints: skipped (no python3)"; exit 0; }
 tmp=$(mktemp -d)
+fake=
 trap 'kill "$fake" 2> /dev/null || true; rm -rf -- "$tmp"' EXIT
+for mode in python native; do
+if [ "$mode" = native ]; then
+    command -v cc >/dev/null || break
+    bash latency/build.sh "$tmp/helper"
+    cc -Wall -Wextra -std=c11 -O2 tests/native_latency.c -o "$tmp/native-check"
+    "$tmp/native-check"
+fi
 python3 -I - > "$tmp/tids" <<'PY' &
 import ctypes, os, sys, threading, time
 libc = ctypes.CDLL(None, use_errno=True)
@@ -34,7 +42,11 @@ for n, delay in (('Display Thread', 0.2), ('AR::AudioPrefetch', 2.2), ('ML::Play
 time.sleep(60)
 PY
 fake=$!
-timeout 6 python3 -I scripts/premiere_latency.py "$fake" > "$tmp/log" 2>&1 || true
+if [ "$mode" = native ]; then
+    PRNUX_NVDEC=0 timeout 6 "$tmp/helper" watch "$fake" off > "$tmp/log" 2>&1 || true
+else
+    timeout 6 python3 -I scripts/premiere_latency.py "$fake" > "$tmp/log" 2>&1 || true
+fi
 nice_limit=$(( 20 - $(ulimit -H -e) ))  # the lowest nice value this user may set
 # root (CAP_SYS_NICE) is not held to that limit: -20 is reached when this user may set any value
 [ "$(nice -n -40 nice 2> /dev/null)" != -20 ] || nice_limit=-20
@@ -72,6 +84,10 @@ done < "$tmp/tids"
 [ "$(wc -l < "$tmp/log")" = 11 ] || { echo "thread hints: FAILED: wanted 11 lines:"; cat "$tmp/log"; fail=1; }
 [ "$fail" = 0 ] && echo "thread hints: passed"
 [ "$fail" = 0 ] || exit "$fail"
+kill "$fake" 2>/dev/null || true
+wait "$fake" 2>/dev/null || true
+fake=
+done
 # Simulate a playback thread exiting after its workers have passed the
 # name discovery window. No real process priorities are changed here.
 python3 -IB - "$tmp" <<'PY'

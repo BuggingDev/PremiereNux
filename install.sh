@@ -952,6 +952,7 @@ step "Drop library"
 # black, and so do Premiere's eyedroppers without it. The launcher loads it with LD_PRELOAD.
 DROP_LIB="$PRNUX_HOME/lib/premierenux_drop.so"
 if have cc || have gcc || have clang; then
+    soft "building the native latency helper" bash "$HERE/latency/build.sh" "$PRNUX_HOME/lib/premierenux-latency"
     soft "building the native X11 popup helper" bash "$HERE/x11-panels/build.sh" "$PRNUX_HOME/lib/premierenux-panels"
     soft "building premierenux_drop.so" bash "$HERE/x11-drop/build.sh" "$DROP_LIB"
 else

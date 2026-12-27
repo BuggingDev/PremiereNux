@@ -10,7 +10,7 @@
 # off). Wine loads premierenux_drop.so, which lets a dialog that Premiere opens for dropped files take clicks and keys,
 # and the eyedroppers take colors from the screen on Xwayland (PRNUX_DROP_FIX=0 leaves it out, PRNUX_SCREEN_READ=0 only
 # the latter). Premiere runs in a systemd scope of its own that comes first for CPU and disk time and keeps it in memory
-# (PRNUX_PRIORITY=0 leaves it out), and premiere_latency.py gives its interface, playback, display and audio threads a
+# (PRNUX_PRIORITY=0 leaves it out), and the native helper (fallback premiere_latency.py) gives its interface, playback, display and audio threads a
 # short time slice (PRNUX_THREAD_HINTS=0 leaves that out). PRNUX_AUDIO_LATENCY=MS asks the sound server for a buffer of
 # MS milliseconds (as PULSE_LATENCY_MSEC does). Under a tr_TR locale Premiere runs with en_US.UTF-8 (PRNUX_LOCALE_FIX=0
 # keeps tr_TR). Wine draws through its X11 driver, on Xwayland under a Wayland desktop; PRNUX_DISPLAY=wayland takes
@@ -39,6 +39,10 @@ launch_error() {
     notify_user "$1"
     exit "${2:-1}"
 }
+# One local C helper handles timer slack, CPU wake-up and thread scheduling.
+# Older installations keep the Python paths until a native build is available.
+latency_helper="$PRNUX_HOME/lib/premierenux-latency"
+if [ "${PRNUX_NATIVE_LATENCY:-1}" != 1 ] || [ ! -x "$latency_helper" ]; then latency_helper=; fi
 # Timer slack: Linux lets a timer of an ordinary thread fire up to 50 us late, to group wake-ups. The launcher sets 1 ns
 # for itself (prctl PR_SET_TIMERSLACK) and runs again, and the wineserver, Premiere and every process they start inherit
 # it: a thread that sleeps 2 ms woke 54 us late at the median, 1 ns slack 4 us (docs/performance.md).
@@ -46,7 +50,10 @@ launch_error() {
 case "${PRNUX_TIMER_SLACK_NS:-1}" in
     0 | '' | *[!0-9]*) ;;
     *)
-        if [ -z "${PRNUX_TIMER_SLACK_SET:-}" ] && command -v python3 > /dev/null 2>&1; then
+        if [ -z "${PRNUX_TIMER_SLACK_SET:-}" ] && [ -n "$latency_helper" ]; then
+            export PRNUX_TIMER_SLACK_SET="${PRNUX_TIMER_SLACK_NS:-1}"
+            exec "$latency_helper" timer "$PRNUX_TIMER_SLACK_SET" "$BASH" "${BASH_SOURCE[0]}" "$@"
+        elif [ -z "${PRNUX_TIMER_SLACK_SET:-}" ] && command -v python3 > /dev/null 2>&1; then
             export PRNUX_TIMER_SLACK_SET="${PRNUX_TIMER_SLACK_NS:-1}"
             exec python3 -I -c 'import ctypes, os, sys
 ctypes.CDLL(None, use_errno=True).prctl(29, int(os.environ["PRNUX_TIMER_SLACK_SET"]), 0, 0, 0)
@@ -356,18 +363,28 @@ if [ "${PRNUX_PRIORITY:-1}" = 1 ] && command -v systemd-run > /dev/null 2>&1; th
             > "$LOGD/priority.log"
     fi
 fi
-# Deep idle states: while Premiere runs, cpu_latency.py keeps a request on /dev/cpu_dma_latency that holds every core in
+# Deep idle states: while Premiere runs, the native helper (fallback cpu_latency.py) keeps a request on /dev/cpu_dma_latency that holds every core in
 # the idle states that wake up within PRNUX_CPU_WAKE_US microseconds (default 0: polling alone, the shortest wake-up and
 # the most power; 2 also allows C1E on Intel; off leaves them). A thread that sleeps 2 ms woke 10 us late at the 99th
 # percentile with this and the timer slack, 100 to 650 us without (docs/performance.md).
 cpu_pid=
+# For an untimed launch the thread watcher can own the same QoS descriptor.
+native_watch=0
+if [ -n "$latency_helper" ] && [ "$SECS" = 0 ] && [ "${PRNUX_THREAD_HINTS:-1}" = 1 ]; then
+    native_watch=1
+fi
 if [ -n "${PRNUX_TIMER_SLACK_SET:-}" ]; then echo "cpu: timer slack ${PRNUX_TIMER_SLACK_SET} ns for Premiere's processes"
 else echo "cpu: the kernel's timer slack (PRNUX_TIMER_SLACK_NS=${PRNUX_TIMER_SLACK_NS:-1})"; fi > "$LOGD/cpu.log"
 case "${PRNUX_CPU_WAKE_US:-0}" in
     '' | *[!0-9]*) echo "cpu: the CPUs keep their deep idle states (PRNUX_CPU_WAKE_US=${PRNUX_CPU_WAKE_US:-})" \
                        >> "$LOGD/cpu.log" ;;
     *)
-        if command -v python3 > /dev/null 2>&1; then
+        if [ -n "$latency_helper" ]; then
+            if [ "$native_watch" = 0 ]; then
+                "$latency_helper" hold "$$" "${PRNUX_CPU_WAKE_US:-0}" >> "$LOGD/cpu.log" 2>&1 &
+                cpu_pid=$!
+            fi
+        elif command -v python3 > /dev/null 2>&1; then
             python3 -I "$HERE/cpu_latency.py" "${PRNUX_CPU_WAKE_US:-0}" "$$" >> "$LOGD/cpu.log" 2>&1 &
             cpu_pid=$!
         fi ;;
@@ -431,7 +448,10 @@ else
         fi
     fi
     latency_pid=
-    if [ "${PRNUX_THREAD_HINTS:-1}" = 1 ] && command -v python3 > /dev/null 2>&1; then
+    if [ "$native_watch" = 1 ]; then
+        "$latency_helper" watch "$premiere_pid" "${PRNUX_CPU_WAKE_US:-0}" > "$LOGD/latency.log" 2>> "$LOGD/cpu.log" &
+        latency_pid=$!
+    elif [ "${PRNUX_THREAD_HINTS:-1}" = 1 ] && command -v python3 > /dev/null 2>&1; then
         python3 -I "$HERE/premiere_latency.py" "$premiere_pid" > "$LOGD/latency.log" 2>&1 &
         latency_pid=$!
     fi

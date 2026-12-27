@@ -167,6 +167,12 @@ else warn "nice values cannot go below 0 here (RLIMIT_NICE $NICE_HARD): Wine lea
 # premiere_latency.py: a short time slice (Linux 6.12 and newer) and a minimum utilization for the interface, playback,
 # display and audio threads; each is tried on a short-lived command here
 if [ "${PRNUX_THREAD_HINTS:-1}" = 0 ]; then warn "PRNUX_THREAD_HINTS=0: Premiere's interface, playback, display and audio threads get no hints"
+elif [ "${PRNUX_NATIVE_LATENCY:-1}" = 1 ] && [ -x "$PRNUX_HOME/lib/premierenux-latency" ]; then
+    if read -r slice util < <("$PRNUX_HOME/lib/premierenux-latency" probe); then
+        ok "native latency helper: scheduling slice ${slice} ns, minimum utilization $util"
+        [ "$slice" = 500000 ] || warn "thread hints: the kernel did not apply a 0.5 ms slice"
+        [ "$util" = 512 ] || warn "thread hints: the kernel did not apply the minimum utilization"
+    else warn "native latency helper: scheduling hints unavailable"; fi
 elif ! command -v python3 > /dev/null 2>&1; then warn "python3 missing: Premiere's interface, playback, display and audio threads get no hints"
 else
     if chrt --other --sched-runtime 500000 0 grep -q 'se.slice *: *500000$' /proc/self/sched 2> /dev/null; then

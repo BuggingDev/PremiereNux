@@ -41,6 +41,7 @@ cmp scripts/launch_premiere.sh "$launcher"
 ./update.sh --scripts-only | grep -q 'Already up to date'
 if command -v cc >/dev/null; then
     ./update.sh >/dev/null
+    [ -x "$PRNUX_HOME/lib/premierenux-latency" ]
     [ -s "$PRNUX_HOME/lib/premierenux_drop.so" ]
     [ -s "$PRNUX_HOME/lib/premierenux_present.so" ]
     if pkg-config --exists xcb 2>/dev/null; then

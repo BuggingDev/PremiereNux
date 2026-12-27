@@ -17,6 +17,7 @@ touch "$PP_DIR/Adobe Premiere Pro.exe"
 ln -s /bin/false "$WINE_BIN_DIR/wineserver"
 cat > "$WINE_BIN_DIR/wine" <<'FAKE'
 #!/bin/bash
+printf "Adobe Premiere" > /proc/self/comm
 sleep 1
 {
     echo "slack=$(cat /proc/self/timerslack_ns)"
@@ -51,6 +52,30 @@ PRNUX_UI_TEXT=0 PRNUX_SURFACE_FLUSH_MS=4 scripts/launch_premiere.sh > /dev/null 
 check "small label smoothing can be disabled" '^ui_text=0$' "$RESULT"
 check "PRNUX_SURFACE_FLUSH_MS stays the user's" '^flush=4$' "$RESULT"
 check "PRNUX_CPU_WAKE_US=off leaves the idle states" 'keep their deep idle states' "$LOGD/cpu.log"
+
+if command -v cc >/dev/null; then
+    helper="$PRNUX_HOME/lib/premierenux-latency"
+    bash latency/build.sh "$helper"
+    export PRNUX_NATIVE_LATENCY=1
+    for hints in 0 1; do
+        PRNUX_TIMER_SLACK_NS=1234 PRNUX_THREAD_HINTS=$hints scripts/launch_premiere.sh >/dev/null 2>&1
+        LOGD=$(cat "$PRNUX_LOG_DIR/LATEST")
+        check "native timer slack" '^slack=1234$' "$RESULT"
+        if [ -w /dev/cpu_dma_latency ]; then
+            check "native CPU request" '^dma=0$' "$RESULT"
+        fi
+        check "native CPU request log" 'cpu_dma_latency' "$LOGD/cpu.log"
+        if [ "$hints" = 1 ]; then
+            check "combined watcher" 'Adobe Premiere: nice' "$LOGD/latency.log"
+        else
+            [ ! -e "$LOGD/latency.log" ]
+        fi
+    done
+    PRNUX_CPU_WAKE_US=off PRNUX_THREAD_HINTS=1 scripts/launch_premiere.sh >/dev/null 2>&1
+    LOGD=$(cat "$PRNUX_LOG_DIR/LATEST")
+    check "thread hints without an idle-state request" 'Adobe Premiere: nice' "$LOGD/latency.log"
+    check "native CPU request disabled" 'keep their deep idle states' "$LOGD/cpu.log"
+fi
 
 [ "$fail" = 0 ] && echo "cpu_latency: passed" || echo "cpu_latency: FAILED"
 exit "$fail"

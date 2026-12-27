@@ -104,7 +104,7 @@ git pull --ff-only
 ./update.sh
 ```
 
-The updater works offline once you have the checkout. It refreshes the scripts, X11 helpers,
+The updater works offline once you have the checkout. It refreshes the scripts, native latency helper, X11 helpers,
 Vulkan layer and the [optional NVIDIA decoder](playback/README.md) if already installed.
 It also upgrades the previous PremiereNux build of GDI+ in the bundled Wine runner.
 It leaves stock and custom GDI+ builds, plug-ins, preferences, CUDA selection, projects and media alone.
@@ -470,6 +470,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_LOCALE_FIX=0` | 1 | keep a Turkish (`tr_TR`) locale for Premiere (see [Troubleshooting](#troubleshooting)) |
 | `PRNUX_NVDEC=0` | 1 when installed | let NukeAV handle all frames without the [optional native H.264 reader](playback/README.md) |
 | `PRNUX_VIDEO_TRACE=1` | 0 | log native cache hits, seeks, fallbacks and request times for `scripts/doctor.sh` |
+| `PRNUX_NATIVE_LATENCY=0` | 1 | use the Python helpers for timer slack, CPU wake-up and thread scheduling |
 | `PRNUX_THREAD_HINTS=0` | 1 | leave out the priority hints for the threads that playback and clicks wait for |
 | `PRNUX_SURFACE_FLUSH_MS=N` | 1 | how often, in ms, `wine-speed/`'s gdiplus hands what was drawn to the screen; 0 turns it off |
 | `PRNUX_PRESENT_FIX=0` | 1 | leave out the Vulkan present layer |

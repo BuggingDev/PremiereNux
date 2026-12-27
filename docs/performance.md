@@ -430,7 +430,7 @@ set up and `doctor.sh` reports:
   next login). In a process of normal priority Wine then gives a *time critical* thread -11, a *highest* one -3 and an
   *above normal* one -1, a *below normal* one 2 and an *idle* one 11. Wine's own sound threads on the Linux side never
   got theirs; with `wine-speed/` they run at -11 too (see [The sound clock](#the-sound-clock)).
-- **Thread hints.** The launcher's `premiere_latency.py` gives the interface, playback, display and audio threads, the
+- **Thread hints.** The launcher's scheduling helper gives the interface, playback, display and audio threads, the
   threads that take a frame to the screen (DXVK's `dxvk-cs`, `dxvk-submit` and `dxvk-queue`, vkd3d-proton's
   `vkd3d_queue` and `vkd3d_fence`, Premiere's `AsyncDisplaySurface`, `wine-speed/`'s `gdiplus_flush`) and
   Wine's sound threads a short time slice, a
@@ -461,7 +461,28 @@ that does not take the property for a scope gets the scope without it.
 
 ## Thread hints
 
-Inside the scope, `scripts/premiere_latency.py` gives the interface thread, the playback module (shown as
+The [C helper](../latency/latency.c) sets timer slack before the launcher starts Wine.
+For a normal launch, one process watches the editor’s threads and holds the CPU
+wake-up request. It uses a Linux process descriptor when available to release
+the request as soon as the editor exits. If the native build is missing or
+`PRNUX_NATIVE_LATENCY=0` is set, the launcher uses the Python helpers.
+
+A local test used a stand-in process with 200 sleeping threads, five named
+workers and NVDEC discovery enabled. The table shows medians of three runs
+per watcher. CPU time and resident memory were sampled 3.1 seconds after
+starting each watcher, with CPU wake-up requests disabled.
+
+| Watcher measurement | Python | C |
+| --- | ---: | ---: |
+| Time to first reported hint | 69.04 ms | 2.94 ms |
+| CPU time | 133.81 ms | 20.10 ms |
+| Resident memory | 17,352 KiB | 2,248 KiB |
+
+A separate Wine run in Xvfb opened a generated clip in Premiere 27.0.1 build 7.
+The native helper used 2,200 KiB and reported 500,000 ns slices for the interface,
+playback and audio threads. These measurements cover the helper alone.
+
+Inside the scope, `premierenux-latency` gives the interface thread, the playback module (shown as
 `ML::PlayModuleT` in Linux), *Display Thread*, *AsyncDisplaySurface*, *AR::AudioPrefetch*, the threads of DXVK and vkd3d-proton that
 take a frame to the screen, `gdiplus_flush` and Wine's sound threads (`audio_client_timer`,
 `audio_client_main` and `winmm_devices`, by the names that `wine-speed/` gives them) a time slice of 0.5 ms in place of
@@ -491,7 +512,7 @@ buffer:
   sets 1 ns for itself (`prctl(PR_SET_TIMERSLACK)`) and runs again, so the wineserver, Premiere and every process they
   start inherit it. `PRNUX_TIMER_SLACK_NS` sets another value, 0 leaves the kernel's.
 - **Deep idle states.** A core that idles in C6 to C10 takes 220 to 680 us to wake up (Intel Core i5-12400F, as
-  `intel_idle` reports it). While Premiere runs, `scripts/cpu_latency.py` keeps a request on `/dev/cpu_dma_latency`
+  `intel_idle` reports it). While Premiere runs, the latency helper keeps a request on `/dev/cpu_dma_latency`
   (Linux PM QoS) that holds every core in the idle states that wake up within `PRNUX_CPU_WAKE_US` microseconds:
   0 (the default) leaves polling alone, which is the shortest wake-up and the highest power draw of an idle core; 2
   also allows C1E; `off` leaves the idle states. The request ends with the launcher. The device needs write access:
