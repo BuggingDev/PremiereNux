@@ -148,7 +148,7 @@ also:
 - moves popups that Wine leaves behind as black boxes behind Premiere's main window.
 
 Nothing of it outlasts Premiere except the files above. The settings that turn each part off are in the README's
-[Settings](../README.md#settings) table.
+[Settings](../GUIDE.md#settings) table.
 
 ## Network use
 

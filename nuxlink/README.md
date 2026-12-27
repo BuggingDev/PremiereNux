@@ -5,6 +5,8 @@ same source files. The return trip uses a rendered version, so Premiere can play
 After Effects closed. This is a local workflow with no network service or background daemon.
 It does not implement Adobe's live Dynamic Link protocol.
 
+For clips using the .influx suffix, [install Influx in both editors](../INFLUX.md).
+
 ## Pair the editors
 
 Keep current checkouts of [NuxFX](https://github.com/BuggingDev/NuxFX) and PremiereNux
