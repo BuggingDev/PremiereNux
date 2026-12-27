@@ -42,6 +42,10 @@ const clip = (a,b,trim,name) => ({
 const first=clip(10,15,3,"base"), upper=clip(12,17,4,"overlay");
 const tracks=[{clips:collection([first])},{clips:collection([upper])}];
 tracks.numTracks=2;
+// No Premiere API calls beyond the final selected cut, even with many later tracks.
+tracks[1].clips.push({isSelected(){throw Error("scanned unrelated cuts");}});
+tracks.push({get clips(){throw Error("scanned unrelated tracks");}});
+tracks.numTracks=3;
 const bin={name:"NuxLink",type:2,children:collection([])};
 const p={path:"C:\\İş.prproj",rootItem:{children:collection([bin])},
     activeSequence:{getSelection:()=>[first,upper],videoTracks:tracks,timebase:"8475667200",frameSizeHorizontal:1920,frameSizeVertical:1080,name:"Edit"},

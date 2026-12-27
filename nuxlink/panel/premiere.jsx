@@ -43,10 +43,10 @@ var NuxLink = (function () {
         if (!count) throw Error("Select video clips in the timeline.");
         // A single video selection needs no scan across thousands of unrelated cuts.
         var tracks = seq.videoTracks, trackCount = count === 1 ? 1 : tracks.numTracks;
-        for (var t = 0; t < trackCount; t++) {
+        for (var t = 0; t < trackCount && clips.length < count; t++) {
             var track = count === 1 ? null : tracks[t].clips;
             var size = track ? track.numItems : 1;
-            for (var i = 0; i < size; i++) {
+            for (var i = 0; i < size && clips.length < count; i++) {
                 var c = track ? track[i] : single;
                 if (track && (!c.isSelected() || c.disabled)) continue;
                 if (!c.projectItem || c.projectItem.isSequence() || c.projectItem.isOffline() ||
@@ -60,7 +60,7 @@ var NuxLink = (function () {
                 end = Math.max(end, b);
             }
         }
-        if (!clips.length) throw Error("Select video clips in the timeline.");
+        if (clips.length !== count) throw Error("Selection changed. Select the clips again.");
         var id = "NL" + new Date().getTime() + "-" + Math.floor(Math.random() * 1000000);
         var lines = [["NUX1", owner, encodeURIComponent(seq.name), seq.frameSizeHorizontal,
                       seq.frameSizeVertical, 254016000000 / Number(seq.timebase), start, end].join("\t")];

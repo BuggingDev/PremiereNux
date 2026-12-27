@@ -10,7 +10,7 @@
         get("watch").textContent = "Yeni sürümleri otomatik eşle";
     }
     const auto = get("auto");
-    let busy = false, timer, last;
+    let busy = false, timer, last, queued;
     function enabled() { return auto.checked && !document.hidden; }
 
     // Read a single short hint in CEP. No ExtendScript call for unchanged renders.
@@ -34,7 +34,14 @@
         else schedule();
     }
     function run(command, silent, token) {
-        if (busy) return;
+        // A click during a background import must reach Premiere exactly once.
+        if (busy) {
+            if (!silent && !queued) {
+                queued = {command, token};
+                get("send").disabled = get("sync").disabled = true;
+            }
+            return;
+        }
         clearTimeout(timer);
         busy = true;
         if (!silent) get("send").disabled = get("sync").disabled = true;
@@ -47,7 +54,11 @@
             }
             if (/^(Error|EvalScript error)/i.test(result)) auto.checked = false;
             else if (token !== undefined) last = token;
-            schedule();
+            if (queued) {
+                const next = queued;
+                queued = null;
+                run(next.command, false, next.token);
+            } else schedule();
         });
     }
     function resume() {
