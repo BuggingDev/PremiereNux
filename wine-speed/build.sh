@@ -18,6 +18,7 @@
 #   dxgi.dll       with dxgi-composition.patch (composition swapchains, for a program that draws through
 #                  DirectComposition on Wine's own Direct3D)
 #   dcomp.dll      with dxgi-composition.patch (a DirectComposition device that shows such a swapchain in a window)
+#   mlang.dll      with mlang-font.patch (a font for each text without opening the system's fonts one by one)
 # It downloads the Wine source (checked by SHA-256), and needs make, a C compiler, flex, bison, the development files of
 # libpulse, Wayland, xkbcommon and EGL (Debian and Ubuntu: libpulse-dev libwayland-dev libxkbcommon-dev
 # libxkbregistry-dev libegl-dev; Fedora: pulseaudio-libs-devel wayland-devel libxkbcommon-devel mesa-libEGL-devel;
@@ -28,13 +29,13 @@
 # vulkan-loader-devel; Arch Linux: libx11 libxext libxrender libxcomposite libxrandr libxi libxinerama libxcursor
 # libxfixes libxxf86vm libglvnd vulkan-icd-loader) and a compiler for Windows code: the MinGW-w64 cross compiler
 # (Arch Linux: mingw-w64-gcc; Debian and Ubuntu: gcc-mingw-w64-x86-64) or clang with lld.
-#   build.sh [DIR]     (default: this folder; the eight files are written there)
+#   build.sh [DIR]     (default: this folder; the nine files are written there)
 # WORK=DIR keeps the download there for the next run (a path without spaces; the source and the build are made there
 # too and removed at the end, unless they fail). Default: a temporary folder. JOBS=N sets the parallel jobs of make.
 # CHECK_EXE=FILE also builds check/gdipdiff.c into FILE, a Windows program for check/gdipdiff.sh; BENCH_EXE=FILE builds
 # check/gdipbench.c, for check/gdipbench.sh; AVCLOCK_EXE=FILE builds check/avclock.c, for check/avclock.sh.
 # The SHA-256 values that it prints belong into GDIPLUS_SHA, WINMM_SHA, COMDLG32_SHA, WINEPULSE_SHA,
-# WINEWAYLAND_SHA, WINEX11_SHA, DXGI_SHA and DCOMP_SHA of ../install.sh when the shipped files are replaced; they depend on the compilers.
+# WINEWAYLAND_SHA, WINEX11_SHA, DXGI_SHA, DCOMP_SHA and MLANG_SHA of ../install.sh when the shipped files are replaced; they depend on the compilers.
 set -eu
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 OUT=${1:-$HERE}
@@ -94,9 +95,9 @@ bld="$run/build"
 mkdir -p "$src" "$bld"
 tar -xJf "$tarball" -C "$src" --strip-components=1
 for p in "$HERE"/staging/*.patch "$HERE/gdiplus-fast.patch" "$HERE/gdiplus-text.patch" "$HERE/gdiplus-flush.patch" \
-    "$HERE/gdiplus-draw.patch" "$HERE/gdiplus-labels.patch" "$HERE/gdiplus-timeline.patch" "$HERE/winmm-clock.patch" "$HERE/winepulse-clock.patch" "$HERE/winewayland-dnd.patch" \
+    "$HERE/gdiplus-draw.patch" "$HERE/gdiplus-labels.patch" "$HERE/gdiplus-timeline.patch" "$HERE/gdiplus-fonts.patch" "$HERE/winmm-clock.patch" "$HERE/winepulse-clock.patch" "$HERE/winewayland-dnd.patch" \
     "$HERE/winewayland-frame.patch" "$HERE/comdlg32-state.patch" "$HERE/comdlg32-import.patch" \
-    "$HERE/winex11-alpha.patch" "$HERE/dxgi-composition.patch"; do
+    "$HERE/winex11-alpha.patch" "$HERE/dxgi-composition.patch" "$HERE/mlang-font.patch"; do
     patch -d "$src" -p1 --quiet --forward < "$p" || die "$(basename "$p") does not apply"
 done
 
@@ -116,9 +117,10 @@ grep -q '^PULSE_LIBS = .*-lpulse' Makefile || die "configure did not find libpul
 grep -q '^dlls/winewayland.drv/winewayland.so:' Makefile && grep -q '^#define HAVE_LIBWAYLAND_EGL 1' include/config.h &&
     grep -q '^#define SONAME_LIBEGL ' include/config.h ||
     die "configure left out the Wayland driver or its OpenGL (see the Wayland and EGL notes in $bld/configure.log)"
-echo "building gdiplus.dll, winmm.dll, comdlg32.dll, dxgi.dll, dcomp.dll and the Wine tools they need (log: $bld/make.log)"
+echo "building gdiplus.dll, winmm.dll, comdlg32.dll, dxgi.dll, dcomp.dll, mlang.dll and the Wine tools they need (log: $bld/make.log)"
 make -j"${JOBS:-$(nproc)}" dlls/gdiplus/x86_64-windows/gdiplus.dll dlls/winmm/x86_64-windows/winmm.dll \
     dlls/comdlg32/x86_64-windows/comdlg32.dll dlls/dxgi/x86_64-windows/dxgi.dll dlls/dcomp/x86_64-windows/dcomp.dll \
+    dlls/mlang/x86_64-windows/mlang.dll \
     dlls/ntdll/ntdll.so dlls/win32u/win32u.so > make.log 2>&1 ||
     { tail -n 30 make.log >&2; die "make failed"; }
 # winepulse.so and winewayland.so alone with older glibc symbols (glibc-compat.h), without C23's redirections (C17),
@@ -167,6 +169,7 @@ strip_pe dlls/winmm/x86_64-windows/winmm.dll
 strip_pe dlls/comdlg32/x86_64-windows/comdlg32.dll
 strip_pe dlls/dxgi/x86_64-windows/dxgi.dll
 strip_pe dlls/dcomp/x86_64-windows/dcomp.dll
+strip_pe dlls/mlang/x86_64-windows/mlang.dll
 for so in dlls/winepulse.drv/winepulse.so dlls/winewayland.drv/winewayland.so dlls/winex11.drv/winex11.so; do
     if command -v strip > /dev/null 2>&1; then strip --strip-debug "$so"
     elif command -v llvm-strip > /dev/null 2>&1; then llvm-strip --strip-debug "$so"; fi
@@ -180,7 +183,7 @@ for so in dlls/winepulse.drv/winepulse.so dlls/winewayland.drv/winewayland.so dl
 done
 for f in gdiplus/x86_64-windows/gdiplus.dll winmm/x86_64-windows/winmm.dll comdlg32/x86_64-windows/comdlg32.dll \
     winepulse.drv/winepulse.so winewayland.drv/winewayland.so winex11.drv/winex11.so dxgi/x86_64-windows/dxgi.dll \
-    dcomp/x86_64-windows/dcomp.dll; do
+    dcomp/x86_64-windows/dcomp.dll mlang/x86_64-windows/mlang.dll; do
     cp -f "dlls/$f" "$OUT/${f##*/}.new"
     mv -f "$OUT/${f##*/}.new" "$OUT/${f##*/}"
 done
@@ -218,6 +221,6 @@ if [ -n "$CHECK_EXE$BENCH_EXE$AVCLOCK_EXE" ]; then
 fi
 cd "$w"
 [ -z "${WORK:-}" ] || rm -rf "$run"
-for f in gdiplus.dll winmm.dll comdlg32.dll winepulse.so winewayland.so winex11.so dxgi.dll dcomp.dll; do
+for f in gdiplus.dll winmm.dll comdlg32.dll winepulse.so winewayland.so winex11.so dxgi.dll dcomp.dll mlang.dll; do
     echo "built $OUT/$f ($(stat -c %s "$OUT/$f") bytes, sha256 $(sha256sum "$OUT/$f" | cut -c1-64))"
 done

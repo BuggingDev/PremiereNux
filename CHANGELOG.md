@@ -7,6 +7,13 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- The optional NVDEC reader holds decoded frames and converts the requested one into
+  Premiere's buffer. Stopping playback no longer decodes again, and reverse playback
+  and skipped frames wait less. See the [timings](docs/performance.md#holding-decoded-frames).
+- Wine no longer lists the system's fonts for each text that Premiere draws during
+  playback (`wine-speed/mlang.dll` and `gdiplus.dll`). `./update.sh` installs both.
+  See the [font timings](docs/performance.md#fonts-for-premieres-text).
+
 - C helpers handle session lookup, Tahoma smoothing, cached imports and
   media scans. [Compare median and p95 times](docs/performance.md#native-helper-timings)
   or run the benchmark against a local clip.

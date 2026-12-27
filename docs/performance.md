@@ -297,6 +297,55 @@ In Premiere 27.0.1 on Xvfb, playback at **Full** served all 960 requests for tha
 clip from the native cache. The longest read took 7.57 ms. The decoder measures delivery
 to Premiere. Use the [Program Monitor](../playback/README.md) to check for dropped frames.
 
+### Holding decoded frames
+
+The reader used to convert every decoded frame to BGRA ahead of time and copy it for Premiere. It now holds the
+decoded 4:2:0 frames, which take less than half the memory, and converts the requested one into Premiere's buffer.
+The same 1080p H.264 screen recording (variable rate, about 57 fps, a keyframe every 120 frames), old and new reader in
+the order old, new, new, old on an RTX 4060 Ti, medians of the two runs:
+
+| Request | Before | After |
+| --- | ---: | ---: |
+| Stop playback, 62 frames back | 309 / 212 ms | 3.4 / 2.4 ms |
+| Every 30th frame | 64 / 50 ms | 42 / 36 ms |
+| Reverse playback, frames over 16 ms | 12 / 12 of 199 | 3 / 3 of 199 |
+| Playback | 3.5 / 2.4 ms | 4.3 / 3.1 ms |
+
+153 frames read in and out of order had the same pixels. Another program used the CPU and the GPU during these runs,
+so compare the columns, not the values with other sections. A single frame takes slightly longer to deliver, because
+its conversion moved from the prefetch thread to the request.
+
+In Premiere 27.0.1, with Sapphire S_Glow and Continuum BCC+Blur on that clip at **Full**, the reader's threads used
+about 41% less CPU time (2.7 in place of 4.5 seconds per run, average of three runs each, under outside load).
+
+The first playback after opening a project can still stutter while the plug-ins start. Premiere then asks for frames
+far ahead, sometimes 30 at a time, faster than NVDEC decodes them (about 800 fps here). The reader spends less time
+on those requests, but does not prevent them: one of four first playbacks still ran ahead.
+
+Three other ideas gave no gain in Premiere and are not included: copying BGRA frames with several threads, page-locked
+buffers for Continuum's OpenCL transfers, and sleeping in place of spinning while OpenCL works.
+
+### Fonts for Premiere's text
+
+During playback Premiere asks Wine's `mlang.dll` for a font about 500 times a second, each time with a new font handle,
+and releases it at once. Wine's cache works by handle, so every call listed the system's fonts and opened them until
+one matched. `wine-speed/mlang.dll` (`mlang-font.patch`) first tries the face that matched for the same attributes in
+the last second, with the same check.
+
+GDI+ listed the fonts too, whenever Premiere made a font family by name or asked for its styles. `wine-speed/gdiplus.dll`
+(`gdiplus-fonts.patch`) keeps the answers for installed families for a second.
+
+| | Runner's own | Patched |
+| --- | ---: | ---: |
+| `MapFont` and `ReleaseFont` | 127.7 µs | 1.5 µs |
+| `GdipCreateFontFamilyFromName` | 66.6 µs | 0.04 µs |
+| `GdipIsStyleAvailable` | 8.0 µs | 0.03 µs |
+| Font listing on the interface thread during playback | about 12% | about 0.3% |
+
+720 mappings (four fonts, sizes, weights and ten code page sets, three times) gave the same face and metrics.
+Family and style answers for ten names, known, substituted and missing ones, were the same as well. With the `mlang.dll`
+patch alone, font listing still took about 4%.
+
 ## Frames on time
 
 A frame is on the screen only once Wine has handed it to the X server. Two places held frames back there, and

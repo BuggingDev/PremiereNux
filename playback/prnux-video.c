@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/buffer.h>
 #include <libavutil/opt.h>
 #include <libavutil/time.h>
 #include <libswscale/swscale.h>
@@ -22,19 +23,21 @@
 #include <sys/stat.h>
 
 #define WIN __attribute__((ms_abi))
-#define N 56
-#define CACHE_BYTES (448U * 1024 * 1024)
+#define N 112
+#define CACHE_BYTES (352U * 1024 * 1024)
 #define MISS (-100000)
+#define CONVERT_THREADS 4
 typedef struct {
     AVFormatContext *fmt;
     AVCodecContext *codec;
     AVPacket *pkt;
-    AVFrame *src;
+    AVFrame *src, *view;
     struct SwsContext *sws;
+    AVFrame *spare;
     AVStream *st;
     int width, height, idx, flush;
     enum AVPixelFormat layout;
-    int slots, ahead, copying, reverse, trace;
+    int slots, ahead, reverse, trace;
     int pos[N];
     unsigned head, requests, hits, misses, seeks;
     int64_t slowest_us;
@@ -44,7 +47,9 @@ typedef struct {
 static Reader reader;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER, client = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t signal_frame = PTHREAD_COND_INITIALIZER;
-// One bounded ring per process (at most 448 MiB of BGRA).
+// One bounded ring per process (at most 352 MiB of decoded 4:2:0 frames, held by
+// reference). A frame becomes BGRA when Premiere asks for it, straight into the
+// importer's buffer, so skipped frames cost no conversion and no frame is copied.
 // client serializes requests, lock protects the indices and frame handoff.
 // Active() never waits on an in-flight decoder or a file operation.
 static _Atomic(uintptr_t) active;
@@ -65,11 +70,12 @@ static int supported_size(int w, int h) {
            (w <= 2160 || h <= 2160) && !(w & 1) && !(h & 1);
 }
 static void plan_cache(Reader *r, int w, int h) {
-    // av_frame_get_buffer aligns packed rows and pads the bottom of the frame.
-    unsigned bytes = FFALIGN(w * 4, 64) * FFALIGN(h, 32) + 1024;
+    // The decoder's buffers align rows and pad the bottom of both planes.
+    unsigned bytes = FFALIGN(w, 64) * (FFALIGN(h, 32) + 32) * 3 / 2 + 4096;
     r->slots = FFMIN(N, CACHE_BYTES / bytes);
-    r->ahead = r->slots * 4 / 7;
-    r->copying = -1;
+    // Stopping playback steps back over the frames that Premiere had
+    // rendered ahead, about 60 at 1080p60. Keep more behind than ahead.
+    r->ahead = r->slots * 3 / 7;
     r->width = w;
     r->height = h;
     for (int j = 0; j < r->slots; j++)
@@ -118,9 +124,13 @@ static int open_video(Reader *r, const char *name, int idx) {
         return -1;
     r->pkt = av_packet_alloc();
     r->src = av_frame_alloc();
-    if (!r->pkt || !r->src)
+    r->view = av_frame_alloc();
+    if (!r->pkt || !r->src || !r->view)
         return -1;
     plan_cache(r, cp->width, cp->height);
+    for (int j = 0; j < r->slots; j++)
+        if (!(r->buffers[j] = av_frame_alloc()))
+            return -1;
     const char *trace = getenv("PRNUX_VIDEO_TRACE");
     r->trace = trace && !strcmp(trace, "1");
     r->idx = idx;
@@ -132,6 +142,8 @@ static void shut(Reader *r) {
     for (int j = 0; j < N; j++)
         av_frame_free(&r->buffers[j]);
     av_frame_free(&r->src);
+    av_frame_free(&r->view);
+    av_frame_free(&r->spare);
     av_packet_free(&r->pkt);
     sws_freeContext(r->sws);
     avcodec_free_context(&r->codec);
@@ -179,57 +191,77 @@ static int next(Reader *r) {
         return -1;
     return (int)pos;
 }
-static int convert(Reader *r, int i) {
+// The frame API lets libswscale split one BT.709 conversion across threads.
+// The worker makes the context, so that its threads carry the worker's name
+// and priority. Only the client that holds the reader converts with it.
+static int prepare(Reader *r) {
     const int w = r->width, h = r->height;
-    // The frame API lets libswscale split the same BT.709 conversion across
-    // three workers. Each slot owns its backing memory and uses a negative
-    // stride so the output is already in the bottom-up order Premiere needs.
-    AVFrame *dst = r->buffers[i];
-    if (!dst) {
-        dst = r->buffers[i] = av_frame_alloc();
-        if (!dst)
-            return -1;
+    if (r->sws)
+        return r->layout == r->src->format ? 0 : -1;
+    r->layout = r->src->format;
+    struct SwsContext *c = r->sws = sws_alloc_context();
+    if (!c)
+        return -1;
+#if LIBSWSCALE_VERSION_MAJOR >= 9
+    c->src_w = c->dst_w = w;
+    c->src_h = c->dst_h = h;
+    c->src_format = r->layout;
+    c->dst_format = AV_PIX_FMT_BGRA;
+    c->flags = SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT;
+    c->threads = CONVERT_THREADS;
+#else
+    // FFmpeg 5 through 7 keep SwsContext opaque.
+    if (av_opt_set_int(c, "srcw", w, 0) < 0 || av_opt_set_int(c, "dstw", w, 0) < 0 ||
+        av_opt_set_int(c, "srch", h, 0) < 0 || av_opt_set_int(c, "dsth", h, 0) < 0 ||
+        av_opt_set_int(c, "src_format", r->layout, 0) < 0 ||
+        av_opt_set_int(c, "dst_format", AV_PIX_FMT_BGRA, 0) < 0 ||
+        av_opt_set_int(c, "sws_flags", SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, 0) < 0 ||
+        av_opt_set_int(c, "threads", CONVERT_THREADS, 0) < 0)
+        return -1;
+#endif
+    const int *mat = sws_getCoefficients(SWS_CS_ITU709);
+    if (sws_init_context(c, NULL, NULL) < 0 ||
+        sws_setColorspaceDetails(c, mat, 0, mat, 1, 0, 65536, 65536) < 0)
+        return -1;
+    return 0;
+}
+static void borrowed(void *opaque, uint8_t *data) {
+    (void)opaque;
+    (void)data;
+}
+// Premiere's rows run bottom-up, hence the negative stride. libswscale may
+// write whole vectors past a row that does not end on one, so such widths
+// and unaligned buffers go through a padded frame of the reader's own.
+static int render(Reader *r, uint8_t *pixels, int stride) {
+    const int w = r->width, h = r->height;
+    int direct = !(w & 15) && !(stride & 63) && !((uintptr_t)pixels & 63);
+    AVFrame *dst = direct ? av_frame_alloc() : r->spare;
+    if (!dst && !(dst = r->spare = av_frame_alloc()))
+        return -1;
+    if (!dst->data[0]) {
         dst->width = w;
         dst->height = h;
         dst->format = AV_PIX_FMT_BGRA;
         dst->colorspace = AVCOL_SPC_RGB;
         dst->color_range = AVCOL_RANGE_JPEG;
-        if (av_frame_get_buffer(dst, 64) < 0 || dst->linesize[0] < w * 4 ||
-            dst->buf[0]->size > CACHE_BYTES / r->slots)
+        if (direct) {
+            dst->data[0] = pixels;
+            dst->linesize[0] = stride;
+            dst->buf[0] = av_buffer_create(pixels, (size_t)stride * h, borrowed, NULL, 0);
+        } else if (av_frame_get_buffer(dst, 64) < 0) {
+            av_frame_free(&r->spare);
             return -1;
+        }
         dst->data[0] += (size_t)(h - 1) * dst->linesize[0];
         dst->linesize[0] *= -1;
     }
-    if (r->sws && r->layout != r->src->format)
-        return -1;
-    if (!r->sws) {
-        r->layout = r->src->format;
-        struct SwsContext *c = r->sws = sws_alloc_context();
-        if (!c)
-            return -1;
-#if LIBSWSCALE_VERSION_MAJOR >= 9
-        c->src_w = c->dst_w = w;
-        c->src_h = c->dst_h = h;
-        c->src_format = r->layout;
-        c->dst_format = AV_PIX_FMT_BGRA;
-        c->flags = SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT;
-        c->threads = 3;
-#else
-        // FFmpeg 5 through 7 keep SwsContext opaque.
-        if (av_opt_set_int(c, "srcw", w, 0) < 0 || av_opt_set_int(c, "dstw", w, 0) < 0 ||
-            av_opt_set_int(c, "srch", h, 0) < 0 || av_opt_set_int(c, "dsth", h, 0) < 0 ||
-            av_opt_set_int(c, "src_format", r->layout, 0) < 0 ||
-            av_opt_set_int(c, "dst_format", AV_PIX_FMT_BGRA, 0) < 0 ||
-            av_opt_set_int(c, "sws_flags", SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, 0) < 0 ||
-            av_opt_set_int(c, "threads", 3, 0) < 0)
-            return -1;
-#endif
-        const int *mat = sws_getCoefficients(SWS_CS_ITU709);
-        if (sws_init_context(c, NULL, NULL) < 0 ||
-            sws_setColorspaceDetails(c, mat, 0, mat, 1, 0, 65536, 65536) < 0)
-            return -1;
-    }
-    return sws_scale_frame(r->sws, dst, r->src) < 0 ? -1 : 0;
+    int err = dst->buf[0] ? sws_scale_frame(r->sws, dst, r->view) : -1;
+    if (direct)
+        av_frame_free(&dst);
+    else if (err >= 0)
+        for (int j = 0; j < h; j++)
+            memcpy(pixels + (size_t)stride * j, dst->data[0] + (ptrdiff_t)(h - 1 - j) * dst->linesize[0], 4 * w);
+    return err < 0 ? -1 : 0;
 }
 // A VFR gap holds the previous image until the next timestamp. Never
 // guess that the producer is done just because the next slot is still empty.
@@ -248,14 +280,29 @@ static int find(Reader *r, int pos, int end) {
     }
     return hi || (end && best >= pos - 1) ? index : -1;
 }
-// The single consumer holds client until its copy finishes. The producer
-// can fill other slots concurrently, including during a padded-row copy.
-static int reserve_slot(Reader *r) {
-    int i = r->head++ % r->slots;
-    while (r->copying == i)
-        pthread_cond_wait(&signal_frame, &lock);
-    r->pos[i] = MISS;
-    return i;
+// Move a decoded frame into the oldest slot. A client that still converts
+// the previous one holds its own reference.
+static int keep(Reader *r, AVFrame *frame, int pos) {
+    int i = r->head % r->slots;
+    if (prepare(r) < 0)
+        return -1;
+    r->head++;
+    av_frame_unref(r->buffers[i]);
+    av_frame_move_ref(r->buffers[i], frame);
+    r->pos[i] = pos;
+    return 0;
+}
+// A keyframe between the decoder and a request ahead of it saves decoding the
+// frames before it, and without reordered frames it needs no decoder flush.
+// The margin covers the frames that the decoder already has.
+static int keyframe_ahead(Reader *r, int last, int pos) {
+    if (last == MISS || pos <= last + 16 || r->reverse || r->flush || r->st->codecpar->video_delay)
+        return 0;
+    int64_t start = r->st->start_time == AV_NOPTS_VALUE ? 0 : r->st->start_time;
+    AVRational frame = av_inv_q(r->st->avg_frame_rate);
+    const AVIndexEntry *entry = avformat_index_get_entry_from_timestamp(
+        r->st, av_rescale_q(pos, frame, r->st->time_base) + start, AVSEEK_FLAG_BACKWARD);
+    return entry && av_rescale_q(entry->timestamp - start, r->st->time_base, frame) > last + 16;
 }
 static void *prefetch(void *arg) {
     Reader *r = arg;
@@ -293,11 +340,12 @@ static void *prefetch(void *arg) {
             }
             continue;
         }
+        int skip = !seeking && keyframe_ahead(r, last, pos);
         if (!seeking && !(last == MISS && pos == 0) &&
-            (pos > last + 120 || (pos < last && find(r, pos, eof) < 0))) {
+            (skip || pos > last + 120 || (pos < last && find(r, pos, eof) < 0))) {
             // Consecutive backwards reads would otherwise seek and flush
             // for every single frame once they pass the oldest cached slot.
-            first = r->reverse ? FFMAX(0, pos - FFMIN(12, r->slots - 4)) : pos;
+            first = r->reverse ? FFMAX(0, pos - FFMIN(48, r->slots / 2)) : pos;
             r->seeks++;
             if (r->trace && last != MISS)
                 fprintf(stderr, "prdecode: seek from=%d to=%d head=%u\n", last, pos, r->head);
@@ -310,7 +358,8 @@ static void *prefetch(void *arg) {
             if (r->st->start_time != AV_NOPTS_VALUE)
                 pts += r->st->start_time;
             int err = av_seek_frame(r->fmt, r->idx, pts, AVSEEK_FLAG_BACKWARD);
-            avcodec_flush_buffers(r->codec);
+            if (!skip)
+                avcodec_flush_buffers(r->codec);
             r->flush = 0;
             pthread_mutex_lock(&lock);
             if (err < 0)
@@ -322,17 +371,6 @@ static void *prefetch(void *arg) {
         pthread_mutex_unlock(&lock);
         int p = next(r);
         pthread_mutex_lock(&lock);
-        // During a forward scrub, decode the reference frames but do not
-        // expand each discarded YUV frame into a full BGRA surface. Start
-        // a fresh contiguous run so find() cannot mistake skipped frames
-        // for a variable-rate hold. Keep short jumps in the normal ring.
-        if (!seeking && !r->reverse && last != MISS && pos - last > 8 && p > last && p < pos) {
-            first = pos;
-            for (int j = 0; j < r->slots; j++)
-                r->pos[j] = MISS;
-            last = before_pos = MISS;
-            seeking = 1;
-        }
         // A jump can end just beyond the final frame. Publish the actual
         // last image for the one-frame hold and allow a later seek back.
         if (p == AVERROR_EOF && r->flush && seeking && before_pos != MISS) {
@@ -361,16 +399,8 @@ static void *prefetch(void *arg) {
         if (seeking && p > pos) {
             if (before_pos == MISS)
                 break;
-            int j = reserve_slot(r);
-            pthread_mutex_unlock(&lock);
-            AVFrame *next_frame = r->src;
-            r->src = before;
-            int err = convert(r, j);
-            r->src = next_frame;
-            pthread_mutex_lock(&lock);
-            if (err < 0)
+            if (keep(r, before, before_pos) < 0)
                 break;
-            r->pos[j] = before_pos;
         }
         if (seeking)
             av_frame_unref(before);
@@ -379,13 +409,8 @@ static void *prefetch(void *arg) {
         last = p;
         if (p == prev && find(r, p, 0) >= 0)
             continue;
-        int i = reserve_slot(r);
-        pthread_mutex_unlock(&lock);
-        int err = convert(r, i);
-        pthread_mutex_lock(&lock);
-        if (err < 0)
+        if (keep(r, r->src, p) < 0)
             break;
-        r->pos[i] = p;
         pthread_cond_broadcast(&signal_frame);
     }
     av_frame_free(&before);
@@ -491,20 +516,11 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
     while ((i = find(r, pos, eof)) < 0 && !failed && !(eof && pos > eof))
         if (pthread_cond_timedwait(&signal_frame, &lock, &limit))
             break;
-    if (i >= 0) {
-        r->copying = i;
+    if (i >= 0 && av_frame_ref(r->view, r->buffers[i]) >= 0) {
         pthread_mutex_unlock(&lock);
-        const AVFrame *out = r->buffers[i];
-        const uint8_t *pixels = out->data[0] + (h - 1) * out->linesize[0];
-        if (stride == 4 * w && -out->linesize[0] == stride)
-            memcpy(dst, pixels, (size_t)stride * h);
-        else
-            for (int j = 0; j < h; j++)
-                memcpy(dst + stride * j, pixels - out->linesize[0] * j, 4 * w);
+        ok = render(r, dst, stride) >= 0;
+        av_frame_unref(r->view);
         pthread_mutex_lock(&lock);
-        r->copying = -1;
-        pthread_cond_broadcast(&signal_frame);
-        ok = 1;
     }
     atomic_store(&active, ok && !failed ? (uintptr_t)key : 0);
     if (r->trace) {

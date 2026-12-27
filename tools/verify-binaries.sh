@@ -3,7 +3,7 @@
 # Copyright (C) 2026 PremiereNux contributors
 #
 # Checks the prebuilt files of this repository, the only compiled code in it:
-#   wine-speed/gdiplus.dll winmm.dll comdlg32.dll winepulse.so winewayland.so winex11.so dxgi.dll dcomp.dll
+#   wine-speed/gdiplus.dll winmm.dll comdlg32.dll winepulse.so winewayland.so winex11.so dxgi.dll dcomp.dll mlang.dll
 #                                                                                built by wine-speed/build.sh
 #   winrt-json/premierenux_json.dll                                              built by winrt-json/build.sh
 # 1. Each file must have the SHA-256 that install.sh pins for it. install.sh uses a shipped file only when it has that
@@ -45,7 +45,8 @@ done
 # name in the repository, variable of install.sh that pins it
 FILES="wine-speed/gdiplus.dll:GDIPLUS_SHA wine-speed/winmm.dll:WINMM_SHA wine-speed/comdlg32.dll:COMDLG32_SHA
 wine-speed/winepulse.so:WINEPULSE_SHA wine-speed/winewayland.so:WINEWAYLAND_SHA wine-speed/winex11.so:WINEX11_SHA
-wine-speed/dxgi.dll:DXGI_SHA wine-speed/dcomp.dll:DCOMP_SHA winrt-json/premierenux_json.dll:SHIM_SHA"
+wine-speed/dxgi.dll:DXGI_SHA wine-speed/dcomp.dll:DCOMP_SHA wine-speed/mlang.dll:MLANG_SHA
+winrt-json/premierenux_json.dll:SHIM_SHA"
 KNOWN=""
 for e in $FILES; do KNOWN="$KNOWN ${e%%:*}"; done
 STATUS=0
@@ -204,7 +205,7 @@ compare() { # SHIPPED REBUILT
 echo "== building wine-speed/ again"
 if "${CLEAN[@]}" bash "$ROOT/wine-speed/build.sh" "$OUT/wine-speed"; then
     echo "== rebuilt wine-speed/ files against the shipped ones"
-    for f in gdiplus.dll winmm.dll comdlg32.dll winepulse.so winewayland.so winex11.so dxgi.dll dcomp.dll; do
+    for f in gdiplus.dll winmm.dll comdlg32.dll winepulse.so winewayland.so winex11.so dxgi.dll dcomp.dll mlang.dll; do
         compare "$ROOT/wine-speed/$f" "$OUT/wine-speed/$f"
     done
 else

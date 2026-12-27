@@ -1,0 +1,96 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+mlang: try the face that matched last for the same font attributes first
+
+Premiere asks IMLangFontLink::MapFont for a font for every text of the monitors
+and the time ruler, with a font handle that it made for that text, and releases
+the result at once. The cache by font handle never has it, so each call listed
+the system's fonts and opened them until one matched: about 500 calls a second
+during playback. The face that matched for the same attributes is now checked
+first, for up to a second. It passes the same test as before.
+
+--- a/dlls/mlang/mlang.c
++++ b/dlls/mlang/mlang.c
+@@ -1347,6 +1347,71 @@
+     return 1;
+ }
+ 
++/* PremiereNux: Premiere maps a new font for every text of the monitors and the timeline and releases it at once, so
++ * the cache by font handle below never has it, and each call opened the system's fonts one by one until one matched.
++ * The face that matched for the same font attributes is tried first for a second. It passes the same check, and the
++ * time limit lets a font that was added take its place in the order again. */
++#define KNOWN_FACE_MS 1000
++
++static struct known_face
++{
++    LOGFONTW src_lf;    /* attributes asked for, without charset and face */
++    UINT charset;
++    DWORD mask;
++    BYTE face_charset;
++    WCHAR face[LF_FACESIZE];
++    ULONGLONG time;
++} known_faces[16];
++static unsigned int next_known_face;
++
++static BOOL same_face_request(const struct known_face *known, const struct map_font_enum_data *data)
++{
++    return known->charset == data->charset && known->mask == data->mask &&
++           !memcmp(&known->src_lf, &data->src_lf, offsetof(LOGFONTW, lfFaceName));
++}
++
++static BOOL map_known_face(struct map_font_enum_data *data)
++{
++    ULONGLONG now = GetTickCount64();
++    LOGFONTW lf;
++    BOOL found = FALSE;
++    unsigned int i;
++
++    data->src_lf.lfCharSet = 0;
++    EnterCriticalSection(&font_cache_critical);
++    for (i = 0; i < ARRAY_SIZE(known_faces) && !found; i++)
++    {
++        if (!known_faces[i].face[0] || now - known_faces[i].time >= KNOWN_FACE_MS ||
++            !same_face_request(&known_faces[i], data)) continue;
++        lf.lfCharSet = known_faces[i].face_charset;
++        wcscpy(lf.lfFaceName, known_faces[i].face);
++        found = TRUE;
++    }
++    LeaveCriticalSection(&font_cache_critical);
++    return found && !map_font_enum_proc(&lf, NULL, 0, (LPARAM)data);
++}
++
++static void keep_known_face(const struct map_font_enum_data *data)
++{
++    struct map_font_enum_data key = *data;
++    struct known_face *known;
++    unsigned int i;
++
++    key.src_lf.lfCharSet = 0;
++    EnterCriticalSection(&font_cache_critical);
++    for (i = 0; i < ARRAY_SIZE(known_faces); i++)
++        if (known_faces[i].face[0] && same_face_request(&known_faces[i], &key)) break;
++    if (i == ARRAY_SIZE(known_faces)) i = next_known_face++ % ARRAY_SIZE(known_faces);
++    known = &known_faces[i];
++    known->src_lf = key.src_lf;
++    known->charset = data->charset;
++    known->mask = data->mask;
++    known->face_charset = data->src_lf.lfCharSet;
++    wcscpy(known->face, data->src_lf.lfFaceName);
++    known->time = GetTickCount64();
++    LeaveCriticalSection(&font_cache_critical);
++}
++
+ static HRESULT map_font(HDC hdc, DWORD codepages, HFONT src_font, HFONT *dst_font)
+ {
+     struct font_list *font_list_entry;
+@@ -1399,8 +1464,10 @@
+             enum_data.charset = charset_info.ciCharset;
+             enum_data.mask = mask;
+ 
+-            if (!EnumFontFamiliesExW(hdc, &font_attr, map_font_enum_proc, (LPARAM)&enum_data, 0))
++            found_cached = map_known_face(&enum_data);
++            if (found_cached || !EnumFontFamiliesExW(hdc, &font_attr, map_font_enum_proc, (LPARAM)&enum_data, 0))
+             {
++                if (!found_cached) keep_known_face(&enum_data);
+                 font_list_entry = malloc(sizeof(*font_list_entry));
+                 if (font_list_entry == NULL) return E_OUTOFMEMORY;
+ 

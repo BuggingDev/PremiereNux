@@ -56,9 +56,9 @@ int main(int argc, char **argv) {
     assert(!supported_size(1919, 1080) && !supported_size(3840, 3840));
     Reader ring = {0};
     plan_cache(&ring, 1920, 1080);
-    assert(ring.slots == 56 && ring.ahead == 32);
+    assert(ring.slots >= 100 && ring.slots <= N && ring.ahead >= 40 && ring.slots - ring.ahead > 60);
     plan_cache(&ring, 2160, 3840);
-    assert(ring.slots >= 12 && ring.slots <= 14 && ring.ahead < ring.slots);
+    assert(ring.slots >= 26 && ring.slots <= 30 && ring.ahead < ring.slots / 2);
     ring.pos[0] = 15;
     assert(find(&ring, 17, 0) == -1);
     ring.pos[1] = 19;
@@ -74,7 +74,9 @@ int main(int argc, char **argv) {
     GET(int, 4) = w / 2;
     GET(int, 8) = h / 2;
     GET(int, 0x2c) = w * 4;
-    GET(uint8_t *, 0x30) = malloc((size_t)(w * 4 + 32) * h);
+    // Aligned like Premiere's buffers: rows without padding are converted in
+    // place, and rows with 32 bytes more go through the reader's own frame.
+    GET(uint8_t *, 0x30) = aligned_alloc(64, FFALIGN((size_t)(w * 4 + 32) * h, 64));
     assert(GET(uint8_t *, 0x30));
     assert(Read(url, image, 0, &key));
     GET(int, 4) = w;
@@ -101,16 +103,11 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < sizeof order / sizeof *order; i++)
         assert(frame(order[i], 32) == sums[order[i]]);
     if (frames >= 170) {
-        // A fast forward jump cannot turn uncached intermediate frames into
-        // a held image. Check the skipped range and the final one-frame hold.
+        // A forward jump can start again at a keyframe. The frames it left
+        // out cannot turn into a held image. Check that range and the final
+        // one-frame hold, then the frames behind a stop of playback.
         assert(frame(0, 0) == sums[0]);
-        pthread_mutex_lock(&lock);
-        unsigned start_head = reader.head;
-        pthread_mutex_unlock(&lock);
         assert(frame(95, 0) == sums[95]);
-        pthread_mutex_lock(&lock);
-        assert(reader.head - start_head < 80);
-        pthread_mutex_unlock(&lock);
         for (int i = 65; i <= 97; i++)
             assert(frame(i, 0) == sums[i]);
         assert(frame(frames, 0) == sums[frames - 1]);
@@ -119,7 +116,14 @@ int main(int argc, char **argv) {
         assert(frame(71, 0) == sums[71]);
         assert(frame(132, 32) == sums[132]);
         assert(frame(131, 32) == sums[131]);
+        if (reader.slots - reader.ahead > 60) {
+            for (int i = 90; i <= 165; i++)
+                assert(frame(i, 0) == sums[i]);
+            int before = seeks;
+            assert(frame(105, 0) == sums[105] && seeks == before);
+        }
     }
+    assert(reader.spare);
     pthread_mutex_lock(&lock);
     stop = 1;
     pthread_cond_broadcast(&signal_frame);
@@ -127,8 +131,9 @@ int main(int argc, char **argv) {
     pthread_join(worker, NULL);
     size_t allocated = 0;
     for (int i = 0; i < N; i++)
-        if (reader.buffers[i])
-            allocated += reader.buffers[i]->buf[0]->size;
+        for (int j = 0; reader.buffers[i] && j < 3; j++)
+            if (reader.buffers[i]->buf[j])
+                allocated += reader.buffers[i]->buf[j]->size;
     assert(allocated && allocated <= CACHE_BYTES);
     printf("%dx%d: %d frames, %d slots, %.1f MiB allocated, seeks matched\n",
            w, h, frames, reader.slots, allocated / 1048576.);

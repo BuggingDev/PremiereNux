@@ -199,7 +199,7 @@ prefix, and Adobe's `Set-up.exe` does its own network traffic, as it does on Win
 
 | File | Built by | From | Pinned as |
 |---|---|---|---|
-| `wine-speed/gdiplus.dll` | `wine-speed/build.sh` | Wine 11.17 with `staging/` and `gdiplus-fast`, `-text`, `-flush` and `-draw.patch` | `GDIPLUS_SHA` |
+| `wine-speed/gdiplus.dll` | `wine-speed/build.sh` | Wine 11.17 with `staging/` and the `gdiplus-*.patch` files | `GDIPLUS_SHA` |
 | `wine-speed/winmm.dll` | `wine-speed/build.sh` | Wine 11.17 with `staging/` and `winmm-clock.patch` | `WINMM_SHA` |
 | `wine-speed/comdlg32.dll` | `wine-speed/build.sh` | Wine 11.17 with `staging/`, `comdlg32-state.patch` and `comdlg32-import.patch` | `COMDLG32_SHA` |
 | `wine-speed/winepulse.so` | `wine-speed/build.sh` | Wine 11.17 with `staging/` and `winepulse-clock.patch` | `WINEPULSE_SHA` |
@@ -207,6 +207,7 @@ prefix, and Adobe's `Set-up.exe` does its own network traffic, as it does on Win
 | `wine-speed/winex11.so` | `wine-speed/build.sh` | Wine 11.17 with `staging/` and `winex11-alpha.patch` | `WINEX11_SHA` |
 | `wine-speed/dxgi.dll` | `wine-speed/build.sh` | Wine 11.17 with `dxgi-composition.patch` | `DXGI_SHA` |
 | `wine-speed/dcomp.dll` | `wine-speed/build.sh` | Wine 11.17 with `dxgi-composition.patch` | `DCOMP_SHA` |
+| `wine-speed/mlang.dll` | `wine-speed/build.sh` | Wine 11.17 with `mlang-font.patch` | `MLANG_SHA` |
 | `winrt-json/premierenux_json.dll` | `winrt-json/build.sh` | `winrt-json/premierenux_json.c` | `SHIM_SHA` |
 
 `install.sh` uses a shipped file only when its SHA-256 is the pinned one; otherwise the runner keeps its own file, or

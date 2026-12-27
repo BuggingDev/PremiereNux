@@ -24,10 +24,10 @@
 #     --build-shim           build the JSON shim from winrt-json/ instead of using the shipped one (needs mingw-w64)
 #     --composer             require Animation Composer support (on by default for Premiere 2027)
 #     --no-composer          skip installing or updating the Composer helpers
-#     --build-wine-speed     build gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll and dcomp.dll
-#                            from wine-speed/ in place of the shipped ones (downloads Wine's source; also
+#     --build-wine-speed     build gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll, dcomp.dll
+#                            and mlang.dll from wine-speed/ in place of the shipped ones (downloads Wine's source; also
 #                            --build-gdiplus)
-#     --stock-wine           keep the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, dxgi.dll, dcomp.dll,
+#     --stock-wine           keep the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, dxgi.dll, dcomp.dll, mlang.dll,
 #                            winex11.so, font cache and user32.dll (puts them back after wine-speed/)
 #     --force                redo parts that look finished
 #     --dry-run              show the plan and change nothing
@@ -91,11 +91,11 @@ GL_ASSET=nuxfx-mesa-gl-25.2.8-sc92933ff732a-x86_64.tar.zst
 GL_SHA=3f77277a007cedbb9403a1980d745f2b413486ddf7c48003dfd3dedc85be6b32
 # winrt-json/premierenux_json.dll as built from winrt-json/premierenux_json.c (build.sh prints the hash)
 SHIM_SHA=9beafdb145d4ff27de9624cef9dccf98fddc8a164f451a9c88ae7114723c84af
-# wine-speed/: gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll, dcomp.dll and
-# win32u.so as the runner above has them, the first eight as wine-speed/build.sh builds them (it prints the hashes), and win32u.so after
+# wine-speed/: gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll, dcomp.dll, mlang.dll
+# and win32u.so as the runner above has them, the first nine as wine-speed/build.sh builds them (it prints the hashes), and win32u.so after
 # scripts/font_cache.py (64 unused fonts)
 GDIPLUS_STOCK_SHA=24e93266ecd45c576931f6f363446f651f00b562019d17ab98323478068ab7bd
-GDIPLUS_SHA=9c151beebe7c22b7ded24b06adadb9420dc29127fd41ce80e506eef6228160ad
+GDIPLUS_SHA=84d5894607380e4bba188b51f0f13c242f5f1f9d548cfab390f5e3dc4bd01db4
 WINMM_STOCK_SHA=254b04685cf111a1640f34a38c98afacb7f6bf9ceb53485baec8f818c80dad11
 WINMM_SHA=3f9ed3fd321d6de1c3ee761c8f44b6472deea065321a0f76680775b1a7f1c877
 COMDLG32_STOCK_SHA=615dba168f358ecab5c2fb32996a0caed7dcb74216e1529d19bdc810c9b0f91e
@@ -110,6 +110,8 @@ DXGI_STOCK_SHA=c11c174a7382c4f28264d8d83013a36eec10c1f53ade64fab6a53e8c956c239f
 DXGI_SHA=df47c3a80ca4918972f245cbc8fb851eb04c50711c1fdd8e7f9ed6baec7a1d89
 DCOMP_STOCK_SHA=bcf5f4cc4428f7074fe48d0dc9ba1b3503627a78b4fdeceb55951e8197ef770d
 DCOMP_SHA=3ae031162b5a2931193261930d52e5cf7d94f07dab24ea72d2e2de4fe2c89289
+MLANG_STOCK_SHA=2c75b2b16ad3dc08604e6305bdacabaa3483a4ebaa13c3869a57d7731a261607
+MLANG_SHA=ca174deafbf0a5c5f677a6c92d5efbe76db2b08244f70231f20f6c80308c6d60
 WIN32U_STOCK_SHA=3938b040e1db56a760bddcb185083ea1912c2ad11a5f60a779081fb4b7f748f1
 WIN32U_FAST_SHA=c522bc34d50d77292340b832ad9a72adb77433d886165dcc174374b7a6092628
 # user32.dll as the runner above has it, and after scripts/window_text.py (GetWindowTextA of a handle that is no window)
@@ -339,7 +341,7 @@ say "  Memory mappings   vm.max_map_count $MAPS$([ "$RAISE_MAPS" = 1 ] && echo "
 say "  NTSync            $(ntsync_plan)"
 say "  Thread priority   $(nice_plan)"
 say "  Wine runner       $WINE_VER (Wine TkG staging, checked by SHA-256)"
-say "  wine-speed/       $([ "$STOCK_WINE" = 1 ] && echo "off: the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll, dcomp.dll, font cache and user32.dll (--stock-wine)" || echo "faster drawing and frames on time (gdiplus.dll, font cache of 64), an even sound clock (winmm.dll, winepulse.so), the file dialog's own controls in their state (comdlg32.dll), drops on Wine's Wayland driver (winewayland.so), OpenGL windows with alpha on Wine's X11 driver (winex11.so), DirectComposition for Wine's own Direct3D (dxgi.dll, dcomp.dll)$([ "$BUILD_SPEED" = 1 ] && echo ", built here"), Sapphire's Preset Browser that hands its choice back (user32.dll)")"
+say "  wine-speed/       $([ "$STOCK_WINE" = 1 ] && echo "off: the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll, dcomp.dll, mlang.dll, font cache and user32.dll (--stock-wine)" || echo "faster drawing and frames on time (gdiplus.dll, font cache of 64), an even sound clock (winmm.dll, winepulse.so), the file dialog's own controls in their state (comdlg32.dll), drops on Wine's Wayland driver (winewayland.so), OpenGL windows with alpha on Wine's X11 driver (winex11.so), DirectComposition for Wine's own Direct3D (dxgi.dll, dcomp.dll)$([ "$BUILD_SPEED" = 1 ] && echo ", built here"), Sapphire's Preset Browser that hands its choice back (user32.dll)")"
 say "  dzn + OpenGL      $([ "$DZN" = 1 ] && echo "Mesa 25.2.8 prebuilt packages of NuxFX" || echo skipped)"
 say "  DXVK / vkd3d      3.0.1 / 3.0.1"
 say "  CUDA bridge       $([ "$CUDA" = 1 ] && echo "nvidia-libs 1.0.2" || echo "off (Premiere renders in software; --cuda for its CUDA renderer on an NVIDIA GPU)")"
@@ -540,7 +542,8 @@ winepulse.so x86_64-unix $WINEPULSE_STOCK_SHA $WINEPULSE_SHA
 winewayland.so x86_64-unix $WINEWAYLAND_STOCK_SHA $WINEWAYLAND_SHA
 winex11.so x86_64-unix $WINEX11_STOCK_SHA $WINEX11_SHA
 dxgi.dll x86_64-windows $DXGI_STOCK_SHA $DXGI_SHA
-dcomp.dll x86_64-windows $DCOMP_STOCK_SHA $DCOMP_SHA"
+dcomp.dll x86_64-windows $DCOMP_STOCK_SHA $DCOMP_SHA
+mlang.dll x86_64-windows $MLANG_STOCK_SHA $MLANG_SHA"
 sha_of() { sha256sum "$1" 2> /dev/null | cut -c1-64; }
 # put_file SRC DEST: a new file renamed over the old one, so that a Wine that runs keeps the one it has open
 put_file() { cp -f "$1" "$2.prnux-new" && chmod --reference="$2" "$2.prnux-new" && mv -f "$2.prnux-new" "$2"; }
@@ -558,7 +561,7 @@ elif [ "$STOCK_WINE" = 1 ]; then
     if [ "$(sha_of "$U32")" != "$USER32_STOCK_SHA" ] && [ "$(sha_of "$STOCK/user32.dll")" = "$USER32_STOCK_SHA" ]; then
         run "putting the runner's own user32.dll back" put_file "$STOCK/user32.dll" "$U32"
     fi
-    good "the runner keeps its own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll, dcomp.dll, font cache and user32.dll (--stock-wine)"
+    good "the runner keeps its own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll, dcomp.dll, mlang.dll, font cache and user32.dll (--stock-wine)"
 else
     mkdir -p "$STOCK"
     built=0
@@ -573,7 +576,7 @@ else
         elif [ "$BUILD_SPEED" = 1 ]; then
             if [ "$built" = 0 ]; then
                 mkdir -p "$DL/wine-speed"
-                run "building gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll and dcomp.dll from wine-speed/ (downloads Wine's source)" \
+                run "building gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll, dcomp.dll and mlang.dll from wine-speed/ (downloads Wine's source)" \
                     env WORK="$DL/wine-speed" bash "$HERE/wine-speed/build.sh" "$DL/wine-speed"
                 built=1
             fi

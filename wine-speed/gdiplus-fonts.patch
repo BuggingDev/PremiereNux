@@ -1,0 +1,137 @@
+PremiereNux: keep the answers about installed font families and their styles for a second.
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/gdiplus/font.c
++++ b/dlls/gdiplus/font.c
+@@ -717,6 +717,73 @@
+     return FALSE;
+ }
+ 
++/* PremiereNux: an application that draws its panels with GDI+ makes the same few families for every text and asks
++ * for the same styles, and each question lists the system's fonts. The answers for installed families, which live as
++ * long as the process, are kept for a second, so that a font that is added or removed is still noticed. */
++#define FONT_ANSWER_MS 1000
++#define FONT_ANSWERS 64
++
++struct family_answer
++{
++    WCHAR name[LF_FACESIZE];
++    GpFontFamily *family;
++    ULONGLONG time;
++};
++
++struct style_answer
++{
++    const GpFontFamily *family;
++    INT style;
++    BOOL available;
++    ULONGLONG time;
++};
++
++static struct family_answer family_answers[FONT_ANSWERS];
++static struct style_answer style_answers[FONT_ANSWERS];
++static SRWLOCK answers_lock = SRWLOCK_INIT;
++
++static struct family_answer *family_slot(const WCHAR *name)
++{
++    unsigned int hash = 0, i;
++
++    for (i = 0; name[i]; i++)
++    {
++        if (i == LF_FACESIZE - 1) return NULL;
++        hash = hash * 31 + name[i];
++    }
++    return i ? &family_answers[(hash ^ hash >> 6 ^ hash >> 12) % FONT_ANSWERS] : NULL;
++}
++
++static GpFontFamily *known_family(const WCHAR *name)
++{
++    struct family_answer *a = family_slot(name);
++    GpFontFamily *family = NULL;
++
++    if (!a) return NULL;
++    AcquireSRWLockShared(&answers_lock);
++    if (a->family && GetTickCount64() - a->time < FONT_ANSWER_MS && !wcscmp(a->name, name))
++        family = a->family;
++    ReleaseSRWLockShared(&answers_lock);
++    return family;
++}
++
++static void keep_family(const WCHAR *name, GpFontFamily *family)
++{
++    struct family_answer *a = family_slot(name);
++
++    if (!a || !family->installed) return;
++    AcquireSRWLockExclusive(&answers_lock);
++    wcscpy(a->name, name);
++    a->family = family;
++    a->time = GetTickCount64();
++    ReleaseSRWLockExclusive(&answers_lock);
++}
++
++static struct style_answer *style_slot(const GpFontFamily *family, INT style)
++{
++    return &style_answers[(((ULONG_PTR)family >> 4) * 31 + style) % FONT_ANSWERS];
++}
++
+ /*******************************************************************************
+  * GdipCreateFontFamilyFromName [GDIPLUS.@]
+  *
+@@ -756,6 +823,9 @@
+         if (status != Ok) return status;
+     }
+ 
++    if (collection == &installedFontCollection && (*family = known_family(name)))
++        return Ok;
++
+     status = FontFamilyNotFound;
+ 
+     hdc = CreateCompatibleDC(0);
+@@ -789,6 +859,9 @@
+         }
+     }
+ 
++    if (status == Ok && collection == &installedFontCollection)
++        keep_family(name, *family);
++
+     DeleteDC(hdc);
+     return status;
+ }
+@@ -991,6 +1064,18 @@
+     if (!(family && IsStyleAvailable))
+         return InvalidParameter;
+ 
++    if (family->installed)
++    {
++        struct style_answer *a = style_slot(family, style);
++        BOOL known;
++
++        AcquireSRWLockShared(&answers_lock);
++        known = a->family == family && a->style == style && GetTickCount64() - a->time < FONT_ANSWER_MS;
++        if (known) *IsStyleAvailable = a->available;
++        ReleaseSRWLockShared(&answers_lock);
++        if (known) return Ok;
++    }
++
+     *IsStyleAvailable = FALSE;
+ 
+     hdc = CreateCompatibleDC(0);
+@@ -1000,6 +1085,18 @@
+ 
+     DeleteDC(hdc);
+ 
++    if (family->installed)
++    {
++        struct style_answer *a = style_slot(family, style);
++
++        AcquireSRWLockExclusive(&answers_lock);
++        a->family = family;
++        a->style = style;
++        a->available = *IsStyleAvailable;
++        a->time = GetTickCount64();
++        ReleaseSRWLockExclusive(&answers_lock);
++    }
++
+     return Ok;
+ }
+ 

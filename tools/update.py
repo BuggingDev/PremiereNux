@@ -36,28 +36,52 @@ def scripts(home):
         yield home / "scripts" / path.name, data, 0o755
 
 
-# The shipped PremiereNux builds before the timeline and text updates. Leave stock
+# The shipped PremiereNux builds before the timeline, text and font updates. Leave stock
 # Wine, custom builds and runners outside this installation untouched.
 PREVIOUS_GDIPLUS = {
     "2a6da8e583fcdff03a921179ebfd186f37c0534f9a8a0ee850a970affcd3f646",
+    "9c151beebe7c22b7ded24b06adadb9420dc29127fd41ce80e506eef6228160ad",
     "d2caae72f124bffc808d49f6beef08edbc69d3950db6553b3b7e5f33813f9efc",
 }
+STOCK_MLANG = "2c75b2b16ad3dc08604e6305bdacabaa3483a4ebaa13c3869a57d7731a261607"
+
+
+def pinned(name, variable):
+    source = ROOT / "wine-speed" / name
+    validate(source, ROOT)
+    data = source.read_bytes()
+    if f"{variable}={sha256(data).hexdigest()}" not in (ROOT / "install.sh").read_text().splitlines():
+        raise ValueError(f"{name} does not match the pin in install.sh")
+    return data
+
+
+def digest(path):
+    if not path.is_file() or path.resolve() != path:
+        return None
+    return sha256(path.read_bytes()).hexdigest()
 
 
 def drawing_library(home):
     runner = home / "runner"
     if Path(os.environ.get("WINE_BIN_DIR", "")).absolute() != runner / "bin":
         return
-    path = runner / "lib/wine/x86_64-windows/gdiplus.dll"
-    if not path.is_file() or path.resolve() != path or sha256(path.read_bytes()).hexdigest() not in PREVIOUS_GDIPLUS:
+    folder = runner / "lib/wine/x86_64-windows"
+    path = folder / "gdiplus.dll"
+    known = digest(path)
+    if known is None:
         return
-    source = ROOT / "wine-speed/gdiplus.dll"
-    validate(source, ROOT)
-    data = source.read_bytes()
-    pin = "GDIPLUS_SHA=" + sha256(data).hexdigest()
-    if pin not in (ROOT / "install.sh").read_text().splitlines():
-        raise ValueError("gdiplus.dll does not match the pin in install.sh")
-    yield path, data, stat.S_IMODE(path.stat().st_mode)
+    data = pinned("gdiplus.dll", "GDIPLUS_SHA")
+    if known in PREVIOUS_GDIPLUS:
+        yield path, data, stat.S_IMODE(path.stat().st_mode)
+    elif known != sha256(data).hexdigest():
+        return
+    # This runner has our GDI+ build, so it takes the font mapping build too.
+    # Keep the runner's own file where install.sh --stock-wine looks for it.
+    path = folder / "mlang.dll"
+    if digest(path) == STOCK_MLANG:
+        mode = stat.S_IMODE(path.stat().st_mode)
+        yield home / "backups/runner-stock/mlang.dll", path.read_bytes(), mode
+        yield path, pinned("mlang.dll", "MLANG_SHA"), mode
 
 
 def helpers(home, prefix, temp):

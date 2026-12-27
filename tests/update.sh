@@ -100,6 +100,18 @@ with patch.dict(update.os.environ, WINE_BIN_DIR=str(home / "runner/bin")):
                 pass
             else:
                 raise AssertionError("accepted a modified build")
+    # A runner with our GDI+ build takes the font mapping build and keeps its own.
+    dll.write_bytes(Path("wine-speed/gdiplus.dll").read_bytes())
+    font = dll.with_name("mlang.dll")
+    font.write_bytes(b"stock")
+    font.chmod(0o644)
+    assert not list(update.drawing_library(home))
+    with patch.object(update, "STOCK_MLANG", update.sha256(b"stock").hexdigest()):
+        assert list(update.drawing_library(home)) == [
+            (home / "backups/runner-stock/mlang.dll", b"stock", 0o644),
+            (font, Path("wine-speed/mlang.dll").read_bytes(), 0o644)]
+    dll.write_bytes(b"custom")
+    with patch.object(update, "PREVIOUS_GDIPLUS", {update.sha256(b"custom").hexdigest()}):
         dll.rename(dll.with_suffix(".original"))
         dll.symlink_to(dll.with_suffix(".original"))
         assert not list(update.drawing_library(home))

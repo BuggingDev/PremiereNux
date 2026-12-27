@@ -293,7 +293,7 @@ files together, and run one of these:
 | `--no-dzn` | no dzn and Mesa OpenGL (the default when `/dev/dxg` is missing) |
 | `--build-shim` | build the JSON shim from `winrt-json/` (needs MinGW-w64) |
 | `--build-wine-speed` | build the files of `wine-speed/` from Wine's source in place of the shipped ones |
-| `--stock-wine` | keep, or put back, the runner's own `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so`, `winex11.so`, `dxgi.dll`, `dcomp.dll`, font cache and `user32.dll` |
+| `--stock-wine` | keep, or put back, the runner's own `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so`, `winex11.so`, `dxgi.dll`, `dcomp.dll`, `mlang.dll`, font cache and `user32.dll` |
 | `--force` | redo parts that look finished |
 | `--dry-run` | show the plan and change nothing |
 

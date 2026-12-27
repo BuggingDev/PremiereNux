@@ -43,16 +43,18 @@ The bridge is tied to [NukeAV v5.1.4](https://github.com/AnarchByte0/NukeAV/tree
 The entry points correspond to opening a video in `file.rs`, fetching a
 frame in `image.rs` and handling an async read hint in `async_importer.rs`.
 Only the context that successfully returned native pixels skips redundant
-speculative decoding. The reader limits its BGRA frame buffers to 448 MiB
-and releases them after 15 idle seconds. FFmpeg and the driver also use
-memory for decoding. Forward playback keeps up to 56 frames with 32 ahead
-at 1080p, or 14 with 8 ahead at 3840×2160. During reverse playback, the
-decoder retains up to 12 earlier frames on a seek and prepares just two
-ahead. It can fill other slots while Premiere receives a frame.
-For forward jumps 9 to 120 frames beyond the decoder head, the reader
-decodes the intermediate frames but skips converting them to BGRA. It keeps
-the preceding image for timestamp gaps. Longer jumps seek to a keyframe.
-Three libswscale workers share each full-resolution conversion, using the
+speculative decoding. The reader keeps decoded frames as 4:2:0, at most
+352 MiB of them, and converts a frame to BGRA when Premiere asks for it,
+straight into Premiere's buffer. It releases the frames after 15 idle seconds.
+FFmpeg and the driver also use memory for decoding. Forward playback keeps up
+to 112 frames with 48 ahead at 1080p, or about 29 with 12 ahead at 3840×2160.
+The frames behind the playhead cover the step back that Premiere makes when
+playback stops. During reverse playback, the decoder retains up to 48 earlier
+frames on a seek and prepares just two ahead.
+A forward jump past a keyframe continues at that keyframe without a decoder
+flush when the stream has no reordered frames. Other jumps of up to 120 frames
+decode the frames between, without converting them.
+Four libswscale threads share each full-resolution conversion, using the
 same BT.709 matrix, interpolation and rounding as the single-thread path.
 Preview time follows the source timestamps.
 
@@ -83,6 +85,19 @@ a test project. Enable **Show Dropped Frame Indicator**, play the sequence
 from beginning to end, then hover over the indicator to read the drop count.
 The decoder trace records frame delivery to Premiere. Only the Program
 Monitor reports how many frames Premiere dropped during playback.
+
+## Time the reader
+
+`tools/benchmark-playback.sh` times playback, skipped frames, the step back after
+a stop and reverse playback without Premiere. It needs NVDEC and FFmpeg development
+files. With a second reader source it also compares the pixels of both.
+[Results](../docs/performance.md#holding-decoded-frames).
+
+```sh
+tools/benchmark-playback.sh
+git show ad0542b:playback/prnux-video.c > /tmp/before.c
+tools/benchmark-playback.sh /path/to/1080p.mp4 /tmp/before.c
+```
 
 ## Test the reader
 
