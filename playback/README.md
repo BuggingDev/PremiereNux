@@ -1,17 +1,19 @@
 # Full-size playback on NVIDIA
 
-This optional PremiereNux module uses the Linux FFmpeg H.264 CUVID decoder.
+This optional PremiereNux module uses the Linux FFmpeg H.264 and HEVC CUVID decoders.
 It handles full-size BGRA requests for progressive BT.709 limited-range
 8-bit 4:2:0 MP4 footage on a Wine drive. Both dimensions must be even and
-at least 128 pixels. The long edge can reach 4096 pixels and the short edge
-2160 pixels. This includes portrait footage, 720p, 1080p, 1440p and UHD.
+at least 128 pixels. The long edge can reach 8192 pixels and the short edge
+4320 pixels, as far as the GPU decodes them: NVDEC stops at 4096 pixels for
+H.264. This includes portrait footage and 720p through 8K. Playback of 8K at
+Full is [not smooth](../docs/performance.md#8k). The CPU needs AVX2.
 The requested dimensions must match the source. The importer continues
 to handle audio, thumbnails, other pixel formats and unsupported video.
 The module opens the original media for reading. It creates no media files.
 
 Use the PremiereNux runner with Winelib on x86-64, GNU binutils, Python 3,
-an NVIDIA driver and FFmpeg development files with h264_cuvid enabled.
-The tested build uses FFmpeg 9.1 and libswscale 10.5.100.
+an NVIDIA driver and FFmpeg development files with h264_cuvid and
+hevc_cuvid enabled. The tested build uses FFmpeg 9.1.
 Close Premiere before installing or restoring. From the repository root run
 
 ```sh
@@ -47,10 +49,11 @@ since NukeAV and the reader both fill that channel. Premiere then skips its
 own [copy of each frame](../docs/performance.md#4k-playback-and-the-alpha-channel).
 Only the context that successfully returned native pixels skips redundant
 speculative decoding. The reader keeps decoded frames as 4:2:0, at most
-352 MiB of them, and converts a frame to BGRA when Premiere asks for it,
+352 MiB of them (704 MiB beyond 4K), and converts a frame to BGRA when Premiere asks for it,
 straight into Premiere's buffer. It releases the frames after 15 idle seconds.
 FFmpeg and the driver also use memory for decoding. Forward playback keeps up
-to 112 frames with 48 ahead at 1080p, or about 29 with 12 ahead at 3840×2160.
+to 112 frames with 48 ahead at 1080p, about 29 with 12 ahead at 3840×2160, or
+14 with 6 ahead at 7680×4320.
 The frames behind the playhead cover the step back that Premiere makes when
 playback stops. During reverse playback, the decoder retains up to 48 earlier
 frames on a seek and prepares just two ahead.
@@ -59,8 +62,9 @@ continues at the keyframe without a decoder flush, which would destroy the
 NVDEC session. Other forward jumps decode the frames between, without
 converting them. Streams with reordered frames flush on a step back and on
 jumps of more than 120 frames.
-Four libswscale threads share each full-resolution conversion, using the
-same BT.709 matrix, interpolation and rounding as the single-thread path.
+The decoder writes into pinned memory where CUDA allows it. Four threads share
+the conversion of frames wider than 1920 pixels. It gives the pixels of
+libswscale with accurate rounding and full chroma interpolation.
 Preview time follows the source timestamps.
 
 ## Premiere playback results
@@ -109,8 +113,8 @@ tools/benchmark-playback.sh /path/to/1080p.mp4 /tmp/before.c
 Run these from the repository root with FFmpeg development headers and
 libx264. The first run uses software decoding for machines without an NVIDIA
 GPU. The second runs the production CUVID decoder. Each run generates
-temporary clips up to 3840×2160, checks frame order, reverse reads, forward jumps,
-timestamp gaps, buffer sizes and row padding, then removes the clips.
+temporary clips up to 3840×2160 (7680×4320 with libx265), checks frame order, reverse reads, forward jumps,
+timestamp gaps, buffer sizes, row padding and pixels, then removes the clips.
 
 ```sh
 bash tests/playback_video.sh

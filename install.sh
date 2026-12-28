@@ -959,6 +959,7 @@ if have cc || have gcc || have clang; then
     soft "building the native latency helper" bash "$HERE/latency/build.sh" "$PRNUX_HOME/lib/premierenux-latency"
     soft "building the native X11 popup helper" bash "$HERE/x11-panels/build.sh" "$PRNUX_HOME/lib/premierenux-panels"
     soft "building premierenux_drop.so" bash "$HERE/x11-drop/build.sh" "$DROP_LIB"
+    soft "building premierenux_frames.so" bash "$HERE/frame-buffers/build.sh" "$PRNUX_HOME/lib/premierenux_frames.so"
 else
     note "no C compiler: a dialog that Premiere opens for dropped files will take no input, and the eyedroppers take black on Xwayland ($(prnux_pkg_hint gcc))"
 fi

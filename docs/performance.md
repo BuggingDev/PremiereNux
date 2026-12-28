@@ -353,6 +353,48 @@ Effects are another matter: with Sapphire S_Glow and Continuum BCC+Blur on this 
 two frames a second. The time went to the plug-ins and to Premiere's own code, not to the reader, on a GPU whose 8 GB
 were almost full.
 
+### Large frames on their way to the monitor
+
+A 3840×2160 clip at 30 fps still lost about one frame in six at **Full** on a display with NVIDIA's OpenGL (Xwayland
+under Mutter, as on a GNOME desktop). `frame-buffers/premierenux_frames.so`, which the launcher loads when the CUDA bridge is
+installed, takes two slow steps out of the way from the GPU to the monitor:
+
+- Premiere uploads each frame to OpenGL from its own memory, and NVIDIA's driver reorders the pixels with the CPU before
+  the call returns. For 4K frames the library puts a buffer object in between, so the GPU does it. In a test program
+  that uploaded 7680×4320 frames, the CPU time fell from 28 to about 11 ms, with the same pixels in the texture.
+- Premiere takes a pinned buffer from CUDA for each frame and frees it again. At 7680×4320 that took 41 and 20 ms per
+  frame, 73% of the display thread's time. The library hands the last buffers out again, up to 512 MiB of them, once
+  the GPU has finished with them.
+
+The reader of `playback/` changed as well. Its frames now land in pinned memory, so the GPU writes them. The driver used
+to copy them with the CPU, which kept the decoder's thread 98% busy at 7680×4320; now it is about 10%. The conversion
+to BGRA is our own AVX2 code. With four threads a 7680×4320 frame takes 8.4 ms in place of 31.1 ms with libswscale. The
+test compares both: all colors of the video range come out the same.
+
+Frames of the 4K clip that did not show in the Program Monitor, Premiere 27.0.1 without effects, i5-12400F and RTX 4060 Ti.
+Another program (Blender) used the CPU and the GPU during most runs, for the given share of the time:
+
+| Version | Frames not shown | Other program active |
+| --- | ---: | ---: |
+| Before | 79 of 495 | 100% |
+| Before | 92 of 590 | 86% |
+| Before | 98 of 590 | 50% |
+| After | 4 of 504 | 92% |
+| After | 4 of 527 | 15% |
+| After | 21 of 590 | 83% |
+| After | 100 of 590 | 100% |
+
+So a busy GPU can still cost frames. `PRNUX_GL_UPLOAD=0` and `PRNUX_CUDA_CACHE=0` turn the two steps off.
+
+#### 8K
+
+The reader now takes HEVC, and frames up to 8192×4320. A 7680×4320 HEVC clip at 30 fps, at **Full**, went from about one
+picture a second to 7 to 9. **That is not smooth playback, and on this PC it cannot be.** With a test reader that
+returned at once, Premiere still showed only 7 to 10 pictures a second. A BGRA frame of this size is 133 MB, and Premiere
+copies it several times between its importer, its cache, the GPU and the monitor. We estimate about 1 GB of memory
+traffic for each frame in Premiere's own steps, or 32 GB/s at 30 fps. This PC's memory moved 27 GB/s in a copy test.
+A lower playback resolution in the Program Monitor or a proxy avoids that.
+
 ### Fonts for Premiere's text
 
 During playback Premiere asks Wine's `mlang.dll` for a font about 500 times a second, each time with a new font handle,

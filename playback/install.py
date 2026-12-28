@@ -80,7 +80,7 @@ def build_image(stock, tmp):
 
 def build_module(winegcc, tmp):
     run(winegcc, "-O3", "-m64", "-shared", "-fuse-ld=bfd", "-o", tmp / "prnux-video.dll",
-        "prnux-video.spec", "prnux-video.c", "-lavformat", "-lavcodec", "-lswscale",
+        "prnux-video.spec", "prnux-video.c", "-lavformat", "-lavcodec",
         "-lavutil", "-lpthread", "-lm")
     return (tmp / "prnux-video.dll.so").read_bytes()
 

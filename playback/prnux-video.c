@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// PremiereNux full-size H.264 playback for the pinned NukeAV 5.1.4 ABI.
+// PremiereNux full-size H.264 and HEVC playback for the pinned NukeAV 5.1.4 ABI.
 // The Winelib entry points receive borrowed pointers valid for this call.
 // Only the native worker operates on the new, read-only FFmpeg context.
 // A miss delegates the original request to NukeAV, including all audio.
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <dlfcn.h>
 #include <errno.h>
+#include <immintrin.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/buffer.h>
-#include <libavutil/opt.h>
+#include <libavutil/mem.h>
 #include <libavutil/time.h>
-#include <libswscale/swscale.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -32,23 +33,22 @@ typedef struct {
     AVCodecContext *codec;
     AVPacket *pkt;
     AVFrame *src, *view;
-    struct SwsContext *sws;
-    AVFrame *spare;
     AVStream *st;
     int width, height, idx, flush;
-    enum AVPixelFormat layout;
     int slots, ahead, reverse, trace;
     int pos[N];
     unsigned head, requests, hits, misses, seeks;
     int64_t slowest_us;
     AVFrame *buffers[N];
     char url[PATH_MAX];
+    AVBufferPool *pool;
+    size_t pool_size;
 } Reader;
 static Reader reader;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER, client = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t signal_frame = PTHREAD_COND_INITIALIZER;
-// One bounded ring per process (at most 352 MiB of decoded 4:2:0 frames, held by
-// reference). A frame becomes BGRA when Premiere asks for it, straight into the
+// One bounded ring per process (at most 352 MiB of decoded 4:2:0 frames, or
+// 704 MiB beyond 4K, held by reference). A frame becomes BGRA when Premiere asks for it, straight into the
 // importer's buffer, so skipped frames cost no conversion and no frame is copied.
 // client serializes requests, lock protects the indices and frame handoff.
 // Active() never waits on an in-flight decoder or a file operation.
@@ -66,13 +66,14 @@ int WIN DllMain(void *mod, unsigned why, void *res) {
 
 // Bound both axes before doing any stride or frame-size arithmetic.
 static int supported_size(int w, int h) {
-    return w >= 128 && h >= 128 && w <= 4096 && h <= 4096 &&
-           (w <= 2160 || h <= 2160) && !(w & 1) && !(h & 1);
+    return w >= 128 && h >= 128 && w <= 8192 && h <= 8192 &&
+           (w <= 4320 || h <= 4320) && !(w & 1) && !(h & 1);
 }
 static void plan_cache(Reader *r, int w, int h) {
     // The decoder's buffers align rows and pad the bottom of both planes.
     unsigned bytes = FFALIGN(w, 64) * (FFALIGN(h, 32) + 32) * 3 / 2 + 4096;
-    r->slots = FFMIN(N, CACHE_BYTES / bytes);
+    // Larger frames than 4K get twice the memory, or too few would fit.
+    r->slots = FFMIN(N, CACHE_BYTES * (FFMAX(w, h) > 4096 ? 2 : 1) / bytes);
     // Stopping playback steps back over the frames that Premiere had
     // rendered ahead, about 60 at 1080p60. Keep more behind than ahead.
     r->ahead = r->slots * 3 / 7;
@@ -80,6 +81,64 @@ static void plan_cache(Reader *r, int w, int h) {
     r->height = h;
     for (int j = 0; j < r->slots; j++)
         r->pos[j] = MISS;
+}
+// NVDEC frames land in pinned host memory, so the GPU writes them itself.
+// Into plain memory the driver copies each frame with the CPU. Memory that
+// cannot be pinned still works, only slower.
+static struct {
+    int (*current)(void **), (*push)(void *), (*pop)(void **), (*pin)(void *, size_t, unsigned), (*unpin)(void *);
+    int state;
+} cuda;
+static void pin_free(void *opaque, uint8_t *data) {
+    void *was;
+    if (opaque && !cuda.push(opaque)) {
+        cuda.unpin(data);
+        cuda.pop(&was);
+    }
+    free(data);
+}
+static AVBufferRef *pin_alloc(void *opaque, size_t size) {
+    (void)opaque;
+    size = FFALIGN(size, 4096);
+    uint8_t *data = aligned_alloc(4096, size);
+    void *ctx = NULL;
+    if (!data)
+        return NULL;
+    if (cuda.state < 0 || cuda.current(&ctx) || !ctx || cuda.pin(data, size, 0))
+        ctx = NULL;
+    AVBufferRef *buf = av_buffer_create(data, size, pin_free, ctx, 0);
+    if (!buf)
+        pin_free(ctx, data);
+    return buf;
+}
+static int pinned_buffer(AVCodecContext *c, AVFrame *f, int flags) {
+    Reader *r = c->opaque;
+    if (f->format != AV_PIX_FMT_NV12)
+        return avcodec_default_get_buffer2(c, f, flags);
+    int pitch = FFALIGN(f->width, 64), rows = FFALIGN(f->height, 32);
+    size_t size = (size_t)pitch * rows * 3 / 2 + 64;
+    if (!cuda.state) {
+        void *lib = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
+        cuda.state = -1;
+        if (lib && (*(void **)&cuda.current = dlsym(lib, "cuCtxGetCurrent")) &&
+            (*(void **)&cuda.push = dlsym(lib, "cuCtxPushCurrent_v2")) &&
+            (*(void **)&cuda.pop = dlsym(lib, "cuCtxPopCurrent_v2")) &&
+            (*(void **)&cuda.pin = dlsym(lib, "cuMemHostRegister_v2")) &&
+            (*(void **)&cuda.unpin = dlsym(lib, "cuMemHostUnregister")))
+            cuda.state = 1;
+    }
+    if (r->pool_size != size) {
+        av_buffer_pool_uninit(&r->pool);
+        r->pool = av_buffer_pool_init2(size, NULL, pin_alloc, NULL);
+        r->pool_size = size;
+    }
+    if (!r->pool || !(f->buf[0] = av_buffer_pool_get(r->pool)))
+        return AVERROR(ENOMEM);
+    f->data[0] = f->buf[0]->data;
+    f->data[1] = f->data[0] + (size_t)pitch * rows;
+    f->linesize[0] = f->linesize[1] = pitch;
+    f->extended_data = f->data;
+    return 0;
 }
 static int open_video(Reader *r, const char *name, int idx) {
     char path[PATH_MAX];
@@ -100,6 +159,8 @@ static int open_video(Reader *r, const char *name, int idx) {
     struct stat sb;
     if (stat(path, &sb) || !S_ISREG(sb.st_mode))
         return -1;
+    if (!__builtin_cpu_supports("avx2"))
+        return -1;
     const AVInputFormat *mov = av_find_input_format("mov");
     if (!mov || avformat_open_input(&r->fmt, path, mov, NULL) < 0 ||
         avformat_find_stream_info(r->fmt, NULL) < 0 || (unsigned)idx >= r->fmt->nb_streams)
@@ -107,12 +168,12 @@ static int open_video(Reader *r, const char *name, int idx) {
     r->st = r->fmt->streams[idx];
     AVCodecParameters *cp = r->st->codecpar;
     if ((cp->field_order != AV_FIELD_PROGRESSIVE && cp->field_order != AV_FIELD_UNKNOWN) ||
-        !supported_size(cp->width, cp->height) || cp->codec_id != AV_CODEC_ID_H264 ||
+        !supported_size(cp->width, cp->height) || (cp->codec_id != AV_CODEC_ID_H264 && cp->codec_id != AV_CODEC_ID_HEVC) ||
         cp->format != AV_PIX_FMT_YUV420P || cp->color_space != AVCOL_SPC_BT709 ||
         cp->color_range != AVCOL_RANGE_MPEG || r->st->avg_frame_rate.num <= 0 ||
         r->st->avg_frame_rate.den <= 0)
         return -1;
-    const AVCodec *codec = avcodec_find_decoder_by_name("h264_cuvid");
+    const AVCodec *codec = avcodec_find_decoder_by_name(cp->codec_id == AV_CODEC_ID_HEVC ? "hevc_cuvid" : "h264_cuvid");
     if (!codec)
         return -1;
     r->codec = avcodec_alloc_context3(codec);
@@ -120,6 +181,8 @@ static int open_video(Reader *r, const char *name, int idx) {
         return -1;
     r->codec->pkt_timebase = r->st->time_base;
     r->codec->thread_count = 4;
+    r->codec->opaque = r;
+    r->codec->get_buffer2 = pinned_buffer;
     if (avcodec_open2(r->codec, codec, NULL) < 0)
         return -1;
     r->pkt = av_packet_alloc();
@@ -143,9 +206,8 @@ static void shut(Reader *r) {
         av_frame_free(&r->buffers[j]);
     av_frame_free(&r->src);
     av_frame_free(&r->view);
-    av_frame_free(&r->spare);
     av_packet_free(&r->pkt);
-    sws_freeContext(r->sws);
+    av_buffer_pool_uninit(&r->pool);
     avcodec_free_context(&r->codec);
     avformat_close_input(&r->fmt);
     memset(r, 0, sizeof *r);
@@ -191,77 +253,122 @@ static int next(Reader *r) {
         return -1;
     return (int)pos;
 }
-// The frame API lets libswscale split one BT.709 conversion across threads.
-// The worker makes the context, so that its threads carry the worker's name
-// and priority. Only the client that holds the reader converts with it.
-static int prepare(Reader *r) {
-    const int w = r->width, h = r->height;
-    if (r->sws)
-        return r->layout == r->src->format ? 0 : -1;
-    r->layout = r->src->format;
-    struct SwsContext *c = r->sws = sws_alloc_context();
-    if (!c)
+// 4:2:0 BT.709 limited range to BGRA, the pixels of libswscale's
+// SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT. Its chroma weights are
+// 3/4 and 1/4 both ways, so all of its intermediate values are multiples of 32
+// and the sums below lose nothing. Only colors far outside the video range
+// differ: they overflow libswscale's sums, which turns a full channel black.
+// near and far are the chroma rows of weight 3 and 1; t gets U and V in turn.
+__attribute__((target("avx2"))) static void chroma_row(int16_t *t, const AVFrame *f,
+                                                       int near, int far, int n) {
+    const __m256i three = _mm256_set1_epi16(3);
+    int k = 0;
+    if (f->format == AV_PIX_FMT_NV12) {
+        const uint8_t *a = f->data[1] + (ptrdiff_t)near * f->linesize[1];
+        const uint8_t *b = f->data[1] + (ptrdiff_t)far * f->linesize[1];
+        for (; k + 8 <= n; k += 8)
+            _mm256_storeu_si256((__m256i *)(t + 2 * k), _mm256_add_epi16(
+                _mm256_mullo_epi16(_mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *)(a + 2 * k))), three),
+                _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *)(b + 2 * k)))));
+        for (k *= 2; k < 2 * n; k++)
+            t[k] = 3 * a[k] + b[k];
+    } else {
+        for (int p = 0; p < 2; p++) {
+            const uint8_t *a = f->data[1 + p] + (ptrdiff_t)near * f->linesize[1 + p];
+            const uint8_t *b = f->data[1 + p] + (ptrdiff_t)far * f->linesize[1 + p];
+            for (k = 0; k < n; k++)
+                t[2 * k + p] = 3 * a[k] + b[k];
+        }
+    }
+    // The edges repeat the outermost sample.
+    t[-2] = t[0];
+    t[-1] = t[1];
+    t[2 * n] = t[2 * n - 2];
+    t[2 * n + 1] = t[2 * n - 1];
+}
+#define MAC(u, v) _mm256_set1_epi32((int)((uint32_t)(uint16_t)(v) << 16 | (uint16_t)(u)))
+__attribute__((target("avx2"))) static void pixel_row(uint8_t *d, const uint8_t *y,
+                                                      const int16_t *t, int w, int stream) {
+    const __m256i three = _mm256_set1_epi16(3), mid = _mm256_set1_epi16(2048), low = _mm256_set1_epi32(0xffff);
+    const __m256i cy = _mm256_set1_epi32(9539), base = _mm256_set1_epi32((1 << 16) - 256 * 9539);
+    const __m256i cb = MAC(17305, 0), cg = MAC(-1747, -4366), cr = MAC(0, 14686);
+    const __m256i zero = _mm256_setzero_si256(), top = _mm256_set1_epi16(255), alpha = _mm256_set1_epi16((short)0xff00);
+    for (int x = 0; x < w; x += 16, y += 16, t += 16, d += 64) {
+        __m256i yy = _mm256_slli_epi16(_mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *)y)), 4);
+        __m256i c = _mm256_sub_epi16(_mm256_mullo_epi16(_mm256_loadu_si256((const __m256i *)t), three), mid);
+        __m256i ce = _mm256_add_epi16(c, _mm256_loadu_si256((const __m256i *)(t - 2)));
+        __m256i co = _mm256_add_epi16(c, _mm256_loadu_si256((const __m256i *)(t + 2)));
+        __m256i ye = _mm256_add_epi32(_mm256_madd_epi16(_mm256_and_si256(yy, low), cy), base);
+        __m256i yo = _mm256_add_epi32(_mm256_madd_epi16(_mm256_srli_epi32(yy, 16), cy), base);
+#define CHANNEL(m) _mm256_min_epi16(top, _mm256_max_epi16(zero, _mm256_blend_epi16( \
+        _mm256_srai_epi32(_mm256_add_epi32(ye, _mm256_madd_epi16(ce, m)), 17), \
+        _mm256_slli_epi32(_mm256_srai_epi32(_mm256_add_epi32(yo, _mm256_madd_epi16(co, m)), 17), 16), 0xaa)))
+        __m256i bg = _mm256_or_si256(CHANNEL(cb), _mm256_slli_epi16(CHANNEL(cg), 8)), ra = _mm256_or_si256(CHANNEL(cr), alpha);
+#undef CHANNEL
+        __m256i lo = _mm256_unpacklo_epi16(bg, ra), hi = _mm256_unpackhi_epi16(bg, ra);
+        __m256i p = _mm256_permute2x128_si256(lo, hi, 0x20), q = _mm256_permute2x128_si256(lo, hi, 0x31);
+        if (stream) {
+            _mm256_stream_si256((__m256i *)d, p);
+            _mm256_stream_si256((__m256i *)(d + 32), q);
+        } else {
+            _mm256_storeu_si256((__m256i *)d, p);
+            _mm256_storeu_si256((__m256i *)(d + 32), q);
+        }
+    }
+}
+// Rows from..to of a picture whose rows run bottom-up in pixels.
+static int convert_rows(const AVFrame *f, uint8_t *pixels, int stride, int from, int to) {
+    const int w = f->width, h = f->height, n = w / 2;
+    // Whole vectors run past a row that does not end on one. Such rows and
+    // unaligned buffers go through a padded row of our own.
+    int direct = !(w & 15) && !(stride & 31) && !((uintptr_t)pixels & 31);
+    size_t row = 4 * (size_t)w + 256;
+    uint8_t *mem = av_mallocz(3 * row);
+    if (!mem)
         return -1;
-#if LIBSWSCALE_VERSION_MAJOR >= 9
-    c->src_w = c->dst_w = w;
-    c->src_h = c->dst_h = h;
-    c->src_format = r->layout;
-    c->dst_format = AV_PIX_FMT_BGRA;
-    c->flags = SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT;
-    c->threads = CONVERT_THREADS;
-#else
-    // FFmpeg 5 through 7 keep SwsContext opaque.
-    if (av_opt_set_int(c, "srcw", w, 0) < 0 || av_opt_set_int(c, "dstw", w, 0) < 0 ||
-        av_opt_set_int(c, "srch", h, 0) < 0 || av_opt_set_int(c, "dsth", h, 0) < 0 ||
-        av_opt_set_int(c, "src_format", r->layout, 0) < 0 ||
-        av_opt_set_int(c, "dst_format", AV_PIX_FMT_BGRA, 0) < 0 ||
-        av_opt_set_int(c, "sws_flags", SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, 0) < 0 ||
-        av_opt_set_int(c, "threads", CONVERT_THREADS, 0) < 0)
-        return -1;
-#endif
-    const int *mat = sws_getCoefficients(SWS_CS_ITU709);
-    if (sws_init_context(c, NULL, NULL) < 0 ||
-        sws_setColorspaceDetails(c, mat, 0, mat, 1, 0, 65536, 65536) < 0)
-        return -1;
+    int16_t *t = (int16_t *)mem + 32;
+    uint8_t *spare = mem + row, *luma = spare + row;
+    for (int j = from; j < to; j++) {
+        int near = j / 2, far = j & 1 ? FFMIN(near + 1, h / 2 - 1) : FFMAX(near - 1, 0);
+        const uint8_t *y = f->data[0] + (ptrdiff_t)j * f->linesize[0];
+        uint8_t *d = pixels + (ptrdiff_t)(h - 1 - j) * stride;
+        chroma_row(t, f, near, far, n);
+        if (direct) {
+            pixel_row(d, y, t, w, 1);
+        } else {
+            memcpy(luma, y, w);
+            pixel_row(spare, luma, t, w, 0);
+            memcpy(d, spare, 4 * (size_t)w);
+        }
+    }
+    _mm_sfence();
+    av_free(mem);
     return 0;
 }
-static void borrowed(void *opaque, uint8_t *data) {
-    (void)opaque;
-    (void)data;
+typedef struct { const AVFrame *f; uint8_t *pixels; int stride, from, to, err; } Part;
+static void *convert_part(void *arg) {
+    Part *p = arg;
+    p->err = convert_rows(p->f, p->pixels, p->stride, p->from, p->to);
+    return NULL;
 }
-// Premiere's rows run bottom-up, hence the negative stride. libswscale may
-// write whole vectors past a row that does not end on one, so such widths
-// and unaligned buffers go through a padded frame of the reader's own.
+// Wide frames are shared between threads.
 static int render(Reader *r, uint8_t *pixels, int stride) {
-    const int w = r->width, h = r->height;
-    int direct = !(w & 15) && !(stride & 63) && !((uintptr_t)pixels & 63);
-    AVFrame *dst = direct ? av_frame_alloc() : r->spare;
-    if (!dst && !(dst = r->spare = av_frame_alloc()))
-        return -1;
-    if (!dst->data[0]) {
-        dst->width = w;
-        dst->height = h;
-        dst->format = AV_PIX_FMT_BGRA;
-        dst->colorspace = AVCOL_SPC_RGB;
-        dst->color_range = AVCOL_RANGE_JPEG;
-        if (direct) {
-            dst->data[0] = pixels;
-            dst->linesize[0] = stride;
-            dst->buf[0] = av_buffer_create(pixels, (size_t)stride * h, borrowed, NULL, 0);
-        } else if (av_frame_get_buffer(dst, 64) < 0) {
-            av_frame_free(&r->spare);
-            return -1;
-        }
-        dst->data[0] += (size_t)(h - 1) * dst->linesize[0];
-        dst->linesize[0] *= -1;
+    Part part[CONVERT_THREADS];
+    pthread_t id[CONVERT_THREADS];
+    int n = r->width > 1920 ? CONVERT_THREADS : 1, made[CONVERT_THREADS] = {0}, err = 0;
+    for (int i = 0; i < n; i++)
+        part[i] = (Part){r->view, pixels, stride, r->height * i / n, r->height * (i + 1) / n, 0};
+    for (int i = 1; i < n; i++)
+        made[i] = !pthread_create(&id[i], NULL, convert_part, &part[i]);
+    for (int i = 0; i < n; i++)
+        if (!made[i])
+            convert_part(&part[i]);
+    for (int i = 0; i < n; i++) {
+        if (made[i])
+            pthread_join(id[i], NULL);
+        err |= part[i].err;
     }
-    int err = dst->buf[0] ? sws_scale_frame(r->sws, dst, r->view) : -1;
-    if (direct)
-        av_frame_free(&dst);
-    else if (err >= 0)
-        for (int j = 0; j < h; j++)
-            memcpy(pixels + (size_t)stride * j, dst->data[0] + (ptrdiff_t)(h - 1 - j) * dst->linesize[0], 4 * w);
-    return err < 0 ? -1 : 0;
+    return err;
 }
 // A VFR gap holds the previous image until the next timestamp. Never
 // guess that the producer is done just because the next slot is still empty.
@@ -284,8 +391,6 @@ static int find(Reader *r, int pos, int end) {
 // the previous one holds its own reference.
 static int keep(Reader *r, AVFrame *frame, int pos) {
     int i = r->head % r->slots;
-    if (prepare(r) < 0)
-        return -1;
     r->head++;
     av_frame_unref(r->buffers[i]);
     av_frame_move_ref(r->buffers[i], frame);

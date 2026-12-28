@@ -43,6 +43,7 @@ if command -v cc >/dev/null; then
     ./update.sh >/dev/null
     [ -x "$PRNUX_HOME/lib/premierenux-latency" ]
     [ -s "$PRNUX_HOME/lib/premierenux_drop.so" ]
+    [ -s "$PRNUX_HOME/lib/premierenux_frames.so" ]
     [ -s "$PRNUX_HOME/lib/premierenux_present.so" ]
     if pkg-config --exists json-c 2>/dev/null; then
         [ -x "$PRNUX_HOME/lib/premierenux-prepare" ]

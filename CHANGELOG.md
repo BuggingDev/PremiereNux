@@ -7,6 +7,13 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- 4K footage at 30 fps loses far fewer frames at **Full** on NVIDIA. A new library, `frame-buffers/`, uploads
+  frames to OpenGL through buffer objects and keeps CUDA's pinned buffers between frames.
+  See the [frame counts](docs/performance.md#large-frames-on-their-way-to-the-monitor).
+- The NVDEC reader takes HEVC and frames up to 8192×4320, converts frames about 3.7 times as fast at that
+  size, and no longer copies decoded frames with the CPU. 8K at **Full** shows 7 to 9 pictures a second
+  in place of one. It is [not smooth](docs/performance.md#8k): Premiere's own copies set that limit.
+
 - 4K footage without effects plays at **Full** without lost frames in our test. The
   patched NukeAV tells Premiere that the alpha channel is already filled, which saves
   a slow copy of each frame. `./update.sh` moves an installed NVDEC module to it.

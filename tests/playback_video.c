@@ -6,13 +6,15 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/adler32.h>
+#include <libswscale/swscale.h>
 #include <stdlib.h>
 #include <string.h>
 
 static const AVCodec *decoder(const char *name) {
-    assert(!strcmp(name, "h264_cuvid"));
+    int hevc = !strcmp(name, "hevc_cuvid");
+    assert(hevc || !strcmp(name, "h264_cuvid"));
     const char *gpu = getenv("TEST_NVDEC");
-    return avcodec_find_decoder_by_name(gpu && !strcmp(gpu, "1") ? name : "h264");
+    return avcodec_find_decoder_by_name(gpu && !strcmp(gpu, "1") ? name : hevc ? "hevc" : "h264");
 }
 static int seeks;
 static int count_seek(AVFormatContext *ctx, int stream, int64_t ts, int flags) {
@@ -58,17 +60,64 @@ static uint32_t frame(int pos, int pad) {
     return sum;
 }
 
+// The conversion must give libswscale's pixels for any frame size, layout and
+// alignment. Beyond the video range libswscale's sums overflow: a full channel
+// turns black there, and only there may the two differ.
+static void compare(int w, int h, enum AVPixelFormat format, int misalign, int full) {
+    AVFrame *src = av_frame_alloc(), *want = av_frame_alloc();
+    assert(src && want);
+    src->width = want->width = w;
+    src->height = want->height = h;
+    src->format = format;
+    want->format = AV_PIX_FMT_BGRA;
+    assert(av_frame_get_buffer(src, 64) >= 0 && av_frame_get_buffer(want, 64) >= 0);
+    uint64_t seed = 88172645463325252;
+    for (int p = 0; p < 3 && src->data[p]; p++)
+        for (int i = 0; i < src->linesize[p] * (p ? h / 2 : h); i++) {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            src->data[p][i] = (seed >> 20) % (full ? 256 : p ? 241 : 236);
+        }
+    struct SwsContext *c = sws_getContext(w, h, format, w, h, AV_PIX_FMT_BGRA,
+        SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, NULL, NULL, NULL);
+    const int *mat = sws_getCoefficients(SWS_CS_ITU709);
+    assert(c && sws_setColorspaceDetails(c, mat, 0, mat, 1, 0, 65536, 65536) >= 0);
+    assert(sws_scale(c, (const uint8_t *const *)src->data, src->linesize, 0, h, want->data, want->linesize) == h);
+    int stride = 4 * w + 4 * misalign;
+    uint8_t *got = aligned_alloc(64, FFALIGN((size_t)stride * h + 64, 64));
+    assert(got && convert_rows(src, got + misalign, stride, 0, h / 3) == 0);
+    assert(convert_rows(src, got + misalign, stride, h / 3, h) == 0);
+    for (int y = 0; y < h; y++) {
+        const uint8_t *a = want->data[0] + (ptrdiff_t)y * want->linesize[0];
+        const uint8_t *b = got + misalign + (ptrdiff_t)(h - 1 - y) * stride;
+        for (int x = 0; x < 4 * w; x++)
+            assert(a[x] == b[x] || (full && a[x] == 0 && b[x] == 255));
+    }
+    free(got);
+    sws_freeContext(c);
+    av_frame_free(&src);
+    av_frame_free(&want);
+}
+
 int main(int argc, char **argv) {
+    compare(1920, 1080, AV_PIX_FMT_NV12, 0, 0);
+    compare(1920, 1080, AV_PIX_FMT_YUV420P, 0, 1);
+    compare(1366, 768, AV_PIX_FMT_NV12, 0, 1);
+    compare(1278, 718, AV_PIX_FMT_YUV420P, 1, 0);
+    compare(130, 128, AV_PIX_FMT_NV12, 4, 0);
     assert(argc == 4);
     int w = atoi(argv[1]), h = atoi(argv[2]), frames = atoi(argv[3]);
     assert(frames >= 6 && frames <= 256);
-    assert(!supported_size(4098, 2160) && !supported_size(2160, 4098));
-    assert(!supported_size(1919, 1080) && !supported_size(3840, 3840));
+    assert(!supported_size(8194, 4320) && !supported_size(4320, 8194));
+    assert(!supported_size(1919, 1080) && !supported_size(7680, 7680));
     Reader ring = {0};
     plan_cache(&ring, 1920, 1080);
     assert(ring.slots >= 100 && ring.slots <= N && ring.ahead >= 40 && ring.slots - ring.ahead > 60);
     plan_cache(&ring, 2160, 3840);
     assert(ring.slots >= 26 && ring.slots <= 30 && ring.ahead < ring.slots / 2);
+    plan_cache(&ring, 7680, 4320);
+    assert(ring.slots >= 12 && ring.slots <= 16 && ring.ahead >= 5);
     ring.pos[0] = 15;
     assert(find(&ring, 17, 0) == -1);
     ring.pos[1] = 19;
@@ -84,8 +133,8 @@ int main(int argc, char **argv) {
     GET(int, 4) = w / 2;
     GET(int, 8) = h / 2;
     GET(int, 0x2c) = w * 4;
-    // Aligned like Premiere's buffers: rows without padding are converted in
-    // place, and rows with 32 bytes more go through the reader's own frame.
+    // Aligned like Premiere's buffers: rows without padding are written in
+    // place, whole vectors at a time, and so are rows with 32 bytes more.
     GET(uint8_t *, 0x30) = aligned_alloc(64, FFALIGN((size_t)(w * 4 + 32) * h, 64));
     assert(GET(uint8_t *, 0x30));
     assert(Read(url, image, 0, &key));
@@ -142,7 +191,6 @@ int main(int argc, char **argv) {
             assert(frame(back[i], 0) == sums[back[i]]);
         assert(flushes == before);
     }
-    assert(reader.spare);
     pthread_mutex_lock(&lock);
     stop = 1;
     pthread_cond_broadcast(&signal_frame);
@@ -153,7 +201,7 @@ int main(int argc, char **argv) {
         for (int j = 0; reader.buffers[i] && j < 3; j++)
             if (reader.buffers[i]->buf[j])
                 allocated += reader.buffers[i]->buf[j]->size;
-    assert(allocated && allocated <= CACHE_BYTES);
+    assert(allocated && allocated <= CACHE_BYTES * (FFMAX(w, h) > 4096 ? 2 : 1));
     printf("%dx%d: %d frames, %d slots, %.1f MiB allocated, seeks matched\n",
            w, h, frames, reader.slots, allocated / 1048576.);
     shut(&reader);

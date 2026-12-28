@@ -468,7 +468,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_START_PROJECT=PATH` | none | open this project in place of the Home screen |
 | `PRNUX_DISABLE_CUDA=1` | 1 without `--cuda` | hide the CUDA bridge: Premiere renders in software |
 | `PRNUX_LOCALE_FIX=0` | 1 | keep a Turkish (`tr_TR`) locale for Premiere (see [Troubleshooting](#troubleshooting)) |
-| `PRNUX_NVDEC=0` | 1 when installed | let NukeAV handle all frames without the [optional native H.264 reader](playback/README.md) |
+| `PRNUX_NVDEC=0` | 1 when installed | let NukeAV handle all frames without the [optional native reader](playback/README.md) |
 | `PRNUX_VIDEO_TRACE=1` | 0 | log native cache hits, seeks, fallbacks and request times for `scripts/doctor.sh` |
 | `PRNUX_NATIVE_LAUNCH=0` | 1 | use the original session and font checks, Python launch preparation and pactl audio discovery |
 | `PRNUX_NATIVE_MEDIA=0` | 1 | use Python for repeat imports and ffprobe for media scans. [Compare timings](docs/performance.md#native-helper-timings) |
@@ -476,6 +476,8 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_THREAD_HINTS=0` | 1 | leave out the priority hints for the threads that playback and clicks wait for |
 | `PRNUX_SURFACE_FLUSH_MS=N` | 1 | how often, in ms, `wine-speed/`'s gdiplus hands what was drawn to the screen; 0 turns it off |
 | `PRNUX_PRESENT_FIX=0` | 1 | leave out the Vulkan present layer |
+| `PRNUX_GL_UPLOAD=0` | 1 | upload 4K frames to OpenGL from plain memory ([details](docs/performance.md#large-frames-on-their-way-to-the-monitor)) |
+| `PRNUX_CUDA_CACHE=0` | 1 | do not keep CUDA's large pinned buffers (up to 512 MiB) between frames |
 | `PRNUX_CPU_WAKE_US=...` | 0 | while Premiere runs, keep the CPUs in idle states that wake up within this many microseconds (0: polling, the most power; 2: also C1E; `off`: leave them); needs write access to `/dev/cpu_dma_latency` ([details](docs/performance.md#waking-up-on-time-timer-slack-and-idle-states)) |
 | `PRNUX_TIMER_SLACK_NS=N` | 1 | timer slack of Premiere's processes in ns (the kernel's default is 50000); 0 leaves the kernel's |
 | `PRNUX_EXT_CHECK=0` *(env)* | 1 | leave out the check of extensions and UXP plug-ins before a start (PlayerDebugMode for an extension without a signature, Adobe's list of UXP plug-ins) |
@@ -534,8 +536,8 @@ Sandboxes (Bubblewrap), automatic conversion on drop, and the details: [docs/med
 
 ## Speed and latency
 
-On NVIDIA, the [optional NVDEC module](playback/README.md) reads compatible H.264 MP4 clips at
-their original resolution up to 4096×2160 or 2160×4096. It keeps recent frames for reverse playback
+On NVIDIA, the [optional NVDEC module](playback/README.md) reads compatible H.264 and HEVC MP4
+clips at their original resolution, up to 4096 pixels wide for H.264 and 8192 for HEVC. It keeps recent frames for reverse playback
 and scrubbing. Installing or rebuilding it leaves your footage and Premiere preferences untouched.
 
 Under plain Wine, Premiere's interface thread was busy for nearly all of playback, a frame of a monitor could wait

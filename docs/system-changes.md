@@ -213,7 +213,7 @@ prefix, and Adobe's `Set-up.exe` does its own network traffic, as it does on Win
 `install.sh` uses a shipped file only when its SHA-256 is the pinned one; otherwise the runner keeps its own file, or
 the shim is built from source with MinGW-w64. `--build-wine-speed` and `--build-shim` build them on your machine in
 any case, and `--stock-wine` leaves the runner as it came. The installer builds the drop library (`x11-drop/`), popup helper
-(`x11-panels/`) and present layer (`vk-present/`) with your C compiler.
+(`x11-panels/`), frame library (`frame-buffers/`) and present layer (`vk-present/`) with your C compiler.
 
 `tools/verify-binaries.sh` checks the shipped files:
 

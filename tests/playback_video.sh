@@ -17,9 +17,10 @@ mkdir -p "$tmp/dosdevices/c:"
 # shellcheck disable=SC2046
 cc -O2 -pthread -Wall -Wextra -o "$tmp/check" tests/playback_video.c \
     $(pkg-config --cflags --libs libavcodec libavformat libswscale libavutil)
+extra=(-threads 3)
 clip() {
     ffmpeg -nostdin -loglevel error -y -f lavfi -i "testsrc2=size=${1}x${2}:rate=30" \
-        -frames:v "$3" -c:v libx264 -threads 3 -g 12 -bf "${BF:-2}" -preset ultrafast \
+        -frames:v "$3" -c:v "${CODEC:-libx264}" "${extra[@]}" -g 12 -bf "${BF:-2}" -preset ultrafast \
         -colorspace bt709 -color_range tv "$tmp/dosdevices/c:/test.MP4"
     timeout 45 "$tmp/check" "$@"
 }
@@ -40,4 +41,10 @@ clip 720 1280 8
 clip 1920 1080 170
 clip 2560 1440 8
 clip 3840 2160 16
+if ffmpeg -hide_banner -encoders 2>/dev/null | grep -q ' libx265 '; then
+    CODEC=libx265
+    extra=(-x265-params log-level=error)
+    clip 1920 1080 24
+    BF=0 clip 7680 4320 6
+fi
 echo "playback_video: passed"

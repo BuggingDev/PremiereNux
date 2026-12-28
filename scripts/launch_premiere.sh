@@ -327,6 +327,17 @@ if [ "${PRNUX_DROP_FIX:-1}" = 1 ] && [ "$DISPLAY_MODE" = x11 ] && [ -f "$DROP_LI
         *) PRELOAD="$DROP_LIB${PRELOAD:+:$PRELOAD}" ;;
     esac
 fi
+# Premiere takes a new pinned buffer from CUDA for each frame it shows and uploads the frame to OpenGL from plain memory.
+# Both are slow for large frames. premierenux_frames.so (frame-buffers/ in the repository) hands the last buffers out
+# again and uploads through buffer objects (docs/performance.md, "Large frames on their way to the monitor").
+export PRNUX_CUDA_CACHE="${PRNUX_CUDA_CACHE:-1}" PRNUX_GL_UPLOAD="${PRNUX_GL_UPLOAD:-1}"
+FRAMES_LIB="$loader_home/lib/premierenux_frames.so"
+if [ "$PRNUX_CUDA_CACHE$PRNUX_GL_UPLOAD" != 00 ] && [ -f "$FRAMES_LIB" ] && [ -f "$WINEPREFIX/drive_c/windows/system32/nvcuda.dll" ]; then
+    case "$FRAMES_LIB" in
+        *[[:space:]:]*) echo "premierenux_frames.so is left out: LD_PRELOAD cannot hold the path $FRAMES_LIB" >&2 ;;
+        *) PRELOAD="$FRAMES_LIB${PRELOAD:+:$PRELOAD}" ;;
+    esac
+fi
 
 # A window that DXVK or vkd3d-proton shows inside another one (a child window, as Premiere's monitors are on the DirectX
 # display path) gets its Vulkan images through an X window off the screen: Wine copies each one right after the present,

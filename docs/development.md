@@ -10,6 +10,7 @@ The installer uses a shipped file when its SHA-256 is the one that `install.sh` 
 |---|---|---|
 | JSON shim, `winrt-json/premierenux_json.dll` | `winrt-json/build.sh`; `winrt-json/test_json.c` is its self-test (`wine test_json.exe`) | the MinGW-w64 cross compiler |
 | Drop library, `x11-drop/premierenux_drop.so` | `x11-drop/build.sh` | a C compiler |
+| Frame library, `frame-buffers/premierenux_frames.so` | `frame-buffers/build.sh` | a C compiler |
 | Present layer, `vk-present/premierenux_present.so` | `vk-present/build.sh [OUTPUT.so [MANIFEST_DIR]]`, which also writes the Vulkan loader's manifest | a C compiler |
 | `wine-speed/`: `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so`, `winex11.so`, `dxgi.dll`, `dcomp.dll`, `mlang.dll` | `wine-speed/build.sh` (downloads Wine's source); the same compiler gives the same bytes, and the script prints the hashes for `install.sh` | flex, bison, the development files of libpulse, wayland (with `wayland-scanner`), libxkbcommon, EGL, X11 (libX11, libXext, libXrender, libXcomposite, libXrandr, libXi, libXinerama, libXcursor, libXfixes, libXxf86vm), OpenGL and Vulkan, and the MinGW-w64 cross compiler or clang with lld |
 
@@ -48,7 +49,7 @@ for t in tests/*.sh; do bash "$t" || echo "FAILED: $t"; done
 | `display_mode.sh` | the display driver that the launcher takes (`PRNUX_DISPLAY`), and the helpers it loads with each |
 | `cpu_latency.sh` | the timer slack and the idle-state request that Premiere's processes get (`PRNUX_TIMER_SLACK_NS`, `PRNUX_CPU_WAKE_US`) |
 | `oom_policy.sh` | Premiere's scope with `OOMPolicy=continue`, and without it where systemd does not take it, with stand-ins for Wine and `systemd-run` |
-| `playback_video.sh` | H.264 frame order, reverse seeks, padded rows, decoder fallback and the memory limit through 4K. CI runs with FFmpeg software decoding. Use `TEST_NVDEC=1 bash tests/playback_video.sh` for the [NVIDIA path](../playback/README.md#test-the-reader). |
+| `playback_video.sh` | H.264 and HEVC frame order, reverse seeks, padded rows, the pixels of the conversion against libswscale, decoder fallback and the memory limit through 8K. CI runs with FFmpeg software decoding. Use `TEST_NVDEC=1 bash tests/playback_video.sh` for the [NVIDIA path](../playback/README.md#test-the-reader). |
 | `playback_report.sh` | `scripts/playback_report.py` on a stand-in process: it finds the process by name, puts a busy thread's CPU time on that thread, and writes the whole report to its file, also when what it prints into closes early |
 | `thread_hints.sh` | the thread hints, on a stand-in process whose threads have Premiere's names |
 | `locale_fix.sh` | the locale that Premiere gets |
@@ -59,6 +60,7 @@ for t in tests/*.sh; do bash "$t" || echo "FAILED: $t"; done
 | `mask_cache.sh` | the Object Mask cache |
 | `x11_drop.sh` | the drop library, against stand-ins for Wine's `win32u.so` and `libX11.so.6`, also the mending of file lists with LF line ends |
 | `screen_read.sh` | the drop library's reads of the screen, on a virtual X server (needs Xvfb and the headers of libX11): a copy of the root window gets the windows on it, the upper one where two overlap, and a window in a frame of 32 bits |
+| `frame_buffers.sh` | the frame library, against stand-ins for `libcuda.so.1`, `nvcuda.dll`, `libEGL` and `win32u.so`: which buffers come back and when, and which uploads take a buffer object |
 | `vk_present.sh` | Vulkan layer build and loading, shared deadlines, independent waits and recovery using real X DAMAGE notifications on Xvfb |
 | `premiere_panels.sh` | popup pixel checks, window ownership and stacking on Xvfb |
 | `wine_speed.sh [wine-11.17.tar.xz]` | `wine-speed/`: the pinned hashes, the installer's step, the patched gdiplus functions next to the original ones, that every patch applies (the two of the file dialog too), the file lists of the Wayland driver's drops (`check/uricheck.c`), and `scripts/window_text.py` on a copy of the runner's `user32.dll` |

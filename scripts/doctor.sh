@@ -229,11 +229,12 @@ if [ -n "$LAST" ] && [ -d "$LAST" ]; then
     [ -s "$LAST/settings.log" ] && sed 's/^/  settings: /' "$LAST/settings.log" | head -n 6
     [ -f "$LAST/panels.log" ] && printf '  windows:  %s empty popup window(s) moved behind Premiere\n' "$(grep -c '^Lowering' "$LAST/panels.log")"
     # Show only decoder metadata. A file path or clip name need not go into the report.
-    awk '/^PremiereNux: h264_cuvid [0-9]+x[0-9]+ BT.709 full-size playback/ { mode=$0; stats="" }
+    awk '/^PremiereNux: (h264|hevc)_cuvid [0-9]+x[0-9]+ BT.709 full-size playback/ { mode=$0; stats="" }
          /^prdecode: pos=/ { stats=$0 }
          END { if (mode) print "  decoder:  " substr(mode, 14); if (stats) print "  delivery: " substr(stats, 11) }' \
         "$LAST/err.log" 2> /dev/null
     grep -a '^premierenux_drop: ' "$LAST/err.log" 2> /dev/null | sort -u | sed 's/^premierenux_drop: /  drop:     /' | head -n 3
+    grep -a '^premierenux_frames: ' "$LAST/err.log" 2> /dev/null | sort -u | sed 's/^premierenux_frames: /  frames:   /' | head -n 3
     for pat in 'Initialization Failure' 'c0000005' 'invalid map' 'E_NOINTERFACE'; do
         n=$(grep -ac "$pat" "$LAST/err.log" 2> /dev/null || true)
         if [ "${n:-0}" -gt 0 ]; then warn "err.log mentions '$pat' $n time(s)"; fi

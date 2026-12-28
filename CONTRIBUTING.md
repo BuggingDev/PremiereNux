@@ -54,7 +54,7 @@ ends up in the repository.
 - Four spaces to indent, no tabs, and lines of up to 120 columns where it can be done (tables and long commands are
   the exception).
 - A new file starts with its SPDX line and `Copyright (C) 2026 PremiereNux contributors`: `GPL-3.0-or-later` for the
-  installer, the scripts and the tests; `LGPL-2.1-or-later` in `winrt-json/`, `x11-drop/`, `vk-present/` and
+  installer, the scripts and the tests; `LGPL-2.1-or-later` in `winrt-json/`, `x11-drop/`, `frame-buffers/`, `vk-present/` and
   `wine-speed/`, whose code derives from Wine or is loaded into it.
 - Comments say why something is done, and what goes wrong without it.
 - A setting gets a switch (`PRNUX_...=0` and the like) when it changes how Premiere runs, and a line in the README's
@@ -80,5 +80,5 @@ nothing else in it may be binary except the screenshots, and `tools/verify-binar
 ## Licence of contributions
 
 A contribution is under the licence of the files that it changes: the GNU GPL, version 3 or later, for most of the
-repository, and the GNU LGPL, version 2.1 or later, for `winrt-json/`, `x11-drop/`, `vk-present/` and `wine-speed/`
+repository, and the GNU LGPL, version 2.1 or later, for `winrt-json/`, `x11-drop/`, `frame-buffers/`, `vk-present/` and `wine-speed/`
 ([LICENSE](LICENSE), [wine-speed/LICENSE-LGPL-2.1.txt](wine-speed/LICENSE-LGPL-2.1.txt), [NOTICE](NOTICE)).
