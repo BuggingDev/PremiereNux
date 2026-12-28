@@ -52,5 +52,10 @@ PY
     test "$(cat "$media/Filter.aex")" = MZdemo
     test ! -e "$t/unexpected"
 fi
+touch "$WINEPREFIX/.nuxfx-shared"
+mkdir "$t/plugin-backups/older"
+echo older > "$t/plugin-backups/older/system.reg"
+if "$tool" --restore "$t/plugin-backups/older" 2>/dev/null; then exit 1; fi
+test -f "$WINEPREFIX/.nuxfx-shared"
 grep -qx original "$WINEPREFIX/system.reg"
 echo "Plug-in installer tests passed"

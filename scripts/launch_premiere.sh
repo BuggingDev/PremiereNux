@@ -32,6 +32,16 @@ case ${BASH_SOURCE[0]} in
     *) HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) ;;
 esac
 . "$HERE/common.sh"
+# Desktop entries and NuxApps share one network policy. Apply it before
+# starting Wine so a new wineserver and all editor children inherit it.
+if [ -e "$WINEPREFIX/.nuxapps-premiere.offline" ] && [ "${NUX_NETWORK_MODE:-}" != offline ]; then
+    net="$HOME/.local/share/nuxapps/nux-run"
+    if [ ! -x "$net" ]; then
+        echo "Offline mode requires the NuxApps network helper. Open NuxApps first." >&2
+        exit 125
+    fi
+    exec "$net" offline "$BASH" "${BASH_SOURCE[0]}" "$@"
+fi
 notify_user() {
     if [ "${PRNUX_NOTIFY:-1}" = 1 ] && command -v notify-send >/dev/null; then
         timeout 2 notify-send "Premiere Pro" "$1" 2>/dev/null || true
@@ -122,6 +132,12 @@ fi
 for tool in wine wineserver; do
     [ -x "$WINE_BIN_DIR/$tool" ] || launch_error "Missing Wine runner at $WINE_BIN_DIR/$tool. Run install.sh again."
 done
+# NuxFX and Premiere can run side by side. Never tear down their shared wineserver.
+shared=0
+if [ -f "$WINEPREFIX/.nuxfx-shared" ]; then
+    shared=1
+    [ "${PRNUX_RESTART:-0}" != 1 ] || launch_error "Close Premiere before restarting it in a shared prefix."
+fi
 # The process does not exist yet during startup. Serialize even that interval,
 # before another shortcut can stop the first launcher's wineserver.
 if [ -n "${plugin_lock:-}" ]; then
@@ -142,6 +158,7 @@ cleanup_session() {
         rmdir "$loader_dir" 2>/dev/null || true
     fi
     if [ -n "${session_lock:-}" ]; then flock -u "$session_lock"; fi
+    if [ -n "${plugin_lock:-}" ]; then flock -u "$plugin_lock"; fi
 }
 trap cleanup_session EXIT
 if [ "${PRNUX_RESTART:-0}" != 1 ] && [ -n "$(prnux_prefix_pids 'Adobe Premiere Pro[.]exe' | head -n 1)" ]; then
@@ -156,7 +173,7 @@ if ! printf '%s\n' "$LOGD" > "$LOGD/LATEST" || ! mv -fT -- "$LOGD/LATEST" "$PRNU
 fi
 # A wineserver that is left in the prefix (or the one of a copy to restart) stops first, and the start waits for its end
 # in place of a fixed second; with none (the usual case) there is nothing to wait for.
-if "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1; then
+if [ "$shared" = 0 ] && "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1; then
     timeout 8 "$WINE_BIN_DIR/wineserver" -w > /dev/null 2>&1 || {
         launch_error "The wineserver of $WINEPREFIX did not stop within 8 s."
     }
@@ -528,7 +545,7 @@ if [ -n "$cpu_pid" ]; then
     wait "$cpu_pid" 2> /dev/null || true
 fi
 echo "rc=$rc" > "$LOGD/rc"
-"$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1 || true
+[ "$shared" = 1 ] || "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1 || true
 if [ "$rc" = 0 ]; then mask_cache save; fi
 echo "log directory: $LOGD (rc=$rc)"
 if [ "$rc" != 0 ] && [ "$SECS" = 0 ]; then

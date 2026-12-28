@@ -29,8 +29,10 @@ The editors can use different release years.
 ## Pair the editors
 
 Keep current checkouts of [NuxFX](https://github.com/BuggingDev/NuxFX) and PremiereNux
-side by side. Install each host in its own Wine prefix. Close both editors and run from
-the PremiereNux checkout.
+side by side. Close both editors. If you installed NuxFX with `--shared`, run
+`../NuxFX/scripts/nuxlink.py` from PremiereNux. Both hosts already see the same effects.
+
+For existing standalone prefixes, run from the PremiereNux checkout.
 
 ```sh
 ../NuxFX/scripts/nuxlink.py --plugins both --dry-run

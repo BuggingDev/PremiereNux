@@ -351,6 +351,11 @@ say "  Present layer     vk-present/, built here (a frame that DXVK shows in a c
 say "  Desktop shortcut  $DESK_PLAN"
 [ "$PP_MAJOR" -ge 25 ] && say "  Object Mask       $([ -n "$ML_SRC" ] && echo "models from $ML_SRC ($(du -sh "$ML_SRC" 2> /dev/null | cut -f1))" || echo "models not found in the Windows files")"
 [ "$DRY" = 1 ] && { say; say "dry run: nothing changed"; exit 0; }
+if [ -f "$WINEPREFIX/.nuxfx-shared" ]; then
+    exec {shared_lock}>>"$(realpath -e -- "$WINEPREFIX").plugins.lock" && flock -xn "$shared_lock" ||
+        die "Close both editors and plug-in installers before updating the shared prefix."
+    [ -z "$(prnux_prefix_pids 'AfterFX[.]exe')" ] || die "Close After Effects before updating PremiereNux."
+fi
 # the wineserver of a running Premiere would keep "waiting for the wineserver" below from ever finishing
 if [ -n "$(prnux_prefix_pids 'Adobe Premiere Pro[.]exe' | head -n 1)" ]; then
     die "Premiere Pro runs from this prefix: close it (or run $WINE_BIN_DIR/wineserver -k) and start the installer again"

@@ -393,7 +393,18 @@ picture a second to 7 to 9. **That is not smooth playback, and on this PC it can
 returned at once, Premiere still showed only 7 to 10 pictures a second. A BGRA frame of this size is 133 MB, and Premiere
 copies it several times between its importer, its cache, the GPU and the monitor. We estimate about 1 GB of memory
 traffic for each frame in Premiere's own steps, or 32 GB/s at 30 fps. This PC's memory moved 27 GB/s in a copy test.
-A lower playback resolution in the Program Monitor or a proxy avoids that.
+
+A proxy alone does not avoid that. In a sequence of 7680×4320, Premiere scales the proxy up to that size again at
+**Full**. It takes a lower playback resolution as well. The same clip with a 1920×1080 H.264 proxy (**Enable proxies** in
+Preferences > Media), pictures a second in runs of 17 to 21 seconds, some of them with Blender active:
+
+| Playback resolution | Without a proxy | With the proxy |
+| --- | ---: | ---: |
+| Full | 7.4 | 8.8, 10.3 and 11.6 |
+| 1/2 | 12.5 and 15.8 | 24.9 and 26.0 |
+| 1/4 | not measured | 20.6 and 22.5 |
+
+At 1/2 with the proxy, 39 and 52 of 427 frames did not show. We do not know why 1/4 was slower than 1/2.
 
 ### Fonts for Premiere's text
 

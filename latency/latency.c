@@ -213,11 +213,11 @@ static int same_prefix(int dir, const char *prefix)
 
 // Match pgrep -f across argument boundaries, including paths with spaces.
 // Only inspect the environment after matching the requested command line.
-static int premiere_command(int dir)
+static int editor_command(int dir, const char *name)
 {
     int fd = openat(dir, "cmdline", O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
-    static const char name[] = "Adobe Premiere Pro.exe";
+    const size_t length = strlen(name);
     char buf[4096];
     size_t keep = 0;
     ssize_t n;
@@ -225,15 +225,15 @@ static int premiere_command(int dir)
     while ((n = read(fd, buf + keep, sizeof(buf) - keep)) > 0) {
         size_t size = keep + n;
         for (size_t i = keep; i < size; i++) if (!buf[i]) buf[i] = ' ';
-        if (memmem(buf, size, name, sizeof(name) - 1)) { match = 1; break; }
-        keep = size < sizeof(name) ? size : sizeof(name) - 2;
+        if (memmem(buf, size, name, length)) { match = 1; break; }
+        keep = size < length ? size : length - 1;
         memmove(buf, buf + size - keep, keep);
     }
     close(fd);
     return match;
 }
 
-static int prefix_pids(int all)
+static int prefix_pids(const char *name)
 {
     const char *prefix = getenv("WINEPREFIX");
     if (!prefix || !*prefix) return 2;
@@ -248,7 +248,7 @@ static int prefix_pids(int all)
         int dir = openat(dirfd(proc), entry->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (dir < 0) continue;
         struct stat st;
-        if (!fstat(dir, &st) && st.st_uid == uid && (all || premiere_command(dir)) &&
+        if (!fstat(dir, &st) && st.st_uid == uid && (!name || editor_command(dir, name)) &&
             same_prefix(dir, prefix)) printf("%d\n", pid);
         close(dir);
     }
@@ -361,7 +361,7 @@ static int prioritize(struct snapshot *s, int pid, int playback, int nvdec, int 
     return playback;
 }
 
-static int watch(int pid, int hints, int us)
+static int watch(int pid, int hints, int us, int ae)
 {
     char path[48], name[32];
     snprintf(path, sizeof(path), "/proc/%d", pid);
@@ -372,7 +372,7 @@ static int watch(int pid, int hints, int us)
     lifetime.fd = syscall(SYS_pidfd_open, pid, 0);
 #endif
     int idle = us >= 0 ? request_idle(us) : -1;
-    int nvdec = getenv("PRNUX_NVDEC") && !strcmp(getenv("PRNUX_NVDEC"), "1");
+    int nvdec = !ae && getenv("PRNUX_NVDEC") && !strcmp(getenv("PRNUX_NVDEC"), "1");
     struct snapshot last = {0}, next = {0};
     struct task server = {0};
     int server_dir = -1, checked = 0, playback = 0;
@@ -383,7 +383,9 @@ static int watch(int pid, int hints, int us)
         if (hints) {
             int64_t now = now_ms();
             delay = 200;
-            if (!strncmp(name, "Adobe Premiere", 14)) {
+            // Only the editor spawned by this launcher can receive scheduling hints.
+            // Premiere-specific decode and server adjustments stay off in AE.
+            if (ae ? !strcasecmp(name, "AfterFX.exe") : !strncmp(name, "Adobe Premiere", 14)) {
                 int active;
                 if (!scan(proc, &last, &next, now, now >= refresh)) break;
                 if (now >= refresh) refresh = now + 3000;
@@ -422,8 +424,9 @@ static int watch(int pid, int hints, int us)
 
 int main(int argc, char **argv)
 {
-    if (argc == 2 && !strcmp(argv[1], "premiere-pids")) return prefix_pids(0);
-    if (argc == 2 && !strcmp(argv[1], "prefix-pids")) return prefix_pids(1);
+    if (argc == 2 && !strcmp(argv[1], "premiere-pids")) return prefix_pids("Adobe Premiere Pro.exe");
+    if (argc == 2 && !strcmp(argv[1], "afterfx-pids")) return prefix_pids("AfterFX.exe");
+    if (argc == 2 && !strcmp(argv[1], "prefix-pids")) return prefix_pids(NULL);
     if (argc == 2 && !strcmp(argv[1], "probe")) {
         set_hints(0, 512);
         struct attrs a;
@@ -440,7 +443,8 @@ int main(int argc, char **argv)
         perror(argv[3]);
         return 1;
     }
-    int hints = !strcmp(argv[1], "watch");
+    int ae = !strcmp(argv[1], "watch-ae");
+    int hints = ae || !strcmp(argv[1], "watch");
     if ((!hints && strcmp(argv[1], "hold")) || value <= 0 || argc != 4) return 2;
     pid_t parent = getppid();
     if (hints) {
@@ -449,5 +453,5 @@ int main(int argc, char **argv)
     }
     if (prctl(PR_SET_PDEATHSIG, SIGTERM) == 0 && getppid() != parent) return 0;
     setvbuf(stdout, NULL, _IOLBF, 0);
-    return watch(value, hints, number(argv[3]));
+    return watch(value, hints, ae ? -1 : number(argv[3]), ae);
 }

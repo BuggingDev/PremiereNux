@@ -35,6 +35,13 @@ Launch Premiere from your applications menu.
 
 [Requirements](GUIDE.md#requirements) · [Update](GUIDE.md#fast-update) · [Plug-ins](GUIDE.md#install-a-plug-in-or-extension) · [Troubleshooting](GUIDE.md#troubleshooting) · [Uninstall](GUIDE.md#uninstalling)
 
+## After Effects in the same prefix
+
+[Install NuxFX with `--shared`](https://github.com/BuggingDev/NuxFX/blob/main/GUIDE.md#share-premierenux)
+to reuse this Wine runner, registry and MediaCore folder. Both launchers respect the
+`.nuxfx-shared` marker. Close both editors before updating or changing plug-ins.
+Keep this prefix and runner while After Effects uses them.
+
 ## Tested configurations
 
 | Version | Checked on Linux |

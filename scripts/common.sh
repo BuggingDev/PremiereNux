@@ -108,6 +108,8 @@ prnux_env() {
     # no Mono / Gecko prompts; no menu entries or file types from winemenubuilder, which would start Premiere without
     # this environment; PRNUX_DISABLE_CUDA=1 hides the CUDA bridge from Premiere
     local overrides="mscoree,mshtml=;winemenubuilder.exe=d"
+    # AE's native C runtime is only for AfterFX.exe, even in a shared prefix.
+    if [ -f "$WINEPREFIX/.nuxfx-ucrt" ]; then overrides="$overrides;ucrtbase=b"; fi
     # One display driver (prnux_display_mode). Wine 11.17 takes its Wayland driver when a Wayland socket exists, also with
     # WAYLAND_DISPLAY unset, so the X11 path (Xwayland on a Wayland desktop) turns that driver off; the Wayland path
     # turns the X11 driver off and leaves DISPLAY to the programs that Premiere starts.

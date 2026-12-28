@@ -94,3 +94,16 @@ launch
 check_fallback "$prepare" "$user" 30
 PRNUX_DARK_MENU=0 "$prepare" "$user" 30 >/dev/null
 echo 'native_launch: passed'
+
+# After Effects can hold a shared plug-in lock. Premiere must leave its Wine server running.
+touch "$WINEPREFIX/.nuxfx-shared"
+unlink "$WINE_BIN_DIR/wineserver"
+printf '%s\n' '#!/bin/bash' 'touch "$WINEPREFIX/server-called"' 'exit 1' > "$WINE_BIN_DIR/wineserver"
+chmod +x "$WINE_BIN_DIR/wineserver"
+export PRNUX_RESTART=0
+(
+    flock -s 8
+    launch
+    [ ! -f "$WINEPREFIX/server-called" ]
+) 8>>"$WINEPREFIX.plugins.lock"
+echo "shared prefix launch: passed"

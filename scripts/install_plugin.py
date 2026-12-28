@@ -441,6 +441,8 @@ def main(args):
             if path.parent != prefix.parent / "plugin-backups" or path.is_symlink():
                 raise ValueError("Choose a backup from this installation")
             if (path / "system.reg").is_file():
+                if (prefix / ".nuxfx-shared").is_file() and not (path / ".nuxfx-shared").is_file():
+                    raise ValueError("This backup predates the shared After Effects installation. Restore individual plug-ins instead.")
                 exchange(path, prefix)
                 return f"Restored. Previous prefix saved at {path}"
             if not pe.is_item_backup(path):
