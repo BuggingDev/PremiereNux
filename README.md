@@ -22,7 +22,7 @@ Adobe Premiere Pro on Linux with Wine.
 
 ## The easy way: NuxApps
 
-<a href="https://github.com/BuggingDev/AdobeNuxApp"><img src="assets/readme/nuxapps.png" alt="NuxApps installs, updates and opens both editors from one window" width="100%"></a>
+<a href="https://github.com/BuggingDev/AdobeNuxApp"><img src="docs/readme/nuxapps.png" alt="NuxApps installs, updates and opens both editors from one window" width="100%"></a>
 
 [NuxApps](https://github.com/BuggingDev/AdobeNuxApp) is our launcher. It downloads PremiereNux for you, installs it, keeps it up to date and manages plug-ins, without the terminal.
 
@@ -117,7 +117,7 @@ Premiere Pro 26.0 on Arch Linux under WSL, with software rendering. Select any i
 
 ## Community
 
-<a href="https://discord.gg/AuFs3x7EZC"><img src="assets/readme/discord.png" alt="Join us on Discord" width="100%"></a>
+<a href="https://discord.gg/AuFs3x7EZC"><img src="docs/readme/discord.png" alt="Join us on Discord" width="100%"></a>
 
 Independent project. Adobe software and licenses are not included.
 [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Credits](GUIDE.md#credits-and-license)
