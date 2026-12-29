@@ -9,6 +9,7 @@ Adobe Premiere Pro on Linux with Wine.
 [![Tests](https://github.com/BuggingDev/PremiereNux/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/BuggingDev/PremiereNux/actions/workflows/tests.yml)
 [![Wine patches](https://github.com/BuggingDev/PremiereNux/actions/workflows/wine-speed.yml/badge.svg?branch=main)](https://github.com/BuggingDev/PremiereNux/actions/workflows/wine-speed.yml)
 [![License](https://img.shields.io/github/license/BuggingDev/PremiereNux?color=9999ff)](LICENSE)
+[![Discord](https://img.shields.io/badge/Discord-Join_us-5865F2?logo=discord&logoColor=white)](https://discord.gg/AuFs3x7EZC)
 
 <a href="#quick-start"><img src="assets/readme/install.svg" alt="" width="16"> Install</a> &nbsp;&nbsp; <a href="#screenshots"><img src="assets/readme/photos.svg" alt="" width="16"> Screenshots</a> &nbsp;&nbsp; <a href="nuxlink/README.md"><img src="assets/readme/link.svg" alt="" width="16"> NuxLink</a> &nbsp;&nbsp; <a href="GUIDE.md"><img src="assets/readme/guide.svg" alt="" width="16"> Guide</a>
 
@@ -18,6 +19,20 @@ Adobe Premiere Pro on Linux with Wine.
 <a href="docs/screenshots/premiere-2027-timeline.png"><img src="docs/screenshots/premiere-2027-timeline.png" alt="Premiere Pro 2027 with two landscape shots in the monitors and five cuts on the timeline" width="100%"></a>
 <br><sub>Premiere Pro 27.0.1 on Linux · Wine 11.17 · 1080p sequence at 24 fps · Half-resolution preview</sub>
 </p>
+
+## The easy way: NuxApps
+
+<a href="https://github.com/BuggingDev/AdobeNuxApp"><img src="assets/readme/nuxapps.png" alt="NuxApps installs, updates and opens both editors from one window" width="100%"></a>
+
+[NuxApps](https://github.com/BuggingDev/AdobeNuxApp) is our launcher. It downloads PremiereNux for you, installs it, keeps it up to date and manages plug-ins, without the terminal.
+
+```sh
+git clone https://github.com/BuggingDev/AdobeNuxApp.git
+cd AdobeNuxApp
+./install.sh
+```
+
+Open **NuxApps** from your applications menu and press **Get PremiereNux**. Prefer the terminal? Continue with the quick start.
 
 ## Quick start
 
@@ -99,6 +114,10 @@ Premiere Pro 26.0 on Arch Linux under WSL, with software rendering. Select any i
 </p>
 
 </details>
+
+## Community
+
+<a href="https://discord.gg/AuFs3x7EZC"><img src="assets/readme/discord.png" alt="Join us on Discord" width="100%"></a>
 
 Independent project. Adobe software and licenses are not included.
 [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Credits](GUIDE.md#credits-and-license)
