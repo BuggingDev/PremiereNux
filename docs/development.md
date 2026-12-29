@@ -41,6 +41,8 @@ for t in tests/*.sh; do bash "$t" || echo "FAILED: $t"; done
 | `premiere_ext.sh` | the links of plug-ins and extensions (`--ext-location`) |
 | `install_plugin.sh` | a plug-in file installed and restored, the lock that the launcher holds, the refusals, and the choice of a file in an archive |
 | `premiere_extensions.sh` | extension, UXP and VST3 packages installed in place, refused, listed, removed and restored; the check for PlayerDebugMode and Adobe's list of UXP plug-ins |
+| `nuxlink.sh` | the Premiere and After Effects panels on stand-ins for Adobe's objects (needs Node.js) |
+| `nuxlink_blender.sh` | the add-on in a real Blender: timing, order and colors of a rendered job, stopped renders, bad jobs, adding and removing it (needs Blender 4.2 or newer and FFmpeg; `BLENDER=` picks the program) |
 | `setup_media.sh` | the run of Adobe's setup |
 | `menu_entry.sh` | the installer's menu step, upgrade from the hidden plug-in entry, MIME types and desktop shortcut |
 | `file_menus.sh` | action files, argument quoting, language changes, existing user actions and cleanup in temporary XDG directories. Uses GIO and GLib when available, stand-ins for file manager APIs and optionally Lua for the Yazi plug-in. |

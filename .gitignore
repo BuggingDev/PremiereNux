@@ -15,3 +15,5 @@
 !wine-speed/winewayland.so
 !wine-speed/winex11.so
 /media-view/media-view
+# Blender compiles the NuxLink add-on in place
+__pycache__/

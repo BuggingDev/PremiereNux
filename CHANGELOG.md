@@ -7,6 +7,13 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- NuxLink replaces timeline clips with a live After Effects composition. Changes show in Premiere without a render or
+  a save. Motion, speed, blend modes, dissolves, nested sequences and the effects that After Effects has come along.
+  Both editors need to share one Wine prefix. See [Live link](nuxlink/README.md#live-link).
+- The timeline can follow a Blender scene: each change is rendered in the background and replaces the clip.
+- NuxLink sends clips to Blender 4.2 or newer too. They open behind a 3D scene, and the render goes back to
+  Premiere like one from After Effects. See [NuxLink with Blender](nuxlink/README.md#blender).
+  The panel in Premiere can show the Blender camera live while you work.
 - 4K footage at 30 fps loses far fewer frames at **Full** on NVIDIA. A new library, `frame-buffers/`, uploads
   frames to OpenGL through buffer objects and keeps CUDA's pinned buffers between frames.
   See the [frame counts](docs/performance.md#large-frames-on-their-way-to-the-monitor).

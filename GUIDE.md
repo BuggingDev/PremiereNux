@@ -15,7 +15,9 @@ This independent project ships no Adobe software and has no affiliation with Ado
 | I want to… | Start here |
 | --- | --- |
 | Install Premiere from a mounted Windows drive | [Preview the installation](#quick-start) |
+| Replace timeline clips with a live After Effects composition | [NuxLink live link](nuxlink/README.md#live-link) |
 | Send timeline clips to After Effects and refresh rendered versions | [NuxLink with NuxFX](nuxlink/README.md) |
+| Put 3D from Blender over timeline clips | [NuxLink with Blender](nuxlink/README.md#blender) |
 | Update an existing installation | [Fast update](#fast-update) |
 | Use Adobe’s installer instead | [Install from Set-up.exe](#from-adobes-set-upexe) |
 | Import H.264 MP4 recordings with Opus audio | [Direct import](#media) comes with the standard installation |

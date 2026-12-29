@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PremiereNux contributors
+schema_version = "1.0.0"
+id = "nuxlink"
+version = "1.0.0"
+name = "NuxLink"
+tagline = "Open clips from Premiere Pro and send the render back"
+maintainer = "BuggingDev"
+website = "https://github.com/BuggingDev/PremiereNux/tree/main/nuxlink"
+type = "add-on"
+tags = ["Sequencer", "Import-Export"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+files = "Read clips sent by Premiere Pro and write renders for it"

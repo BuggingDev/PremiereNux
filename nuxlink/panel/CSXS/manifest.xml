@@ -12,7 +12,7 @@
         <Resources><MainPath>./index.html</MainPath><ScriptPath>./premiere.jsx</ScriptPath></Resources>
         <Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
         <UI><Type>Panel</Type><Menu>NuxLink</Menu>
-          <Geometry><Size><Width>320</Width><Height>280</Height></Size>
+          <Geometry><Size><Width>360</Width><Height>500</Height></Size>
             <MinSize><Width>230</Width><Height>210</Height></MinSize></Geometry>
         </UI>
       </DispatchInfo>
