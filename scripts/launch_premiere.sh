@@ -355,6 +355,40 @@ if [ "$PRNUX_CUDA_CACHE$PRNUX_GL_UPLOAD" != 00 ] && [ -f "$FRAMES_LIB" ] && [ -f
         *) PRELOAD="$FRAMES_LIB${PRELOAD:+:$PRELOAD}" ;;
     esac
 fi
+# On AMD GPUs Premiere's OpenCL renderer can run on the GPU through Mesa's Rusticl. GPUSniffer.exe rejects Rusticl
+# because its platform vendor is "Mesa/X.org"; premierenux_opencl.so (opencl/ in the repository) reports the platform
+# as AMD's OpenCL 2.0, and the device under it stays the real AMD GPU. The projects the launcher opens get the OpenCL
+# renderer set (premiere_renderer.py), since Premiere saves the renderer in the project file.
+# PRNUX_OPENCL=0 leaves the shim out, PRNUX_OPENCL_RENDERER=0 leaves project files alone.
+OPENCL_LIB="$loader_home/lib/premierenux_opencl.so"
+opencl_on=0
+if [ "${PRNUX_OPENCL:-1}" = 0 ]; then
+    echo "opencl: the OpenCL platform shim is off (PRNUX_OPENCL=0)" > "$LOGD/opencl.log"
+elif ! prnux_amd_gpu; then
+    :
+elif [ ! -f "$OPENCL_LIB" ]; then
+    echo "opencl: no $OPENCL_LIB (install.sh builds it with a C compiler)" > "$LOGD/opencl.log"
+else
+    case "$OPENCL_LIB" in
+        *[[:space:]:]*) echo "premierenux_opencl.so is left out: LD_PRELOAD cannot hold the path $OPENCL_LIB" >&2 ;;
+        *)
+            PRELOAD="$PRELOAD${PRELOAD:+:}$OPENCL_LIB"
+            opencl_on=1
+            echo "opencl: AMD platform strings for Rusticl ($OPENCL_LIB)" > "$LOGD/opencl.log"
+            ;;
+    esac
+fi
+if [ "$opencl_on" = 1 ] && [ "${#FILES[@]}" -gt 0 ] && [ "${PRNUX_OPENCL_RENDERER:-1}" != 0 ] &&
+        [ -f "$HERE/premiere_renderer.py" ] && command -v python3 > /dev/null 2>&1; then
+    for file in "${FILES[@]}"; do
+        case "${file,,}" in
+            *.prproj)
+                project=${file#Z:}
+                project=${project//\\//}
+                python3 -I "$HERE/premiere_renderer.py" "$project" >> "$LOGD/opencl.log" 2>&1 || true ;;
+        esac
+    done
+fi
 
 # A window that DXVK or vkd3d-proton shows inside another one (a child window, as Premiere's monitors are on the DirectX
 # display path) gets its Vulkan images through an X window off the screen: Wine copies each one right after the present,

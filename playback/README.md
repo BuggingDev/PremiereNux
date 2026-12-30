@@ -1,6 +1,10 @@
-# Full-size playback on NVIDIA
+# Full-size playback on NVIDIA and AMD
 
-This optional PremiereNux module uses the Linux FFmpeg H.264 and HEVC CUVID decoders.
+This optional PremiereNux module uses the Linux FFmpeg H.264 and HEVC hardware decoders.
+On NVIDIA it uses CUVID (NVDEC). On AMD and Intel GPUs it uses VAAPI (FFmpeg's
+`vaapi` hardware device through a DRM render node, for example
+`/dev/dri/renderD128`), when the CUVID decoder is not available or cannot open.
+`PRNUX_VAAPI_DEVICE` names another render node.
 It handles full-size BGRA requests for progressive BT.709 limited-range
 8-bit 4:2:0 MP4 footage on a Wine drive. Both dimensions must be even and
 at least 128 pixels. The long edge can reach 8192 pixels and the short edge
@@ -12,8 +16,9 @@ to handle audio, thumbnails, other pixel formats and unsupported video.
 The module opens the original media for reading. It creates no media files.
 
 Use the PremiereNux runner with Winelib on x86-64, GNU binutils, Python 3,
-an NVIDIA driver and FFmpeg development files with h264_cuvid and
-hevc_cuvid enabled. The tested build uses FFmpeg 9.1.
+an NVIDIA driver (for NVDEC) or a working VAAPI render node (for AMD and
+Intel GPUs), and FFmpeg development files with h264_cuvid/hevc_cuvid built
+in and libva available for VAAPI. The tested NVIDIA build uses FFmpeg 9.1.
 Close Premiere before installing or restoring. From the repository root run
 
 ```sh
@@ -119,4 +124,5 @@ timestamp gaps, buffer sizes, row padding and pixels, then removes the clips.
 ```sh
 bash tests/playback_video.sh
 TEST_NVDEC=1 bash tests/playback_video.sh
+TEST_VAAPI=1 bash tests/playback_video.sh
 ```

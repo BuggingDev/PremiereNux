@@ -86,7 +86,8 @@ def drawing_library(home):
 
 def helpers(home, prefix, temp):
     for folder, name in (("latency", "premierenux-latency"), ("x11-drop", "premierenux_drop.so"),
-                         ("frame-buffers", "premierenux_frames.so"), ("vk-present", "premierenux_present.so")):
+                         ("frame-buffers", "premierenux_frames.so"), ("vk-present", "premierenux_present.so"),
+                         ("opencl", "premierenux_opencl.so")):
         out = temp / name
         subprocess.run(["bash", ROOT / folder / "build.sh", out], stdout=subprocess.DEVNULL, check=True)
         yield home / "lib" / name, out.read_bytes(), 0o755

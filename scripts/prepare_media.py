@@ -244,13 +244,38 @@ def run_ffmpeg(command, duration=None, progress=None, cancel=None):
             raise subprocess.CalledProcessError(proc.returncode, command, stderr=last_line(errors.read()))
 
 
-def encode(src, tmp, media, force, nvenc, seek=False, progress=None, cancel=None):
+def vaapi_device():
+    """The render node of an AMD or Intel GPU, else None."""
+    for dev in sorted(Path('/dev/dri').glob('renderD*')):
+        try:
+            vendor = int((Path('/sys/class/drm') / dev.name / 'device/vendor').read_text().strip(), 16)
+        except (OSError, ValueError):
+            continue
+        if vendor in (0x1002, 0x8086):  # AMD or Intel: VAAPI
+            return str(dev)
+    return None
+
+
+def gpu_encoder():
+    """The GPU encoder for editing copies: 'cuda' (NVIDIA), 'vaapi' (AMD or Intel), or None."""
+    if Path('/dev/nvidia0').exists():
+        return 'cuda'
+    return 'vaapi' if vaapi_device() else None
+
+
+def encode(src, tmp, media, force, gpu, seek=False, progress=None, cancel=None):
     video, audio = media.video, media.codecs
-    cuda = (nvenc and video.get('pix_fmt') == 'yuv420p' and video['codec_name'] in ('av1', 'vp9', 'hevc', 'h264')
+    vaapi = (gpu == 'vaapi' and video.get('pix_fmt') == 'yuv420p' and video['codec_name'] in ('av1', 'vp9', 'hevc', 'h264')
+             and video['width'] % 2 == 0 and video['height'] % 2 == 0)
+    device = vaapi_device() if vaapi else None
+    vaapi = bool(device)
+    cuda = (gpu == 'cuda' and video.get('pix_fmt') == 'yuv420p' and video['codec_name'] in ('av1', 'vp9', 'hevc', 'h264')
             and video['width'] % 2 == 0 and video['height'] % 2 == 0)
     command = ['ffmpeg', '-nostdin', '-loglevel', 'error', '-xerror', '-y', '-threads', '4']
     if cuda:
         command += ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda']
+    elif vaapi:
+        command += ['-vaapi_device', device, '-hwaccel', 'vaapi', '-hwaccel_output_format', 'vaapi']
     command += [*INPUT, '-i', str(src)]
     if tmp.suffix == '.srt':
         command += ['-map', '0:s:0', '-c:s', 'srt']
@@ -271,11 +296,15 @@ def encode(src, tmp, media, force, nvenc, seek=False, progress=None, cancel=None
             if is_h264(video) and not force and not seek:
                 command += ['-c:v', 'copy']
             else:
-                if not cuda:
+                if vaapi:
+                    command += ['-vf', 'format=nv12|vaapi,hwupload']
+                elif not cuda:
                     command += ['-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p']
                 command += ['-fps_mode', 'vfr']
-                if nvenc:
+                if cuda:
                     command += ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', '16', '-b:v', '0']
+                elif vaapi:
+                    command += ['-c:v', 'h264_vaapi', '-rc_mode', 'CQP', '-qp', '16']
                 else:
                     command += ['-c:v', 'libx264', '-preset', 'veryfast', '-threads:v', '5', '-crf', '16']
                 command += ['-g', str(SEEK_GOP)]
@@ -375,14 +404,14 @@ def prepare(src, out, force=False, seek=False, progress=None, cancel=None):
         os.close(fd)
         tmp = Path(filename)
         try:
-            gpu = (suffix == '.mp4' and (force or seek or not is_h264(video)) and Path('/dev/nvidia0').exists()
-                   and min(video['width'], video['height']) >= 128)
+            gpu = (gpu_encoder() if (suffix == '.mp4' and (force or seek or not is_h264(video))
+                                     and min(video['width'], video['height']) >= 128) else None)
             try:
                 encode(src, tmp, media, force, gpu, seek, progress, cancel)
             except subprocess.CalledProcessError:
                 if not gpu:
                     raise
-                encode(src, tmp, media, force, False, seek, progress, cancel)
+                encode(src, tmp, media, force, None, seek, progress, cancel)
             new = probe(tmp)
             if suffix == '.srt':
                 if [s['codec_name'] for s in new.subtitles] != ['subrip']:

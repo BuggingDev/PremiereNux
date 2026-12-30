@@ -116,6 +116,13 @@ else
 fi
 
 sec "Graphics"
+GPUV=""
+for v in /sys/class/drm/card[0-9]*/device/vendor; do [ -r "$v" ] && GPUV=$(tr -d '\n' < "$v") && break; done
+case "$GPUV" in
+    0x1002) ok "GPU: AMD (amdgpu)" ;;
+    0x10de) ok "GPU: NVIDIA" ;;
+    0x8086) ok "GPU: Intel" ;;
+esac
 printf '  route:    %s\n' "$(prnux_vulkan_mode) ($(is_d3d12_host && echo 'GPU through Direct3D 12' || echo "the host's own driver"))"
 if [ "$DISPLAY_MODE" = wayland ]; then
     WL_SOCKET=$(prnux_wayland_socket) || WL_SOCKET="${WAYLAND_DISPLAY:-wayland-0} (not found)"
@@ -126,10 +133,29 @@ if [ "$DISPLAY_MODE" = wayland ]; then
 else
     printf '  display:  %s\n' "${DISPLAY:-none}${WAYLAND_DISPLAY:+ (Wayland session: $WAYLAND_DISPLAY, Wine runs on Xwayland; PRNUX_DISPLAY=wayland takes its Wayland driver)}"
 fi
-if [ "${PRNUX_DISABLE_CUDA:-0}" = 1 ]; then ok "CUDA bridge hidden: Premiere renders in software (install.sh --cuda for its CUDA renderer)"
+if [ "${PRNUX_DISABLE_CUDA:-0}" = 1 ]; then
+    if [ "$GPUV" = 0x10de ]; then ok "CUDA bridge hidden: Premiere renders in software (install.sh --cuda for its CUDA renderer)"
+    elif [ "$GPUV" = 0x1002 ] && [ "${PRNUX_OPENCL:-1}" != 0 ] && [ "${PRNUX_OPENCL_RENDERER:-1}" != 0 ] &&
+            [ -f "$PRNUX_HOME/lib/premierenux_opencl.so" ]; then
+        ok "OpenCL renderer: Rusticl is shown as an AMD OpenCL platform, and projects opened by the launcher use it"
+    elif [ "$GPUV" = 0x1002 ] && [ -f "$PRNUX_HOME/lib/premierenux_opencl.so" ]; then
+        ok "OpenCL renderer: off (PRNUX_OPENCL=${PRNUX_OPENCL:-1}, PRNUX_OPENCL_RENDERER=${PRNUX_OPENCL_RENDERER:-1}): Premiere renders in software"
+    else ok "CUDA bridge hidden: Premiere renders in software (CUDA rendering needs an NVIDIA GPU; AMD GPUs use DXVK on RADV)"; fi
 elif [ "$PPMAJOR" -ge 26 ] && [ "${PRNUX_PREMIERE_SETTINGS:-1}" != 0 ] && command -v python3 > /dev/null 2>&1; then
     ok "CUDA bridge visible: Premiere uses its CUDA renderer; the launcher's settings keep the Program monitor drawn"
 else warn "CUDA bridge visible: Premiere may pick the GPU renderer, and the Program monitor can stay blank"; fi
+# hardware encoding of editing copies (scripts/prepare_media.py)
+if command -v ffmpeg > /dev/null 2>&1; then
+    if [ -e /dev/nvidia0 ] && ffmpeg -hide_banner -encoders 2> /dev/null | grep -q h264_nvenc; then
+        ok "editing copies: NVENC hardware encoding"
+    elif { compgen -G '/dev/dri/renderD*' > /dev/null && ffmpeg -hide_banner -encoders 2> /dev/null | grep -q h264_vaapi; } &&
+            [ -d /sys/class/drm ] &&
+            { [ "$GPUV" = 0x1002 ] || [ "$GPUV" = 0x8086 ]; }; then
+        ok "editing copies: VAAPI hardware encoding"
+    else
+        ok "editing copies: software encoding"
+    fi
+fi
 if command -v vulkaninfo > /dev/null 2>&1; then
     ( prnux_env; vulkaninfo --summary 2> /dev/null | sed -n 's/^[[:space:]]*deviceName[[:space:]]*=[[:space:]]*/  vulkan:   /p' | sort -u | head -n 4 )
 else
@@ -210,12 +236,14 @@ if [ "$NFONT" -gt 100 ]; then ok "$NFONT fonts visible"; else warn "only $NFONT 
 sec "Full-resolution playback"
 if [ -f "$WINEPREFIX/drive_c/windows/system32/prnux-video.dll" ]; then
     if [ "${PRNUX_NVDEC:-1}" = 0 ]; then
-        printf '  NVDEC:    disabled by PRNUX_NVDEC=0\n'
+        printf '  playback: native module installed but disabled by PRNUX_NVDEC=0\n'
     else
-        printf '  NVDEC:    native playback module installed (trace %s)\n' "${PRNUX_VIDEO_TRACE:-0}"
+        printf '  playback: native playback module installed (hardware decode via NVDEC or VAAPI, trace %s)\n' "${PRNUX_VIDEO_TRACE:-0}"
     fi
+elif [ "$GPUV" = 0x10de ] || [ "$GPUV" = 0x1002 ] || [ "$GPUV" = 0x8086 ]; then
+    printf '  playback: optional native playback module absent (python3 playback/install.py --prefix %s)\n' "$WINEPREFIX"
 else
-    printf '  NVDEC:    optional native playback module absent\n'
+    printf '  playback: optional native playback module absent\n'
 fi
 
 sec "Last run"
@@ -229,7 +257,7 @@ if [ -n "$LAST" ] && [ -d "$LAST" ]; then
     [ -s "$LAST/settings.log" ] && sed 's/^/  settings: /' "$LAST/settings.log" | head -n 6
     [ -f "$LAST/panels.log" ] && printf '  windows:  %s empty popup window(s) moved behind Premiere\n' "$(grep -c '^Lowering' "$LAST/panels.log")"
     # Show only decoder metadata. A file path or clip name need not go into the report.
-    awk '/^PremiereNux: (h264|hevc)_cuvid [0-9]+x[0-9]+ BT.709 full-size playback/ { mode=$0; stats="" }
+    awk '/^PremiereNux: (h264|hevc)_(cuvid|vaapi) [0-9]+x[0-9]+ BT.709 full-size playback/ { mode=$0; stats="" }
          /^prdecode: pos=/ { stats=$0 }
          END { if (mode) print "  decoder:  " substr(mode, 14); if (stats) print "  delivery: " substr(stats, 11) }' \
         "$LAST/err.log" 2> /dev/null

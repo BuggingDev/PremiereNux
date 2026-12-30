@@ -347,6 +347,7 @@ say "  DXVK / vkd3d      3.0.1 / 3.0.1"
 say "  CUDA bridge       $([ "$CUDA" = 1 ] && echo "nvidia-libs 1.0.2" || echo "off (Premiere renders in software; --cuda for its CUDA renderer on an NVIDIA GPU)")"
 say "  WinRT JSON shim   winrt-json/ (Premiere needs IMap<HSTRING, IJsonValue> on JsonObject)"
 say "  Drop library      x11-drop/, built here (a dialog opened for dropped files takes no input without it, and the eyedroppers take black on Xwayland)"
+say "  OpenCL renderer   opencl/, built here (on an AMD GPU Rusticl is shown as an AMD OpenCL platform, so Premiere's OpenCL renderer runs on the GPU)"
 say "  Present layer     vk-present/, built here (a frame that DXVK shows in a child window comes with its present)"
 say "  Desktop shortcut  $DESK_PLAN"
 [ "$PP_MAJOR" -ge 25 ] && say "  Object Mask       $([ -n "$ML_SRC" ] && echo "models from $ML_SRC ($(du -sh "$ML_SRC" 2> /dev/null | cut -f1))" || echo "models not found in the Windows files")"
@@ -446,6 +447,12 @@ if [ "$PACKAGES" = 1 ]; then
         done
     fi
     prnux_have_lib libvulkan.so.1 || MISSING_ANY=1
+    # an AMD GPU needs Mesa's RADV driver (radeon_icd*.json): the Vulkan loader alone is not enough
+    if [ "$DZN" = 0 ] && prnux_amd_gpu && ! compgen -G '/usr/share/vulkan/icd.d/*radeon*.json' > /dev/null &&
+       ! compgen -G '/etc/vulkan/icd.d/*radeon*.json' > /dev/null; then
+        AMD_VK=$(prnux_amd_vulkan_pkg)
+        if [ -n "$AMD_VK" ]; then BASE+=("$AMD_VK"); MISSING_ANY=1; fi
+    fi
     [ -n "$WINE_LIBS$MESA_LIBS" ] && MISSING_ANY=1
     # shellcheck disable=SC2206
     BASE+=($WINE_LIBS $MESA_LIBS)
@@ -965,6 +972,7 @@ if have cc || have gcc || have clang; then
     soft "building the native X11 popup helper" bash "$HERE/x11-panels/build.sh" "$PRNUX_HOME/lib/premierenux-panels"
     soft "building premierenux_drop.so" bash "$HERE/x11-drop/build.sh" "$DROP_LIB"
     soft "building premierenux_frames.so" bash "$HERE/frame-buffers/build.sh" "$PRNUX_HOME/lib/premierenux_frames.so"
+    soft "building premierenux_opencl.so" bash "$HERE/opencl/build.sh" "$PRNUX_HOME/lib/premierenux_opencl.so"
 else
     note "no C compiler: a dialog that Premiere opens for dropped files will take no input, and the eyedroppers take black on Xwayland ($(prnux_pkg_hint gcc))"
 fi

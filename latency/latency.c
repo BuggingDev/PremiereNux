@@ -104,7 +104,7 @@ static const struct rule rules[] = {
     {"ML::PlayModuleT", -6, 768}, {"Display Thread", -7, 768}, {"AR::AudioPrefet", -6, 512},
     {"AsyncDisplaySur", -7, 512}, {"dxvk-cs", -6, 768}, {"dxvk-submit", -7, 512},
     {"dxvk-queue", -7, 512}, {"vkd3d_queue", -7, 512}, {"vkd3d_fence", -7, 512},
-    {"gdiplus_flush", -7, 512}, {"audio_client_ti", -11, 512}, {"audio_client_ma", -11, 512},
+    {"radv_queue", -7, 512}, {"gdiplus_flush", -7, 512}, {"audio_client_ti", -11, 512}, {"audio_client_ma", -11, 512},
     {"winmm_devices", -11, 512}, {NULL, 0, 0}
 };
 

@@ -13,6 +13,8 @@
 static const AVCodec *decoder(const char *name) {
     int hevc = !strcmp(name, "hevc_cuvid");
     assert(hevc || !strcmp(name, "h264_cuvid"));
+    if (getenv("TEST_VAAPI"))
+        return NULL;  // nod to the VAAPI hardware decoder path
     const char *gpu = getenv("TEST_NVDEC");
     return avcodec_find_decoder_by_name(gpu && !strcmp(gpu, "1") ? name : hevc ? "hevc" : "h264");
 }

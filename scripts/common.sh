@@ -9,7 +9,7 @@
 # (~/.config/premierenux/premierenux.conf, KEY=value lines), else from the defaults below.
 
 PRNUX_CONFIG="${PRNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/premierenux/premierenux.conf}"
-PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_NOTIFY PRNUX_DISABLE_CUDA PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_NVDEC PRNUX_VIDEO_TRACE PRNUX_THREAD_HINTS PRNUX_NATIVE_LATENCY PRNUX_NATIVE_LAUNCH PRNUX_NATIVE_MEDIA PRNUX_LOCALE_FIX PRNUX_START_PROJECT PRNUX_PRESENT_FIX PRNUX_CUDA_CACHE PRNUX_GL_UPLOAD PRNUX_SURFACE_FLUSH_MS PRNUX_DISPLAY PRNUX_DARK_MENU PRNUX_UI_TEXT PRNUX_CPU_WAKE_US PRNUX_TIMER_SLACK_NS PRNUX_PREVIEW_DIVISOR PRNUX_STRIP_FIX PRNUX_IMPORT_CONVERT PRNUX_IMPORT_JOIN PRNUX_MEDIA_OUTPUT"
+PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_NOTIFY PRNUX_DISABLE_CUDA PRNUX_OPENCL PRNUX_OPENCL_RENDERER PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_NVDEC PRNUX_VIDEO_TRACE PRNUX_THREAD_HINTS PRNUX_NATIVE_LATENCY PRNUX_NATIVE_LAUNCH PRNUX_NATIVE_MEDIA PRNUX_LOCALE_FIX PRNUX_START_PROJECT PRNUX_PRESENT_FIX PRNUX_CUDA_CACHE PRNUX_GL_UPLOAD PRNUX_SURFACE_FLUSH_MS PRNUX_DISPLAY PRNUX_DARK_MENU PRNUX_UI_TEXT PRNUX_CPU_WAKE_US PRNUX_TIMER_SLACK_NS PRNUX_PREVIEW_DIVISOR PRNUX_STRIP_FIX PRNUX_IMPORT_CONVERT PRNUX_IMPORT_JOIN PRNUX_MEDIA_OUTPUT"
 if [ -f "$PRNUX_CONFIG" ]; then
     while IFS= read -r _line || [ -n "$_line" ]; do
         _line=${_line%$'\r'}
@@ -56,6 +56,15 @@ prnux_pp_version() {
 # True when the GPU is reachable through Direct3D 12 (/dev/dxg): Vulkan then comes from Mesa's dzn and OpenGL from Mesa's
 # d3d12 driver. False on a host with a native GPU driver (NVIDIA, AMD, Intel): its own Vulkan and OpenGL are used.
 is_d3d12_host() { [ -e /dev/dxg ]; }
+
+# True when an AMD GPU (vendor 0x1002) is in the system.
+prnux_amd_gpu() {
+    local v
+    for v in /sys/class/drm/card[0-9]*/device/vendor; do
+        [ -r "$v" ] && [ "$(tr -d '\n' < "$v")" = 0x1002 ] && return 0
+    done
+    return 1
+}
 
 # Prints "dzn" or "system".
 prnux_vulkan_mode() {
@@ -105,6 +114,21 @@ EOF
 prnux_env() {
     export PATH="$WINE_BIN_DIR:$PATH"
     export WINEPREFIX
+    # Sapphire 2027 on AMD: sapphire_ae.dll loads amdhip64_6.dll from the side-by-side folder
+    # BorisFX.Sapphire.hip.em64t; Wine finds that DLL through the manifest, but not the amd_comgr_2.dll that
+    # amdhip64_6.dll imports from the same folder (the loader search path has no assembly folders). Without it,
+    # S_Vignette fails to load, Premiere retries the effect and RAM grows until the machine runs out.
+    local hip_dir hip_win
+    for hip_dir in "$WINEPREFIX/drive_c/Program Files/BorisFX"/Sapphire*/lib64/BorisFX.Sapphire.hip.em64t; do
+        [ -f "$hip_dir/amd_comgr_2.dll" ] || continue
+        hip_win="C:\\Program Files\\BorisFX\\${hip_dir#"$WINEPREFIX/drive_c/Program Files/BorisFX/"}"
+        hip_win="${hip_win//\//\\}"
+        case ";${WINEPATH:-};" in
+            *";$hip_win;"*) ;;
+            *) export WINEPATH="${WINEPATH:+$WINEPATH;}$hip_win" ;;
+        esac
+        break
+    done
     # no Mono / Gecko prompts; no menu entries or file types from winemenubuilder, which would start Premiere without
     # this environment; PRNUX_DISABLE_CUDA=1 hides the CUDA bridge from Premiere
     local overrides="mscoree,mshtml=;winemenubuilder.exe=d"
@@ -424,6 +448,16 @@ prnux_pkg_hint() {
         case " $out " in *" $p "*) ;; *) out="$out $p" ;; esac
     done
     echo "$out"
+}
+
+# The Vulkan driver package for an AMD GPU on this distribution, one line.
+prnux_amd_vulkan_pkg() {
+    case "$(prnux_family)" in
+        pacman) echo "vulkan-radeon" ;;
+        apt|dnf) echo "mesa-vulkan-drivers" ;;
+        zypper) echo "libvulkan_radeon" ;;
+        *) echo "" ;;
+    esac
 }
 
 # Prints the packages of the fonts Premiere needs on this distribution, one line.

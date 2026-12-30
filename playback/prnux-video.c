@@ -11,6 +11,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/buffer.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/mem.h>
 #include <libavutil/time.h>
 #include <limits.h>
@@ -22,6 +23,7 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define WIN __attribute__((ms_abi))
 #define N 112
@@ -32,7 +34,7 @@ typedef struct {
     AVFormatContext *fmt;
     AVCodecContext *codec;
     AVPacket *pkt;
-    AVFrame *src, *view;
+    AVFrame *src, *view, *sw;
     AVStream *st;
     int width, height, idx, flush;
     int slots, ahead, reverse, trace;
@@ -43,6 +45,8 @@ typedef struct {
     char url[PATH_MAX];
     AVBufferPool *pool;
     size_t pool_size;
+    AVBufferRef *hw_device;
+    int vaapi;
 } Reader;
 static Reader reader;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER, client = PTHREAD_MUTEX_INITIALIZER;
@@ -140,6 +144,57 @@ static int pinned_buffer(AVCodecContext *c, AVFrame *f, int flags) {
     f->extended_data = f->data;
     return 0;
 }
+// VAAPI (AMD and Intel GPUs): FFmpeg transfers each decoded surface to an
+// NV12 frame in host memory, then the same cached 4:2:0 path converts it.
+static enum AVPixelFormat vaapi_format(AVCodecContext *c, const enum AVPixelFormat *fmts) {
+    (void)c;
+    for (const enum AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; p++)
+        if (*p == AV_PIX_FMT_VAAPI)
+            return AV_PIX_FMT_VAAPI;
+    return fmts[0];
+}
+static int open_vaapi(Reader *r, AVCodecParameters *cp) {
+    const AVCodec *codec = avcodec_find_decoder(cp->codec_id);
+    if (!codec)
+        return -1;
+    AVBufferRef *device = NULL;
+    const char *name = getenv("PRNUX_VAAPI_DEVICE");
+    if (name && !*name)
+        name = NULL;
+    if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, name, NULL, 0) < 0) {
+        if (name)
+            return -1;
+        char node[32];
+        for (int i = 128; i < 140 && !device; i++) {
+            snprintf(node, sizeof node, "/dev/dri/renderD%d", i);
+            if (access(node, R_OK | W_OK))
+                continue;
+            av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, node, NULL, 0);
+        }
+        if (!device)
+            return -1;
+    }
+    AVCodecContext *c = avcodec_alloc_context3(codec);
+    if (!c || avcodec_parameters_to_context(c, cp) < 0) {
+        avcodec_free_context(&c);
+        av_buffer_unref(&device);
+        return -1;
+    }
+    c->pkt_timebase = r->st->time_base;
+    c->thread_count = 1;
+    c->opaque = r;
+    c->get_format = vaapi_format;
+    c->hw_device_ctx = av_buffer_ref(device);
+    if (!c->hw_device_ctx || avcodec_open2(c, codec, NULL) < 0) {
+        avcodec_free_context(&c);
+        av_buffer_unref(&device);
+        return -1;
+    }
+    r->codec = c;
+    r->hw_device = device;
+    r->vaapi = 1;
+    return 0;
+}
 static int open_video(Reader *r, const char *name, int idx) {
     char path[PATH_MAX];
     const char *prefix = getenv("WINEPREFIX");
@@ -174,21 +229,26 @@ static int open_video(Reader *r, const char *name, int idx) {
         r->st->avg_frame_rate.den <= 0)
         return -1;
     const AVCodec *codec = avcodec_find_decoder_by_name(cp->codec_id == AV_CODEC_ID_HEVC ? "hevc_cuvid" : "h264_cuvid");
-    if (!codec)
-        return -1;
-    r->codec = avcodec_alloc_context3(codec);
-    if (!r->codec || avcodec_parameters_to_context(r->codec, cp) < 0)
-        return -1;
-    r->codec->pkt_timebase = r->st->time_base;
-    r->codec->thread_count = 4;
-    r->codec->opaque = r;
-    r->codec->get_buffer2 = pinned_buffer;
-    if (avcodec_open2(r->codec, codec, NULL) < 0)
+    if (codec) {
+        r->codec = avcodec_alloc_context3(codec);
+        if (!r->codec || avcodec_parameters_to_context(r->codec, cp) < 0)
+            return -1;
+        r->codec->pkt_timebase = r->st->time_base;
+        r->codec->thread_count = 4;
+        r->codec->opaque = r;
+        r->codec->get_buffer2 = pinned_buffer;
+        if (avcodec_open2(r->codec, codec, NULL) < 0)
+            avcodec_free_context(&r->codec);
+    }
+    // Without NVIDIA's decoder (another GPU, or no CUDA library) decode on the
+    // GPU through FFmpeg's VAAPI hardware path (AMD and Intel GPUs).
+    if (!r->codec && open_vaapi(r, cp) < 0)
         return -1;
     r->pkt = av_packet_alloc();
     r->src = av_frame_alloc();
     r->view = av_frame_alloc();
-    if (!r->pkt || !r->src || !r->view)
+    r->sw = av_frame_alloc();
+    if (!r->pkt || !r->src || !r->view || !r->sw)
         return -1;
     plan_cache(r, cp->width, cp->height);
     for (int j = 0; j < r->slots; j++)
@@ -197,8 +257,9 @@ static int open_video(Reader *r, const char *name, int idx) {
     const char *trace = getenv("PRNUX_VIDEO_TRACE");
     r->trace = trace && !strcmp(trace, "1");
     r->idx = idx;
+    const char *label = r->vaapi ? (cp->codec_id == AV_CODEC_ID_HEVC ? "hevc_vaapi" : "h264_vaapi") : codec->name;
     fprintf(stderr, "PremiereNux: %s %dx%d BT.709 full-size playback (%d slots, %d ahead)\n",
-            codec->name, r->width, r->height, r->slots, r->ahead);
+            label, r->width, r->height, r->slots, r->ahead);
     return 0;
 }
 static void shut(Reader *r) {
@@ -206,17 +267,29 @@ static void shut(Reader *r) {
         av_frame_free(&r->buffers[j]);
     av_frame_free(&r->src);
     av_frame_free(&r->view);
+    av_frame_free(&r->sw);
     av_packet_free(&r->pkt);
     av_buffer_pool_uninit(&r->pool);
     avcodec_free_context(&r->codec);
+    av_buffer_unref(&r->hw_device);
     avformat_close_input(&r->fmt);
     memset(r, 0, sizeof *r);
 }
 static int next(Reader *r) {
     for (;;) {
         int err = avcodec_receive_frame(r->codec, r->src);
-        if (!err)
+        if (!err) {
+            if (r->vaapi) {
+                av_frame_unref(r->sw);
+                if (av_hwframe_transfer_data(r->sw, r->src, 0) < 0)
+                    return -1;
+                r->sw->pts = r->src->pts;
+                r->sw->best_effort_timestamp = r->src->best_effort_timestamp;
+                av_frame_unref(r->src);
+                av_frame_move_ref(r->src, r->sw);
+            }
             break;
+        }
         if (err == AVERROR_EOF)
             return AVERROR_EOF;
         if (err != AVERROR(EAGAIN) || r->flush)

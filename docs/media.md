@@ -75,8 +75,8 @@ The tool returns ordinary H.264/AAC MP4s and supported still images directly. It
 converting Opus to AAC, convert 8-bit AV1 or VP9 to H.264, and prepare PNGs from WebP, AVIF, SVG, JPEG XL, QOI, HEIC
 and other pictures that FFmpeg reads. A file with sound alone (FLAC, Opus, OGG, WMA, APE, WavPack, ...) gets a WAV
 with the samples' format (16 or 24-bit PCM, else 32-bit float), and subtitles (ASS, SSA, VTT, SAMI, LRC, ...) an SRT
-file. High bit depth video gets a larger ProRes copy. For supported NVIDIA hardware it tries GPU decoding and
-encoding for compatible 8-bit input, with a CPU fallback. An editing copy can change compression, metadata, timing
+file. High bit depth video gets a larger ProRes copy. For NVIDIA hardware it tries CUDA decoding and NVENC encoding,
+and for AMD and Intel hardware VAAPI decoding and encoding, for compatible 8-bit input, with a CPU fallback. An editing copy can change compression, metadata, timing
 or color. Keep the source. Copies stay in the output folder for reuse and projects link to them. Do not clear it
 while projects use these files. The tool leaves 4 GiB free as a working margin. Use `--force` before the output
 directory for an input that passes the initial checks yet fails to import.

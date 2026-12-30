@@ -22,6 +22,7 @@ This independent project ships no Adobe software and has no affiliation with Ado
 | Use Adobe’s installer instead | [Install from Set-up.exe](#from-adobes-set-upexe) |
 | Import H.264 MP4 recordings with Opus audio | [Direct import](#media) comes with the standard installation |
 | Use NVIDIA hardware | [Enable CUDA rendering](#gpu-rendering) or [add the optional NVDEC reader](playback/README.md) |
+| Use an AMD GPU | [AMD GPUs](#amd-gpus) |
 | Investigate stuttering or missing frames | [Measure playback](#measure-playback) |
 
 **Tested on CachyOS with an Intel Core i5-12400F and RTX 4060 Ti.** Premiere 26.5.2 was tested
@@ -326,6 +327,38 @@ point, Object Mask tracks, and the export holds the masks, with the software enc
 monitor stays blank anyway, close Premiere and choose *Use software rendering*. Without `--cuda`, Premiere renders in
 software.
 
+### AMD GPUs
+
+On an AMD GPU the installer uses the system's Vulkan driver (Mesa RADV) for DXVK and vkd3d-proton; no extra driver or
+`--cuda` is needed. The CUDA bridge stays hidden because it needs an NVIDIA GPU. Premiere still has its OpenCL renderer
+(*Mercury Playback Engine GPU Acceleration (OpenCL)*), and PremiereNux turns it on with Mesa's Rusticl OpenCL driver:
+
+- the launcher loads `premierenux_opencl.so` (`opencl/`), which reports Rusticl's platform as AMD's OpenCL 2.0, so
+  `GPUSniffer.exe` and Premiere accept the AMD GPU as a compute device;
+- Premiere saves the renderer in each project, so the launcher sets the OpenCL renderer in the projects it opens
+  (`scripts/premiere_renderer.py`; the first change saves a copy in `~/.local/share/premierenux/backups/project-renderer/`);
+  projects opened inside a running Premiere need *File > Project Settings > Renderer > Mercury Playback Engine GPU
+  Acceleration (OpenCL)* once;
+- `PRNUX_OPENCL=0` leaves the shim out and `PRNUX_OPENCL_RENDERER=0` leaves project files alone;
+- checked on an AMD RX 6700 XT under Xvfb: playback renders the sequence through Rusticl with the OpenCL renderer. A
+  speed or CPU-use measurement on a real display was not made here.
+
+Other AMD support:
+
+- the Vulkan present layer (`vk-present/`) and the GDI+ and sound changes (`wine-speed/`) work on every GPU;
+- the optional [playback module](playback/README.md) decodes H.264 and HEVC frames on the GPU through VAAPI on AMD
+  and Intel cards, in place of NVIDIA's NVDEC;
+- the thread hints include Mesa RADV's queue thread (`radv_queue`), next to DXVK's and vkd3d-proton's;
+- `scripts/prepare_media.py` encodes editing copies with VAAPI (`h264_vaapi`) on an AMD or Intel GPU, with a CPU
+  fallback, in place of NVENC and CUDA on NVIDIA;
+- `scripts/doctor.sh` lists the AMD GPU and whether VAAPI encoding is available, and
+  `scripts/playback_report.py` reads the GPU's busy use and video memory from amdgpu's sysfs files;
+- the install step adds Mesa's RADV Vulkan driver package (`vulkan-radeon` on Arch, `mesa-vulkan-drivers` on Debian,
+  Ubuntu and Fedora) when it is missing.
+- with the OpenCL renderer, Premiere's effects that support OpenCL run on the GPU through Rusticl; some effects and
+the interface still use the CPU (the interface is drawn by the CPU on purpose, `premiere_settings.py`), while DXVK,
+the playback module and editing copies also use the GPU.
+
 ### Open a project at launch
 
 To skip the Home screen, add a line such as
@@ -468,7 +501,9 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_AUDIO_LATENCY=MS` | the server's | ask the sound server for a buffer of MS milliseconds (10, 20, 40) |
 | `PRNUX_NOTIFY=0` | on | silence launcher notifications, including audio and startup warnings |
 | `PRNUX_START_PROJECT=PATH` | none | open this project in place of the Home screen |
-| `PRNUX_DISABLE_CUDA=1` | 1 without `--cuda` | hide the CUDA bridge: Premiere renders in software |
+| `PRNUX_DISABLE_CUDA=1` | 1 without `--cuda` | hide the CUDA bridge: Premiere renders in software (on AMD, the OpenCL renderer is used instead) |
+| `PRNUX_OPENCL=0` | 1 on AMD | leave out `premierenux_opencl.so`: Premiere does not see Rusticl as an AMD OpenCL platform and renders in software |
+| `PRNUX_OPENCL_RENDERER=0` | 1 on AMD | do not set the OpenCL renderer in the projects the launcher opens |
 | `PRNUX_LOCALE_FIX=0` | 1 | keep a Turkish (`tr_TR`) locale for Premiere (see [Troubleshooting](#troubleshooting)) |
 | `PRNUX_NVDEC=0` | 1 when installed | let NukeAV handle all frames without the [optional native reader](playback/README.md) |
 | `PRNUX_VIDEO_TRACE=1` | 0 | log native cache hits, seeks, fallbacks and request times for `scripts/doctor.sh` |
@@ -630,8 +665,9 @@ Keep the `<project name> Masks` folder next to the `.prproj` file when you move 
   working or not, helps:
   [Result on my system](https://github.com/BuggingDev/PremiereNux/issues/new?template=system_report.yml).
 - **GPU rendering checked only with CUDA on NVIDIA** (`--cuda`). On NVIDIA without `--cuda`, the launcher hides the
-  CUDA bridge and Premiere renders in software. AMD and Intel GPUs were not checked. Premiere 2024 with the CUDA bridge
-  was not checked again.
+  CUDA bridge and Premiere renders in software. On AMD GPUs Premiere also renders in software; DXVK runs on Mesa's
+  RADV driver and editing copies use VAAPI, but this path was not checked with Premiere yet. Premiere 2024 with the
+  CUDA bridge was not checked again.
 - **Premiere versions.** The installer and the launcher are made for Premiere Pro 2024 (24.4), 2026 and 2027. 2026
   and 2027 get all of the launcher's settings for Premiere, 2025 (25) the interface and monitor ones, and 2024 only the
   one that turns off the start-up report ([details](docs/how-it-works.md#settings-the-launcher-writes-for-premiere)).

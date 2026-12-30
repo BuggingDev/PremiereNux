@@ -14,13 +14,15 @@ the whole report reaches the file even when Ctrl+C also stops a `tee` it is pipe
   that waited for a disk, what Premiere read and how busy each disk was;
 - the RAM still available, what zram takes of it, how long the system stalled on I/O and on memory, swap-ins, and
   Premiere's memory;
-- the GPU's video decoder (NVDEC) and shader use, and its video memory in use, all of it and Premiere's part.
+- the GPU's video decoder (NVDEC) and shader use, and its video memory in use, all of it and Premiere's part. On an
+  AMD GPU it reads amdgpu's sysfs files instead: the GPU's busy use and its video memory in use.
 PID is Premiere's process (by default the newest "Adobe Premiere" process). It reads /proc, /sys, the X server and
 nvidia-smi, sends the ping, and changes nothing."""
 import hashlib
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -243,22 +245,43 @@ class Window(threading.Thread):
 
 class GPU:
     """nvidia-smi, once a second: the GPU's shader (sm) and video decoder (dec) use in %, and its video memory in use (fb,
-    MB), for the whole GPU (dmon) and for Premiere's process (pmon)."""
+    MB), for the whole GPU (dmon) and for Premiere's process (pmon). On an AMD GPU with amdgpu's sysfs files: the GPU's
+    busy use in % (sm) and its video memory in use (fb, MB)."""
 
     def __init__(self, pid):
         self.pid = str(pid)
-        self.now, self.mine = {}, {}
+        self.now, self.mine, self.procs, self.stopped = {}, {}, [], False
+        self.total = 0
+        if not shutil.which('nvidia-smi'):
+            self.amd = amd_gpu()
+            if not self.amd:
+                raise OSError('no GPU counters')
+            threading.Thread(target=self.read_amd, daemon=True).start()
+            return
+        self.amd = None
         try:
             self.total = int(subprocess.run(['nvidia-smi', '--query-gpu=memory.total', '--format=csv,noheader,nounits'],
                                             capture_output=True, text=True, timeout=10).stdout.split()[0])
         except (OSError, ValueError, IndexError, subprocess.SubprocessError):
             self.total = 0
-        self.procs = []
         for kind in ('dmon', 'pmon'):
             p = subprocess.Popen(['nvidia-smi', kind, '-s', 'um', '-d', '1'], stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL, text=True)
             self.procs.append(p)
             threading.Thread(target=self.read, args=(p, kind == 'pmon'), daemon=True).start()
+
+    def read_amd(self):
+        dev = self.amd
+        while not self.stopped:
+            try:
+                busy = int((dev / 'gpu_busy_percent').read_text().strip())
+                used = int((dev / 'mem_info_vram_used').read_text().strip()) // 1024 ** 2
+                self.total = int((dev / 'mem_info_vram_total').read_text().strip()) // 1024 ** 2
+            except (OSError, ValueError):
+                time.sleep(1)
+                continue
+            self.now = dict(dec=None, sm=busy, fb=used, mine=None, total=self.total)
+            time.sleep(1)
 
     def read(self, p, per_process):
         columns = []
@@ -279,12 +302,28 @@ class GPU:
             return int(v) if v.isdigit() else None
         if not self.now:
             return None
+        if self.amd:
+            return self.now
         return dict(dec=self.now.get('dec'), sm=self.now.get('sm'), fb=mb(self.now), mine=mb(self.mine),
                     total=self.total)
 
     def stop(self):
+        self.stopped = True
         for p in self.procs:
             p.terminate()
+
+
+def amd_gpu():
+    """The sysfs device folder of an AMD GPU with amdgpu's counters, else None."""
+    for card in sorted(Path('/sys/class/drm').glob('card[0-9]*')):
+        dev = card / 'device'
+        try:
+            vendor = int((dev / 'vendor').read_text().strip(), 16)
+        except (OSError, ValueError):
+            continue
+        if vendor == 0x1002 and (dev / 'gpu_busy_percent').exists():
+            return dev
+    return None
 
 
 def counters(pid):
@@ -388,7 +427,8 @@ def main():
         'none); changes of 400 x 250 pixels or more to Premiere\'s windows (frames of video, during playback); '
         'Premiere\'s CPU use (cores) and its busiest threads; threads waiting for a disk (thread-seconds); Premiere\'s '
         'reads; busy disks; RAM available and the part zram takes; the system\'s I/O and memory stall; swap-ins; '
-        'Premiere\'s memory; the GPU\'s decoder and shaders, and video memory in use (Premiere\'s part).', False)
+        'Premiere\'s memory; the GPU\'s decoder and shaders (on an AMD GPU: busy use), and video memory in use '
+        '(Premiere\'s part).', False)
     threads = Threads(pid)
     threads.second()
     last, start = counters(pid), time.monotonic()
@@ -444,7 +484,7 @@ def line_of(r):
     disks = ' '.join('%s %.0f%%' % (k, v) for k, v in sorted(r['busy'].items()) if v >= 2)
     g, gpu = r['gpu'], ''
     if g:
-        gpu = ' | decoder %s%% shaders %s%%' % (g['dec'], g['sm'])
+        gpu = ' | ' + ('decoder %s%% ' % g['dec'] if g.get('dec') is not None else '') + 'shaders %s%%' % g['sm']
         if g['fb'] is not None:
             gpu += ', video memory %.1f%s GB' % (g['fb'] / 1024, ' of %.1f' % (g['total'] / 1024) if g['total'] else '')
             if g['mine'] is not None:

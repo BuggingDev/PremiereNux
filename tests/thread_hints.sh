@@ -36,8 +36,8 @@ name('Adobe Premiere Pro.exe')
 for n, delay in (('Display Thread', 0.2), ('AR::AudioPrefetch', 2.2), ('ML::PlayModuleT', 0.4),
                  ('EffectWorker', 1.6), ('ML::PlayWorker', 0.2), ('DispatchQueueWorker', 0.2),
                  ('audio_client_timer', 1.0), ('winmm_devices', 0.6), ('winmm_other', 0.2),
-                 ('dxvk-cs', 0.2), ('dxvk-queue', 0.3), ('vkd3d_fence', 0.4), ('AsyncDisplaySurface', 0.5),
-                 ('dxvk-frame', 0.2), ('gdiplus_flush', 0.3)):
+                 ('dxvk-cs', 0.2), ('dxvk-queue', 0.3), ('vkd3d_fence', 0.4), ('radv_queue', 0.4),
+                 ('AsyncDisplaySurface', 0.5), ('dxvk-frame', 0.2), ('gdiplus_flush', 0.3)):
     threading.Thread(target=worker, args=(n, delay), daemon=True).start()
 time.sleep(60)
 PY
@@ -76,12 +76,13 @@ while read -r tid n; do
         'dxvk-cs') check "$tid" 'dxvk-cs' -6 ;;
         'dxvk-queue') check "$tid" 'dxvk-queue' -7 ;;
         'vkd3d_fence') check "$tid" 'vkd3d_fence' -7 ;;
+        'radv_queue') check "$tid" 'radv_queue' -7 ;;
         'AsyncDisplaySurface') check "$tid" 'AsyncDisplaySur' -7 ;;
         'gdiplus_flush') check "$tid" 'gdiplus_flush' -7 ;;
         *) if grep -q "^$tid " "$tmp/log"; then echo "thread hints: FAILED: $n was changed"; fail=1; fi ;;
     esac
 done < "$tmp/tids"
-[ "$(wc -l < "$tmp/log")" = 11 ] || { echo "thread hints: FAILED: wanted 11 lines:"; cat "$tmp/log"; fail=1; }
+[ "$(wc -l < "$tmp/log")" = 12 ] || { echo "thread hints: FAILED: wanted 12 lines:"; cat "$tmp/log"; fail=1; }
 [ "$fail" = 0 ] && echo "thread hints: passed"
 [ "$fail" = 0 ] || exit "$fail"
 kill "$fake" 2>/dev/null || true
