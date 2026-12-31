@@ -1,0 +1,7 @@
+/* Skip Learn on versions with this built-in CEP extension. */
+builtin[id="com.adobe.LABOR.LearningPanel"] { display: none; }
+
+/* Optional rules for installed components. Remove the comment delimiters to enable.
+nuxlink { display: none; }
+mediacore[id="BorisFX"] { display: none; }
+*/

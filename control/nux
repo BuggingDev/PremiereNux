@@ -1,0 +1,8 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+dir=${XDG_CONFIG_HOME:-$HOME/.config}/nuxcontrol
+case "${1:-}" in
+    mcp|pp|ae) exec "$HOME/.local/lib/nuxcontrol/agent" "$dir" "$@" ;;
+    *) printf '%s\n' 'nux mcp' 'nux pp|ae inspect' 'nux pp|ae script "return app.version;"' 'nux pp|ae script - < trusted.jsx' ;;
+esac

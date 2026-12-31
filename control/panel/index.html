@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en" class="nuxcontrol">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'">
+<title>Nux Control</title>
+<style>
+body{background:#202124;color:#eee;font:13px/1.5 "Segoe UI",sans-serif;margin:16px}
+h1{font-size:16px;margin:0} small{float:right;color:#b2adff}
+button{width:100%;border:0;border-radius:5px;padding:9px;background:#b2adff;color:#151525;font-weight:bold}
+button[aria-pressed=true]{background:#ffc07c}
+output{display:block;margin-top:12px;overflow-wrap:anywhere}
+</style>
+<small id="host"></small><h1>Nux Control</h1>
+<p id="warning">Allow trusted local agents to run arbitrary scripts, change projects and access files. Stop access here. Running scripts may finish.</p>
+<button id="allow" aria-pressed="false" disabled>Allow for this session</button>
+<output id="state" aria-live="polite"></output>
+<script src="bridge.js"></script>
+</html>

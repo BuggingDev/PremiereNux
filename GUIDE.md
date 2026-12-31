@@ -15,6 +15,7 @@ This independent project ships no Adobe software and has no affiliation with Ado
 | I want to… | Start here |
 | --- | --- |
 | Install Premiere from a mounted Windows drive | [Preview the installation](#quick-start) |
+| Enable local agents, panel CSS and memory profiles | [Nux Control](control/README.md) |
 | Replace timeline clips with a live After Effects composition | [NuxLink live link](nuxlink/README.md#live-link) |
 | Send timeline clips to After Effects and refresh rendered versions | [NuxLink with NuxFX](nuxlink/README.md) |
 | Put 3D from Blender over timeline clips | [NuxLink with Blender](nuxlink/README.md#blender) |

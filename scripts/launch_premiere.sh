@@ -42,6 +42,14 @@ if [ -e "$WINEPREFIX/.nuxapps-premiere.offline" ] && [ "${NUX_NETWORK_MODE:-}" !
     fi
     exec "$net" offline "$BASH" "${BASH_SOURCE[0]}" "$@"
 fi
+# Optional native CSS profile. Re-enter once inside the per-launch mount namespace.
+control="${XDG_CONFIG_HOME:-$HOME/.config}/nuxcontrol"
+profile="$HOME/.local/lib/nuxcontrol/profile"
+if [ "${NUX_PROFILE:-1}" = 1 ] && [ -s "$control/pp.css" ] && [ -x "$profile" ]; then
+    export NUX_PROFILE=0
+    exec "$profile" pp "$control/pp.css" "$control" "$WINEPREFIX/drive_c" "$PP_DIR" \
+        "$BASH" "$HERE/launch_premiere.sh" "$@"
+fi
 notify_user() {
     if [ "${PRNUX_NOTIFY:-1}" = 1 ] && command -v notify-send >/dev/null; then
         timeout 2 notify-send "Premiere Pro" "$1" 2>/dev/null || true
@@ -588,6 +596,10 @@ else
 fi
 
 cd "$PP_DIR" || exit 1
+if [ -n "${NUX_COLORS:-}" ]; then
+    "$WINE_BIN_DIR/wine" "$HOME/.local/lib/nuxcontrol/palette.exe" || echo "Cannot apply Wine colors" >&2
+    unset NUX_COLORS
+fi
 command=(wine "Adobe Premiere Pro.exe" "${FILES[@]}")
 [ "$SECS" = 0 ] || command=(timeout -s TERM "$SECS" "${command[@]}")
 if [ -n "$scope_pid" ]; then
