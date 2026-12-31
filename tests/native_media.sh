@@ -3,8 +3,8 @@
 # Exercise the installed layout and compare the helpers with their original paths.
 set -eu
 cd "$(dirname "$0")/.."
-if ! command -v cc >/dev/null || ! pkg-config --exists glib-2.0 2>/dev/null; then
-    echo 'native_media: no compiler or GLib headers'
+if ! command -v cc >/dev/null; then
+    echo 'native_media: no compiler'
     exit 0
 fi
 tmp=$(mktemp -d)

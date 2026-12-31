@@ -1,0 +1,139 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+ucrtbase: read the locale of a number after the spaces before it
+
+strtod() and its kin took the thread's locale data first and then skipped the
+spaces in front of the number with _isspace_l(). With no locale given, that
+call looks up the thread's locale again. When another thread had called
+setlocale() in between, the lookup dropped the thread's reference to the old
+data, which freed it, and the number was then read with a pointer to freed
+memory: an access violation that ended the program. Premiere 27.0.1 changes
+the locale while its threads start, and about one start in twenty that
+followed real work ended that way after 6 to 13 seconds, with exit code 5.
+
+The locale data is now looked up after the last such call. scanf() has the
+same order for its floating point formats, and _mbtowc_l() no longer looks up
+the locale a second time.
+
+--- a/dlls/msvcrt/mbcs.c
++++ b/dlls/msvcrt/mbcs.c
+@@ -3181,7 +3181,8 @@
+         if(dst) *dst = (unsigned char)*str;
+         return 1;
+     }
+-    if(n>=2 && _isleadbyte_l((unsigned char)*str, locale)) {
++    /* PremiereNux: _isleadbyte_l with locale NULL could free locinfo, see strtod_helper */
++    if(n>=2 && (locinfo->pctype[(unsigned char)*str] & _LEADBYTE)) {
+         if(!MultiByteToWideChar(locinfo->lc_codepage, 0, str, 2, &tmpdst, 1))
+             return -1;
+         if(dst) *dst = tmpdst;
+--- a/dlls/msvcrt/scanf.h
++++ b/dlls/msvcrt/scanf.h
+@@ -221,11 +221,6 @@
+         return _EOF_RET;
+     }
+ 
+-    if(!locale)
+-        locinfo = get_locinfo();
+-    else
+-        locinfo = locale->locinfo;
+-
+     while (*format) {
+ 	/* a whitespace character in the format string causes scanf to read,
+ 	 * but not store, all consecutive white-space characters in the input
+@@ -397,9 +392,9 @@
+             case 'g':
+             case 'G': { /* read a float */
+ #ifdef CONSOLE
+-                    struct _STRTOD_NAME_(strtod_scanf_ctx) ctx = {locinfo, 0, width};
++                    struct _STRTOD_NAME_(strtod_scanf_ctx) ctx = {NULL, 0, width};
+ #else
+-                    struct _STRTOD_NAME_(strtod_scanf_ctx) ctx = {locinfo, file, width};
++                    struct _STRTOD_NAME_(strtod_scanf_ctx) ctx = {NULL, file, width};
+ #endif
+                     int negative = 0;
+                     struct fpnum fp;
+@@ -411,6 +406,8 @@
+                     if (nch == _EOF_)
+                         break;
+                     ctx.unget = nch;
++                    /* PremiereNux: not earlier, _isspace_l with locale NULL could free locinfo, see strtod_helper */
++                    ctx.locinfo = locinfo = locale ? locale->locinfo : get_locinfo();
+ #ifdef STRING
+                     ctx.file = file;
+ #endif
+--- a/dlls/msvcrt/string.c
++++ b/dlls/msvcrt/string.c
+@@ -1021,16 +1021,18 @@
+         return 0;
+     }
+ 
+-    if (!locale)
+-        locinfo = get_locinfo();
+-    else
+-        locinfo = locale->locinfo;
+-
+     p = str;
+     while(_isspace_l((unsigned char)*p, locale))
+         p++;
+     beg = p;
+ 
++    /* PremiereNux: not before the loop above. When another thread changed the locale, a call for the current one, such
++     * as _isspace_l with locale NULL, frees the locinfo that this thread had. */
++    if (!locale)
++        locinfo = get_locinfo();
++    else
++        locinfo = locale->locinfo;
++
+     fp = fpnum_parse(strtod_str_get, strtod_str_unget, &p, locinfo, FALSE);
+     if (end) *end = (p == beg ? (char*)str : (char*)p);
+ 
+@@ -1510,16 +1512,18 @@
+ 
+     if (flags) FIXME("flags not supported: %x\n", flags);
+ 
+-    if (!locale)
+-        locinfo = get_locinfo();
+-    else
+-        locinfo = locale->locinfo;
+-
+     p = str;
+     while (_isspace_l((unsigned char)*p, locale))
+         p++;
+     beg = p;
+ 
++    /* PremiereNux: not before the loop above. When another thread changed the locale, a call for the current one, such
++     * as _isspace_l with locale NULL, frees the locinfo that this thread had. */
++    if (!locale)
++        locinfo = get_locinfo();
++    else
++        locinfo = locale->locinfo;
++
+     fp = fpnum_parse(strtod_str_get, strtod_str_unget, &p, locinfo, TRUE);
+     if (endptr) *endptr = (p == beg ? (char*)str : (char*)p);
+     if (p == beg) ret = 4;
+--- a/dlls/msvcrt/wcs.c
++++ b/dlls/msvcrt/wcs.c
+@@ -582,16 +582,18 @@
+         return 0;
+     }
+ 
+-    if (!locale)
+-        locinfo = get_locinfo();
+-    else
+-        locinfo = locale->locinfo;
+-
+     p = str;
+     while(_iswspace_l(*p, locale))
+         p++;
+     beg = p;
+ 
++    /* PremiereNux: not before the loop above. When another thread changed the locale, a call for the current one, such
++     * as _isspace_l with locale NULL, frees the locinfo that this thread had. */
++    if (!locale)
++        locinfo = get_locinfo();
++    else
++        locinfo = locale->locinfo;
++
+     fp = fpnum_parse(strtod_wstr_get, strtod_wstr_unget, &p, locinfo, FALSE);
+     if (end) *end = (p == beg ? (wchar_t*)str : (wchar_t*)p);
+ 

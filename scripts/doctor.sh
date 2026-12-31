@@ -52,6 +52,10 @@ elif [ ! -f "$DROP_LIB" ]; then warn "drop library missing: a dialog that Premie
 elif [ "${PRNUX_DROP_FIX:-1}" = 0 ]; then warn "PRNUX_DROP_FIX=0: the drop library is left out"
 else ok "drop library: a dialog that Premiere opens for dropped files takes input"
 fi
+if [ "${PRNUX_MENU_FIX:-1}" = 0 ]; then warn "PRNUX_MENU_FIX=0: Wine can end Premiere when a menu changes while it is open"
+elif [ ! -f "$PRNUX_HOME/lib/premierenux_menus.so" ]; then warn "menu library missing: Wine can end Premiere when a menu changes while it is open (install.sh builds it with a C compiler)"
+else ok "menu library: a menu can change while it is open"
+fi
 
 sec "Premiere Pro"
 if [ -f "$PP_DIR/Adobe Premiere Pro.exe" ]; then
@@ -74,17 +78,29 @@ fi
 PPMAJOR=${PPV:-0}
 PPMAJOR=${PPMAJOR%%.*}
 case "$PPMAJOR" in ''|*[!0-9]*) PPMAJOR=0 ;; esac
-# the launcher writes Premiere's settings for Wine with python3, and its window helper talks to X through python-xlib
+# the launcher writes Premiere's settings for Wine with python3
 if command -v python3 > /dev/null 2>&1; then
     if [ "$PPMAJOR" -ge 26 ] && [ "${PRNUX_PREMIERE_SETTINGS:-1}" != 0 ]; then ok "the launcher writes Premiere's settings for Wine (premiere_settings.py)"
     elif [ "$PPMAJOR" -ge 26 ]; then warn "PRNUX_PREMIERE_SETTINGS=0: Premiere's settings for Wine are not written"; fi
-    if [ "${PRNUX_PANEL_FIX:-1}" = 0 ]; then ok "X11 popup helper disabled"
-    elif [ "${PRNUX_PANEL_FIX:-1}" = 1 ] && [ -x "$PRNUX_HOME/lib/premierenux-panels" ]; then ok "native X11 popup helper available"
-    elif python3 -c 'import Xlib' > /dev/null 2>&1; then ok "X11 popup helper uses python-xlib"
-    else warn "python-xlib missing: empty popup windows can stay on top ($(prnux_pkg_hint python3-xlib))"; fi
 else
-    warn "python3 missing: Premiere's settings for Wine are not written ($(prnux_pkg_hint python3 python3-xlib))"
+    warn "python3 missing: Premiere's settings for Wine are not written ($(prnux_pkg_hint python3))"
 fi
+# the C helpers (launch/, latency/, x11-panels/), and what is left out without each one
+helper_missing() { # NAME WHAT PACKAGES...
+    [ -x "$PRNUX_HOME/lib/premierenux-$1" ] && return 1
+    warn "premierenux-$1 missing: $2 ($(prnux_pkg_hint gcc "${@:3}"), then ./update.sh)"
+}
+helper_missing prepare "each start checks Premiere's settings with Python" pkg-config libjson-c-dev
+helper_missing fonts "small labels keep Wine's rough text"
+if [ "${PRNUX_IMAGE_CACHE:-1}" = 0 ]; then ok "copies of Premiere's programs disabled (PRNUX_IMAGE_CACHE=0)"
+elif ! helper_missing images "Premiere's programs take about 1.4 GB more memory"; then
+    if [ -s "$PRNUX_HOME/cache/images/index" ]; then
+        ok "Premiere's programs are mapped: $(wc -l < "$PRNUX_HOME/cache/images/index") copies," \
+            "$(du -sm "$PRNUX_HOME/cache/images" 2> /dev/null | cut -f1) MB on the disk"
+    else ok "Premiere's programs are mapped from the next start on: the launcher makes the copies after Premiere's end"; fi
+fi
+if [ "${PRNUX_PANEL_FIX:-1}" = 0 ]; then ok "X11 popup helper disabled"
+elif ! helper_missing panels "empty popup windows can stay on top" pkg-config libxcb-dev; then ok "X11 popup helper available"; fi
 
 # the extension panels (CEP), UXP plug-ins, MediaCore and VST3 plug-ins, and whether Premiere loads each one
 if command -v python3 > /dev/null 2>&1 && [ -f "$WINEPREFIX/system.reg" ]; then
@@ -190,23 +206,15 @@ NICE_HARD=$(ulimit -H -e 2> /dev/null || echo 0)
 case "$NICE_HARD" in unlimited) NICE_HARD=40 ;; ''|*[!0-9]*) NICE_HARD=0 ;; esac
 if [ "$NICE_HARD" -gt 20 ]; then ok "Wine sets nice values from Windows thread priorities (down to $((20 - NICE_HARD)))"
 else warn "nice values cannot go below 0 here (RLIMIT_NICE $NICE_HARD): Wine leaves Windows thread priorities out, and Premiere's playback threads count no more than its background work (install.sh sets a limit)"; fi
-# premiere_latency.py: a short time slice (Linux 6.12 and newer) and a minimum utilization for the interface, playback,
-# display and audio threads; each is tried on a short-lived command here
+# premierenux-latency: a short time slice (Linux 6.12 and newer) and a minimum utilization for the interface, playback,
+# display and audio threads; both are tried on a short-lived process here
 if [ "${PRNUX_THREAD_HINTS:-1}" = 0 ]; then warn "PRNUX_THREAD_HINTS=0: Premiere's interface, playback, display and audio threads get no hints"
-elif [ "${PRNUX_NATIVE_LATENCY:-1}" = 1 ] && [ -x "$PRNUX_HOME/lib/premierenux-latency" ]; then
+elif ! helper_missing latency "Premiere's threads get no hints, and its timers and the CPUs wake up late"; then
     if read -r slice util < <("$PRNUX_HOME/lib/premierenux-latency" probe); then
-        ok "native latency helper: scheduling slice ${slice} ns, minimum utilization $util"
+        ok "latency helper: scheduling slice ${slice} ns, minimum utilization $util"
         [ "$slice" = 500000 ] || warn "thread hints: the kernel did not apply a 0.5 ms slice"
         [ "$util" = 512 ] || warn "thread hints: the kernel did not apply the minimum utilization"
-    else warn "native latency helper: scheduling hints unavailable"; fi
-elif ! command -v python3 > /dev/null 2>&1; then warn "python3 missing: Premiere's interface, playback, display and audio threads get no hints"
-else
-    if chrt --other --sched-runtime 500000 0 grep -q 'se.slice *: *500000$' /proc/self/sched 2> /dev/null; then
-        ok "thread hints: a 0.5 ms time slice for the interface, playback, display and audio threads"
-    else warn "thread hints: no short time slice (needs Linux 6.12 and newer, and chrt of util-linux 2.41 or newer)"; fi
-    if uclampset -m 512 grep -q 'uclamp.min *: *512$' /proc/self/sched 2> /dev/null; then
-        ok "thread hints: the cores stay fast while those threads run (uclamp)"
-    else warn "thread hints: no minimum utilization (needs a kernel with uclamp and uclampset)"; fi
+    else warn "latency helper: scheduling hints unavailable"; fi
 fi
 PREFS="$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/Documents/Adobe/Premiere Pro/${PPMAJOR}.0/Profile-${USER:-$(id -un)}/Adobe Premiere Pro Prefs"
 if [ "$PPMAJOR" -ge 26 ] && [ -f "$PREFS" ] &&

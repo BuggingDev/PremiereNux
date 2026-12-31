@@ -24,6 +24,15 @@ AGENT = "UnifiedPluginInstallerAgent"
 KERNEL = "70a3151117bea38b7d9eeab576811fab5bd15c4922e45cc6b5a82e81c78acf89"
 BUNDLE = "9debe6cab378c3476638250c3a0a4442492ee976b6f4a41a449d03b50662cca9"
 MAX_CCX = 512 << 20
+# socket.cjs, its two folders, then the command. Descriptor 9 is the log.
+SESSION = '''node "$1" "$2" "$3" >&9 2>&9 9>&- &
+helper=$!
+shift 3
+"$@" 9>&-
+rc=$?
+kill "$helper" 2>/dev/null
+wait "$helper" 2>/dev/null
+exit "$rc"'''
 
 
 def serve(px, args):
@@ -98,12 +107,9 @@ def session(px, mode, cmd):
                     time.sleep(0.15)
             return proc.returncode
         config = px.temp.parent / "MisterHorse/PremiereComposer2"
-        helper = ["node", HERE / "socket.cjs", px.drive / "pn-composer-io", config]
-        with subprocess.Popen(helper, stdout=log, stderr=log) as proc:
-            try:
-                return subprocess.call(cmd)
-            finally:
-                proc.terminate()
+        # The shell waits for Premiere in place of this interpreter, which would stay in memory for the whole session.
+        os.dup2(log.fileno(), 9)
+        os.execvp("sh", ["sh", "-c", SESSION, "sh", HERE / "socket.cjs", px.drive / "pn-composer-io", config, *cmd])
 
 
 def ordinary(path):
@@ -166,6 +172,16 @@ def launch(mode, cmd):
         wrapped = ["bwrap", "--dev-bind", "/", "/", *mounts, "--"]
         if mode == "manager" or "--ro-bind-data" in mounts:
             wrapped += [sys.executable, "-I", HERE / "composer.py", "session-" + mode]
+        if mode == "premiere":
+            # Replace this interpreter. Wine must not inherit the launcher's plug-in lock: a wineserver that stays
+            # would hold it after the session. The launcher takes its own lock again inside.
+            for fd in map(int, os.listdir("/proc/self/fd")):
+                if fd > 2:
+                    try:
+                        os.set_inheritable(fd, fd == stream.fileno())
+                    except OSError:  # the descriptor of the listing itself
+                        pass
+            os.execvp(wrapped[0], wrapped + cmd)
         return subprocess.call(wrapped + cmd, pass_fds=(stream.fileno(),))
 
 

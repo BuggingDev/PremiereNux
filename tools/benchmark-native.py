@@ -56,13 +56,12 @@ def benchmark(home, args):
     subprocess.run(["bash", ROOT / "launch/build.sh", lib], check=True)
     latency = lib / "premierenux-latency"
     subprocess.run(["bash", ROOT / "latency/build.sh", latency], check=True)
-    for name in ("fonts", "import", "prepare", "probe"):
+    for name in ("import", "prepare", "probe"):
         if not (lib / ("premierenux-" + name)).is_file():
-            sys.exit("Need pkg-config and headers for glib-2.0, json-c, libavformat, libavcodec and libavutil")
+            sys.exit("Need pkg-config and headers for json-c, libavformat, libavcodec and libavutil")
     prefix, out, job = home / "prefix", home / "copies", home / "job"
     user, pp = prefix / "drive_c/users/tester", home / "editor"
-    fonts = prefix / "drive_c/windows/Fonts"
-    for folder in (out, job, user, fonts, pp / "AMT", home / "logs", home / "guards"):
+    for folder in (out, job, user, pp / "AMT", home / "logs", home / "guards"):
         folder.mkdir(parents=True)
     base = {k: v for k, v in os.environ.items() if not k.startswith("PRNUX_")}
     base.update(PRNUX_CONFIG="/dev/null", PRNUX_HOME=str(home), WINEPREFIX=str(prefix), PP_DIR=str(pp),
@@ -81,6 +80,7 @@ def benchmark(home, args):
     import dark_menu
     reg = dark_menu.changes("").replace("[HKEY_CURRENT_USER\\", "[").replace("\\", "\\\\")
     reg += '\n' + r'[Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager]' + '\n"ThemeActive"="0"\n'
+    reg += '\n' + r'[Software\\Wine\\WineDbg]' + '\n"ShowCrashDialog"=dword:00000000\n'
     (prefix / "user.reg").write_text(reg)
     prepare = PYTHON + [scripts / "launch_prepare.py", home / "logs", user, "20"]
     subprocess.run(prepare, env=old, check=True, stdout=subprocess.DEVNULL)
@@ -112,17 +112,6 @@ def benchmark(home, args):
     pids = ["bash", "-c", ". scripts/common.sh; prnux_prefix_pids 'Adobe Premiere Pro[.]exe'"]
     test("Idle session lookup", [pids, pids])
     test("Prepared 27.0 profile", [prepare, [lib / "premierenux-prepare", user, "20"]])
-    if args.runner:
-        fontargs = [args.runner / "bin", prefix, "1"]
-        def font_data():
-            files = {p.name: p.read_bytes() for p in fonts.iterdir()}
-            if set(files) != {"tahoma.ttf", "tahomabd.ttf"}:
-                raise RuntimeError("Expected the pinned Wine 11.17 Tahoma fonts")
-            for path in fonts.iterdir():
-                path.unlink()
-            return files
-        test("Prepare two font files", [PYTHON + [scripts / "ui_fonts.py", *fontargs],
-                                        [lib / "premierenux-fonts", *fontargs]], read=font_data)
     test("Repeat FLAC import", [dialog, dialog], before=result.unlink, read=result.read_bytes)
     if args.clip:
         probe = PYTHON + ["-c", PROBE, args.clip]
@@ -136,7 +125,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=20)
     parser.add_argument("--clip", type=Path, help="also read the streams and keyframes of a local video")
-    parser.add_argument("--runner", type=Path, help="optional Wine runner with original Tahoma files")
     options = parser.parse_args()
     if options.runs <= 0:
         parser.error("--runs must be positive")
@@ -144,7 +132,5 @@ if __name__ == "__main__":
         options.clip = options.clip.resolve(strict=True)
         if not options.clip.is_file():
             parser.error("--clip must be a local video file")
-    if options.runner:
-        options.runner = options.runner.resolve()
     with tempfile.TemporaryDirectory() as directory:
         benchmark(Path(directory).resolve(), options)

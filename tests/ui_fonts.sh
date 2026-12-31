@@ -7,7 +7,9 @@ trap 'rm -rf -- "$tmp"' EXIT
 runner=${PRNUX_HOME:-$HOME/.local/share/premierenux}/runner
 fonts="$tmp/drive_c/windows/Fonts"
 mkdir -p "$fonts" "$tmp/other/share/wine/fonts" "$tmp/other/bin"
-update() { python3 -I scripts/ui_fonts.py "$1/bin" "$tmp" "$2"; }
+if ! command -v cc >/dev/null; then echo "ui_fonts: skipped (needs cc)"; exit 0; fi
+cc -std=c11 -Wall -Wextra launch/fonts.c -o "$tmp/helper"
+update() { "$tmp/helper" "$1/bin" "$tmp" "$2"; }
 echo custom > "$fonts/Tahoma.ttf"
 echo unknown > "$tmp/other/share/wine/fonts/tahomabd.ttf"
 update "$tmp/other" 1

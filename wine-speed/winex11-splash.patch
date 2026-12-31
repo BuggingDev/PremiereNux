@@ -1,0 +1,55 @@
+PremiereNux: a window with a caption opens above the program's splash screen on Wine's X11 driver. A dialog without a
+frame is not managed by the window manager, and X keeps such a window above every managed one: a question that Premiere
+asks while it starts was hidden under its splash screen, and the start looked frozen.
+SPDX-License-Identifier: LGPL-2.1-or-later
+Copyright (C) 2026 PremiereNux contributors
+
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -3259,6 +3259,38 @@
+ }
+ 
+ 
++/* A dialog without a frame, such as a program's splash screen, is not managed, and an unmanaged X window stays above
++ * every managed one. When a window with a caption opens above such a dialog, its question would be hidden under it, so
++ * hand the dialogs below it over to the window manager. Menus, tooltips and other popups have classes of their own. */
++static void manage_dialogs_below( HWND hwnd )
++{
++    static const UINT dialog_atom = 32770;
++    DWORD tid = GetCurrentThreadId();
++    struct x11drv_win_data *data;
++    HWND *list;
++    UINT i;
++
++    if (!(list = build_hwnd_list())) return;
++
++    for (i = 0; list[i] != HWND_BOTTOM; i++) if (list[i] == hwnd) break;
++    for (; list[i] != HWND_BOTTOM; i++)
++    {
++        if (list[i] == hwnd || NtUserGetWindowThread( list[i], NULL ) != tid) continue;
++        if (!(NtUserGetWindowLongW( list[i], GWL_STYLE ) & WS_VISIBLE)) continue;
++        if (NtUserGetWindowLongW( list[i], GWL_EXSTYLE ) & WS_EX_TOPMOST) continue;
++        if (NtUserGetClassLongW( list[i], GCW_ATOM ) != dialog_atom) continue;
++        if (!(data = get_win_data( list[i] ))) continue;
++        if (data->whole_window && !data->managed && !data->embedded)
++        {
++            TRACE( "window %p/%lx is below %p\n", data->hwnd, data->whole_window, hwnd );
++            window_set_managed( data, TRUE );
++        }
++        release_win_data( data );
++    }
++
++    free( list );
++}
++
+ /***********************************************************************
+  *		WindowPosChanged   (X11DRV.@)
+  */
+@@ -3271,6 +3303,7 @@
+     BOOL is_managed, was_fullscreen, activate = !(swp_flags & SWP_NOACTIVATE), fullscreen = !!(swp_flags & WINE_SWP_FULLSCREEN);
+ 
+     if ((is_managed = is_window_managed( hwnd, swp_flags, fullscreen ))) make_owner_managed( hwnd );
++    if (is_managed && (swp_flags & SWP_SHOWWINDOW) && (new_style & WS_CAPTION) == WS_CAPTION) manage_dialogs_below( hwnd );
+ 
+     if (!(data = get_win_data( hwnd ))) return;
+     if (is_managed) window_set_managed( data, TRUE );

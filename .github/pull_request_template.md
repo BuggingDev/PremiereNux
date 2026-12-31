@@ -7,7 +7,7 @@
 <!-- With Premiere: its version, the distribution and desktop, the GPU and its driver. Say what was not checked. -->
 
 - [ ] `for t in tests/*.sh; do bash "$t" || echo "FAILED: $t"; done` passes (say what the tests skipped)
-- [ ] New files start with their SPDX line (`LGPL-2.1-or-later` in `winrt-json/`, `x11-drop/`, `frame-buffers/`, `vk-present/` and
+- [ ] New files start with their SPDX line (`LGPL-2.1-or-later` in `winrt-json/`, `x11-drop/`, `frame-buffers/`, `image-maps/`, `menu-fix/`, `vk-present/` and
       `wine-speed/`, `GPL-3.0-or-later` elsewhere)
 - [ ] A new setting has a switch and a line in the README's settings table
 - [ ] Numbers in the documentation say how they were measured

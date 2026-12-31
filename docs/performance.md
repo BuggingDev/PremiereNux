@@ -23,7 +23,6 @@ up to a Premiere startup or playback time.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Check for a running editor, idle prefix | 10.93 | 5.35 | 11.58 | 5.65 | 51.0% |
 | Check prepared 27.0 profile | 67.25 | 0.63 | 72.04 | 0.74 | 99.1% |
-| Prepare two Tahoma files | 30.10 | 2.47 | 35.17 | 3.69 | 91.8% |
 | Return a cached FLAC import | 36.35 | 1.71 | 38.85 | 1.99 | 95.3% |
 | Scan streams and keyframes, 480 MiB local MP4 | 226.10 | 118.34 | 234.22 | 123.53 | 47.7% |
 | Same scan, one generated MP4 | 110.48 | 57.69 | 113.88 | 60.80 | 47.8% |
@@ -38,14 +37,14 @@ The test reads only stream metadata and up to 600 video packets per clip.
 The FLAC row excludes initial conversion and the Wine dialog's polling time.
 
 Run from the repository root with a C compiler, pkg-config, Python 3, FFmpeg
-with libx264, and development headers for GLib, json-c, libavformat,
+with libx264, and development headers for json-c, libavformat,
 libavcodec and libavutil. The test builds into a temporary directory.
-The optional runner supplies the two original Wine 11.17 fonts. The optional
+The optional
 video is opened read-only. Neither command launches Premiere.
 
 ```sh
 python3 -IB tools/benchmark-native.py
-python3 -IB tools/benchmark-native.py --runs 20 --runner "$HOME/.local/share/premierenux/runner" --clip "/path/to/video.mp4"
+python3 -IB tools/benchmark-native.py --runs 20 --clip "/path/to/video.mp4"
 ```
 
 The import helper checks a whole selection before returning cached paths.
@@ -53,7 +52,7 @@ On a miss, Python coordinates conversion. Each preparation thread can reuse
 a separate libavformat process across files. With `--seek`, H.264 stream
 discovery and keyframe scanning share the same open file. Failed probes
 fall back to ffprobe. Set `PRNUX_NATIVE_MEDIA=0` to compare the original path.
-Use `PRNUX_NATIVE_LAUNCH=0` for the original session, font and launch checks.
+Use `PRNUX_NATIVE_LAUNCH=0` for the original session and launch checks.
 
 ## The interface
 
@@ -212,10 +211,17 @@ background, the check took 35 µs of CPU time at the median, down from 391 µs
 
 For an unchanged Premiere 26 or 27 profile, a C helper checks the menu colours,
 audio latency, report settings, preview preferences and extension folders.
-It returns the Import filter without writing to the prefix. A changed setting,
-a third-party CEP or UXP panel, or an unknown profile sends preparation through
-the Python routines. These still share one interpreter. A second C helper
+It returns the Import filter without writing to the prefix. A changed setting
+or an unknown profile sends preparation through the Python routines. These still
+share one interpreter. A second C helper
 queries the sound server and its outputs over one PulseAudio connection.
+
+Third-party CEP and UXP panels, NuxLink among them, are read by Python once. When
+that check has nothing to change, its log lines go to `cache/extensions.state` with
+a number made from the names, sizes, times and inodes of the panels' files. The next
+start repeats the lines without Python while the number, `PlayerDebugMode` and CEP's
+log of refused panels stay as they were. A panel with a linked folder inside it, or a
+UXP list that names a folder outside `UXP\Plugins`, is read by Python at each start.
 
 The installer and `./update.sh` build the two helpers independently with
 `pkg-config` and the development files for `json-c` and `libpulse`
@@ -235,6 +241,40 @@ The first row times the preparation helper alone at a fixed MME latency.
 The second includes that work, detection of the Wine audio patches and a
 live PipeWire server with two outputs. Wine was a stand-in, with background
 helpers disabled. These timings exclude Premiere startup and playback.
+
+With the NuxLink panel installed, before and after the panels' check is kept (medians
+of 20 warm runs, two series, a copy of a Premiere 27.0.1 profile, a stand-in for Wine):
+
+| Operation | `5c5f0b3` | Kept check |
+| --- | ---: | ---: |
+| Prepare settings, panels and Import filter | 66.3 ms | 2.4 ms |
+| Peak memory of that step | 31.5 MB | 4.8 MB |
+| Launcher up to the end of the stand-in | 106 to 108 ms | 39 to 41 ms |
+
+The launcher then stopped doing things one after the other. The systemd scope, the sound
+server's answer and the settings check run side by side, a shell waits in the scope for the
+command, and the launcher no longer starts itself again for the timer slack. Time from the
+launcher's start until Wine starts, medians of 25 warm runs with the same setup:
+
+| Desktop | `5c5f0b3` | Side by side |
+| --- | ---: | ---: |
+| Idle | 100.5 ms | 15.8 to 16.2 ms |
+| Five busy programs on 12 threads | 163 to 167 ms | 23 to 26 ms |
+
+The helpers that Python ran before are C programs now. The worker for
+[conversion on drop](../media-view/README.md#automatic-conversion-on-drop) is the one that
+stays in memory. Python runs only while a file is converted.
+
+| Worker for dropped files (200 requests, a stand-in window) | Python | C |
+| --- | ---: | ---: |
+| Ready after | 83.9 ms | 1.8 ms |
+| Memory (PSS) while it waits | 20.5 MB | 0.3 MB |
+| Answer to a drop that needs a copy, median | 0.33 ms | 0.05 ms |
+
+Setting the OpenCL renderer in a generated project of 31 MB (AMD GPUs, one run) took 200 ms
+in place of 416, and 40 ms in place of 157 when the project has it already.
+
+This shortens the time before Wine starts. It changes nothing in Premiere itself.
 
 #### Previous Python optimizations
 
@@ -416,6 +456,11 @@ the last second, with the same check.
 GDI+ listed the fonts too, whenever Premiere made a font family by name or asked for its styles. `wine-speed/gdiplus.dll`
 (`gdiplus-fonts.patch`) keeps the answers for installed families for a second.
 
+When one font could not be read while GDI+ made its list, Wine dropped the whole list but kept its length, and the next
+search for a family read address 0. One of our starts of Premiere ended this way. `gdiplus-fontlist.patch` leaves only
+that font out. `wine-speed/check/fontlist.sh` makes one of the first three fonts unreadable: the earlier build stops
+or finds no list, the new one keeps all families. Why the font could not be read in that start is not known.
+
 | | Runner's own | Patched |
 | --- | ---: | ---: |
 | `MapFont` and `ReleaseFont` | 127.7 µs | 1.5 µs |
@@ -426,6 +471,22 @@ GDI+ listed the fonts too, whenever Premiere made a font family by name or asked
 720 mappings (four fonts, sizes, weights and ten code page sets, three times) gave the same face and metrics.
 Family and style answers for ten names, known, substituted and missing ones, were the same as well. With the `mlang.dll`
 patch alone, font listing still took about 4%.
+
+### The length of a text
+
+`strlen` and `wcslen` of Wine's C library look at one character after the other. `wine-speed/ucrtbase.dll`
+(`ucrtbase-strlen.patch`) looks at eight bytes at a time. For 255 characters, the fastest of 21 rounds in a test program:
+
+| | Runner's own | Patched |
+| --- | ---: | ---: |
+| `strlen` | 50.9 ns | 11.6 ns |
+| `wcslen` | 49.7 ns | 22.1 ns |
+
+Of the other functions that we timed, copying, memory allocation and printing take the same time within 7%, and sorting
+11% less. This build takes 5 to 8 ns longer for comparing 255 characters and for reading a number, and up to 2 ns longer
+for `sin`, `exp` and `powf`. None of this was measured as a gain or a loss in Premiere: an
+export of 654 frames took the same number of instructions with both libraries (111.6 and 113.0 billion against 111.8
+and 112.8, in runs with little other load).
 
 ## Frames on time
 
@@ -657,15 +718,40 @@ test scope capped at 12 GB the OOM killer ended `Particle Illusion.exe` at 6 GB,
 that does not take the property for a scope gets the scope without it.
 `PRNUX_PRIORITY=0` leaves the scope out; where `systemd-run --user` does not work, Premiere starts as before.
 
+## Memory for Premiere's programs
+
+Windows maps a program from the disk and reads a page when it is needed. Linux maps only from file offsets that are a
+multiple of 4096, and Adobe lays out most of its files in steps of 512. Wine then allocates memory for the section and
+reads all of it. With Premiere 27.0.1 this was 1.4 GB at each start, 770 MB of it for `Adobe Premiere Pro.exe`.
+
+`image-maps/premierenux_images.so` maps page-aligned copies from `cache/images` instead. The launcher makes them after
+the first normal end of Premiere (168 sections, 1.6 GB on the disk), so the second start is the first that gains. The
+name of a copy holds the size, times and inode of the program: after an update of Premiere the old one is not used, and
+goes at the next end. The mapping is private, and Adobe's files are not changed.
+
+Premiere 27.0.1 at its Home screen, 12 s after the start, on NVMe; "cold" is with the programs out of the page cache.
+Two starts without and two or three with the copies:
+
+| | Without | With the copies |
+| --- | ---: | ---: |
+| Memory of all processes (PSS) | 4591 to 4611 MB | 3387 to 3446 MB |
+| Read from the disk, cold | 1487 MB | 487 to 566 MB |
+| First window, cold | 2.9 s | 2.0 to 2.3 s |
+| Main window, cold | 5.8 s | 4.7 to 5.1 s |
+
+The cold values without the copies are from one start. Most of what is left is Premiere's own data, such as the
+export presets and the CUDA programs. Limiting glibc to two arenas saved about 80 MB more in one start, but about 180
+threads would share two locks, so the launcher does not set it. `PRNUX_IMAGE_CACHE=0` turns the copies off.
+
 ## Thread hints
 
-The [C helper](../latency/latency.c) sets timer slack before the launcher starts Wine.
+The [C helper](../latency/latency.c) starts Wine with the timer slack.
 For a normal launch, one process watches the editor’s threads and holds the CPU
 wake-up request. It uses a Linux process descriptor when available to release
-the request as soon as the editor exits. If the native build is missing or
-`PRNUX_NATIVE_LATENCY=0` is set, the launcher uses the Python helpers.
+the request as soon as the editor exits. Without it Premiere starts with the
+kernel's defaults.
 
-A local test used a stand-in process with 200 sleeping threads, five named
+A local test compared it with the Python script that did this before. It used a stand-in process with 200 sleeping threads, five named
 workers and NVDEC discovery enabled. The table shows medians of three runs
 per watcher. CPU time and resident memory were sampled 3.1 seconds after
 starting each watcher, with CPU wake-up requests disabled.
@@ -707,7 +793,7 @@ Two delays come before any scheduler decision when a thread that slept wakes up 
 buffer:
 
 - **Timer slack.** Linux lets the timer of an ordinary thread fire up to 50 us late, to group wake-ups. The launcher
-  sets 1 ns for itself (`prctl(PR_SET_TIMERSLACK)`) and runs again, so the wineserver, Premiere and every process they
+  starts Wine with 1 ns (`prctl(PR_SET_TIMERSLACK)`), so the wineserver, Premiere and every process they
   start inherit it. `PRNUX_TIMER_SLACK_NS` sets another value, 0 leaves the kernel's.
 - **Deep idle states.** A core that idles in C6 to C10 takes 220 to 680 us to wake up (Intel Core i5-12400F, as
   `intel_idle` reports it). While Premiere runs, the latency helper keeps a request on `/dev/cpu_dma_latency`

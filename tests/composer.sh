@@ -112,6 +112,44 @@ assert not c.manager_mounts(px)
 assert agent.read_bytes() == b"original"
 print("Composer install, update, removal and rejection checks passed")
 PY
+# The session ends with Premiere's status, stops its helper and leaves no interpreter or inherited lock behind.
+if bwrap --dev-bind / / true 2>/dev/null; then
+    mkdir -p "$tmp/fake"
+    printf '%s\n' '#!/bin/sh' 'echo "helper $1"' "echo \$\$ > '$tmp/helper'" 'exec sleep 60' > "$tmp/fake/node"
+    chmod +x "$tmp/fake/node"
+    cat > "$tmp/run.py" <<'PY'
+import os
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path("composer").resolve()))
+import composer as c
+c.premiere_mounts = lambda px, stream: (stream.write(b"client"), stream.seek(0),
+                                        ["--ro-bind-data", str(stream.fileno()), sys.argv[1]])[2]
+sys.exit(c.launch("premiere", sys.argv[2:]))
+PY
+    prefix="$tmp/prefix"
+    aex="$prefix/drive_c/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore/MisterHorse/PremiereComposer"
+    mkdir -p "$aex" "$tmp/composer-logs"
+    touch "$aex/MHPC_AeRenderHelper.aex" "$tmp/client"
+    cat > "$tmp/editor" <<'SH'
+#!/bin/bash
+[ "$(cat "$1")" = client ] || exit 2
+[ ! -e /proc/self/fd/9 ] && [ ! -e /proc/self/fd/12 ] || exit 3
+[ "$(cat "/proc/$PPID/comm")" = sh ] || exit 4
+for i in {1..50}; do [ -s "$2" ] && exit 7; sleep .1; done
+exit 5
+SH
+    rc=0
+    PATH="$tmp/fake:$PATH" WINEPREFIX="$prefix" PP_DIR="$prefix/drive_c/Program Files/Adobe/Adobe Premiere Pro 2027" \
+        USER=tester PRNUX_LOG_DIR="$tmp/composer-logs" python3 -IB "$tmp/run.py" "$tmp/client" \
+        bash "$tmp/editor" "$tmp/client" "$tmp/helper" 12>"$tmp/lock" || rc=$?
+    [ "$rc" = 7 ] || { echo "composer session: status $rc in place of 7"; exit 1; }
+    if kill -0 "$(cat "$tmp/helper")" 2>/dev/null; then echo "composer session: the helper still runs"; exit 1; fi
+    grep -q '^helper .*socket.cjs' "$tmp/composer-logs/composer.log"
+    echo "Composer session checks passed"
+else
+    echo "Composer session test skipped (no working bwrap)"
+fi
 if command -v node >/dev/null; then
     node --check composer/socket.js
     node --check composer/socket.cjs

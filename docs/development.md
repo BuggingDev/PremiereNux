@@ -11,15 +11,17 @@ The installer uses a shipped file when its SHA-256 is the one that `install.sh` 
 | JSON shim, `winrt-json/premierenux_json.dll` | `winrt-json/build.sh`; `winrt-json/test_json.c` is its self-test (`wine test_json.exe`) | the MinGW-w64 cross compiler |
 | Drop library, `x11-drop/premierenux_drop.so` | `x11-drop/build.sh` | a C compiler |
 | Frame library, `frame-buffers/premierenux_frames.so` | `frame-buffers/build.sh` | a C compiler |
+| Image library, `image-maps/premierenux_images.so`, and `premierenux-images`, which makes its copies | `image-maps/build.sh [FOLDER]` | a C compiler |
+| Menu library, `menu-fix/premierenux_menus.so` | `menu-fix/build.sh` | a C compiler |
 | OpenCL platform shim, `opencl/premierenux_opencl.so` | `opencl/build.sh` | a C compiler |
 | Present layer, `vk-present/premierenux_present.so` | `vk-present/build.sh [OUTPUT.so [MANIFEST_DIR]]`, which also writes the Vulkan loader's manifest | a C compiler |
-| `wine-speed/`: `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so`, `winex11.so`, `dxgi.dll`, `dcomp.dll`, `mlang.dll` | `wine-speed/build.sh` (downloads Wine's source); the same compiler gives the same bytes, and the script prints the hashes for `install.sh` | flex, bison, the development files of libpulse, wayland (with `wayland-scanner`), libxkbcommon, EGL, X11 (libX11, libXext, libXrender, libXcomposite, libXrandr, libXi, libXinerama, libXcursor, libXfixes, libXxf86vm), OpenGL and Vulkan, and the MinGW-w64 cross compiler or clang with lld |
+| `wine-speed/`: `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so`, `winex11.so`, `dxgi.dll`, `dcomp.dll`, `mlang.dll`, `ucrtbase.dll` | `wine-speed/build.sh` (downloads Wine's source); the same compiler gives the same bytes, and the script prints the hashes for `install.sh` | flex, bison, the development files of libpulse, wayland (with `wayland-scanner`), libxkbcommon, EGL, X11 (libX11, libXext, libXrender, libXcomposite, libXrandr, libXi, libXinerama, libXcursor, libXfixes, libXxf86vm), OpenGL and Vulkan, and the MinGW-w64 cross compiler or clang with lld |
 
 The present layer works only with `PREMIERENUX_PRESENT=1` in the environment (the launcher sets it).
 `PREMIERENUX_PRESENT_DEBUG=1` prints each wait, and `PREMIERENUX_PRESENT_WAIT=all` or `off` makes it wait for every
 present, or for none.
 
-**Checking the shipped files.** `tools/verify-binaries.sh` compares the nine shipped files with the pins of
+**Checking the shipped files.** `tools/verify-binaries.sh` compares the eleven shipped files with the pins of
 `install.sh`, makes sure that git holds no other binary file than them and the screenshots, and builds the files again
 to compare them byte for byte (`--no-build` leaves the build out; `WORK=DIR` keeps the Wine source for the next run).
 The same bytes need the same compilers: the versions that gave the shipped `wine-speed/` files, and what the script
@@ -62,10 +64,12 @@ for t in tests/*.sh; do bash "$t" || echo "FAILED: $t"; done
 | `media_mounts.sh`, `media_view.sh`, `media_drop.sh` | the media folders of a sandbox, the media view and that it lists every type that Premiere or `prepare_media.py` takes (needs FUSE 3), conversion on drop |
 | `mask_cache.sh` | the Object Mask cache |
 | `x11_drop.sh` | the drop library, against stand-ins for Wine's `win32u.so` and `libX11.so.6`, also the mending of file lists with LF line ends |
+| `menu_fix.sh` | the menu library, against stand-ins for Wine's `win32u.so` and `ntdll.so`: which system call it replaces, that an open submenu is destroyed without the lock held, and tables it leaves alone |
 | `screen_read.sh` | the drop library's reads of the screen, on a virtual X server (needs Xvfb and the headers of libX11): a copy of the root window gets the windows on it, the upper one where two overlap, and a window in a frame of 32 bits |
 | `frame_buffers.sh` | the frame library, against stand-ins for `libcuda.so.1`, `nvcuda.dll`, `libEGL` and `win32u.so`: which buffers come back and when, and which uploads take a buffer object |
 | `vk_present.sh` | Vulkan layer build and loading, shared deadlines, independent waits and recovery using real X DAMAGE notifications on Xvfb |
 | `premiere_panels.sh` | popup pixel checks, window ownership and stacking on Xvfb |
+| `project_renderer.sh` | the OpenCL renderer in made-up projects: plain and gzip files, damaged ones, the backup |
 | `wine_speed.sh [wine-11.17.tar.xz]` | `wine-speed/`: the pinned hashes, the installer's step, the patched gdiplus functions next to the original ones, that every patch applies (the two of the file dialog too), the file lists of the Wayland driver's drops (`check/uricheck.c`), and `scripts/window_text.py` on a copy of the runner's `user32.dll` |
 
 `wine-speed/check/` has programs that run under Wine: `gdipdiff.sh` compares every result of the patched `gdiplus.dll`

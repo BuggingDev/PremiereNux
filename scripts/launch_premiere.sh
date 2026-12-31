@@ -10,7 +10,7 @@
 # off). Wine loads premierenux_drop.so, which lets a dialog that Premiere opens for dropped files take clicks and keys,
 # and the eyedroppers take colors from the screen on Xwayland (PRNUX_DROP_FIX=0 leaves it out, PRNUX_SCREEN_READ=0 only
 # the latter). Premiere runs in a systemd scope of its own that comes first for CPU and disk time and keeps it in memory
-# (PRNUX_PRIORITY=0 leaves it out), and the native helper (fallback premiere_latency.py) gives its interface, playback, display and audio threads a
+# (PRNUX_PRIORITY=0 leaves it out), and a helper gives its interface, playback, display and audio threads a
 # short time slice (PRNUX_THREAD_HINTS=0 leaves that out). PRNUX_AUDIO_LATENCY=MS asks the sound server for a buffer of
 # MS milliseconds (as PULSE_LATENCY_MSEC does). Under a tr_TR locale Premiere runs with en_US.UTF-8 (PRNUX_LOCALE_FIX=0
 # keeps tr_TR). Wine draws through its X11 driver, on Xwayland under a Wayland desktop; PRNUX_DISPLAY=wayland takes
@@ -52,26 +52,18 @@ launch_error() {
     notify_user "$1"
     exit "${2:-1}"
 }
-# One local C helper handles timer slack, CPU wake-up and thread scheduling.
-# Older installations keep the Python paths until a native build is available.
+# One local C helper handles timer slack, CPU wake-up and thread scheduling. Without a C compiler at installation it
+# is not there, and Premiere keeps the kernel's defaults.
 latency_helper="$PRNUX_HOME/lib/premierenux-latency"
-if [ "${PRNUX_NATIVE_LATENCY:-1}" != 1 ] || [ ! -x "$latency_helper" ]; then latency_helper=; fi
-# Timer slack: Linux lets a timer of an ordinary thread fire up to 50 us late, to group wake-ups. The launcher sets 1 ns
-# for itself (prctl PR_SET_TIMERSLACK) and runs again, and the wineserver, Premiere and every process they start inherit
+[ -x "$latency_helper" ] || latency_helper=
+# Timer slack: Linux lets a timer of an ordinary thread fire up to 50 us late, to group wake-ups. Wine starts behind a
+# helper that sets 1 ns (prctl PR_SET_TIMERSLACK), and the wineserver, Premiere and every process they start inherit
 # it: a thread that sleeps 2 ms woke 54 us late at the median, 1 ns slack 4 us (docs/performance.md).
 # PRNUX_TIMER_SLACK_NS=0 leaves the kernel's default.
+SLACK=()
 case "${PRNUX_TIMER_SLACK_NS:-1}" in
     0 | '' | *[!0-9]*) ;;
-    *)
-        if [ -z "${PRNUX_TIMER_SLACK_SET:-}" ] && [ -n "$latency_helper" ]; then
-            export PRNUX_TIMER_SLACK_SET="${PRNUX_TIMER_SLACK_NS:-1}"
-            exec "$latency_helper" timer "$PRNUX_TIMER_SLACK_SET" "$BASH" "${BASH_SOURCE[0]}" "$@"
-        elif [ -z "${PRNUX_TIMER_SLACK_SET:-}" ] && command -v python3 > /dev/null 2>&1; then
-            export PRNUX_TIMER_SLACK_SET="${PRNUX_TIMER_SLACK_NS:-1}"
-            exec python3 -I -c 'import ctypes, os, sys
-ctypes.CDLL(None, use_errno=True).prctl(29, int(os.environ["PRNUX_TIMER_SLACK_SET"]), 0, 0, 0)
-os.execv(sys.argv[1], sys.argv[1:])' "$BASH" "${BASH_SOURCE[0]}" "$@"
-        fi ;;
+    *) [ -z "$latency_helper" ] || SLACK=("$latency_helper" timer "${PRNUX_TIMER_SLACK_NS:-1}") ;;
 esac
 # Hold a shared lock across launch and playback so a plug-in installer cannot
 # exchange the prefix underneath a live Wine session.
@@ -83,7 +75,9 @@ if command -v flock >/dev/null && [ -d "$WINEPREFIX" ]; then
         launch_error "This prefix is busy. Wait for the installation or update to finish."
     fi
 fi
-if [[ ${PRNUX_COMPOSER:-1} == 1 && -z ${PRNUX_COMPOSER_ACTIVE:-} && -f $PRNUX_HOME/composer/composer.py ]]; then
+# composer.py starts only when Animation Composer is in the prefix; it looks for the same file.
+composer_plugin="$WINEPREFIX/drive_c/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore/MisterHorse/PremiereComposer/MHPC_AeRenderHelper.aex"
+if [[ ${PRNUX_COMPOSER:-1} == 1 && -z ${PRNUX_COMPOSER_ACTIVE:-} && -f $PRNUX_HOME/composer/composer.py && -f $composer_plugin ]]; then
     exec python3 -I "$PRNUX_HOME/composer/composer.py" premiere "$BASH" "$HERE/launch_premiere.sh" "$@"
 fi
 SECS=0
@@ -151,6 +145,64 @@ if [ -n "${plugin_lock:-}" ]; then
         fi
     fi
 fi
+# Priority. KDE and GNOME run every application in a systemd scope of its own, and the kernel shares CPU time (disk time
+# too, with the BFQ scheduler) out among the scopes by weight (100 each), whatever the nice values inside them. Next to
+# a compiler that kept ten threads busy, Premiere then dropped 798 of 1222 frames while it read a clip from a hard disk;
+# with CPUWeight 1000 it dropped none, and none in this scope. MemorySwapMax keeps all but 2 GiB of Premiere in RAM: its idle memory would otherwise go to swap first,
+# which costs time when Premiere touches it again, and makes it the application with the most swap, the one that
+# systemd-oomd stops when memory and swap run out. systemd 254 and later would expand "${...}" in the command; older ones
+# know neither that switch nor ManagedOOMPreference, so they get the three weights and limits alone. When the kernel's
+# OOM killer ends one process of a scope, systemd stops the whole scope (DefaultOOMPolicy=stop): BCC Particle Illusion's
+# window, a program of its own, grew to 15 GB and took Premiere down with it. OOMPolicy=continue keeps the rest running.
+#
+# systemd takes 10 ms or more to make a scope, so a shell in it starts here and waits for its script while the launcher
+# prepares the rest. It gets the whole script in one group: without the end of it, when the launcher stops with an
+# error, the shell runs nothing and the scope goes away.
+scope_pid=
+scope_try=-1
+scope_start() {
+    local weights="-p CPUWeight=1000 -p IOWeight=1000 -p MemorySwapMax=2G" protection= kb=0 props
+    if [ -f "$WINEPREFIX/drive_c/windows/system32/prnux-video.dll" ] && [ "${PRNUX_NVDEC:-1}" = 1 ]; then
+        export PRNUX_NVDEC=1
+        # Decoding, conversion, display and sound all share this scope. Bias
+        # it towards short playback deadlines when other scopes saturate the
+        # machine. MemoryLow is soft reclaim protection, not a reservation.
+        weights="-p CPUWeight=10000 -p IOWeight=4000 -p MemorySwapMax=2G"
+        [ ! -r /proc/meminfo ] || read -r _ kb _ < /proc/meminfo
+        [ "$kb" -lt $((30 * 1024 * 1024)) ] || protection="-p MemoryLow=10G"
+    fi
+    props=("--expand-environment=no $weights $protection -p ManagedOOMPreference=avoid -p OOMPolicy=continue"
+           "--expand-environment=no $weights -p ManagedOOMPreference=avoid" "$weights")
+    [ "$1" -lt "${#props[@]}" ] || return 1
+    scope_try=$1
+    read -r -a scope_opts <<< "${props[$1]}"
+    coproc PREMIERE {
+        exec "${SLACK[@]}" systemd-run --user --scope --quiet --collect --unit="premierenux-$$" \
+            --description="Adobe Premiere Pro (PremiereNux)" "${scope_opts[@]}" -- \
+            env -i "$BASH" --noprofile --norc -c 'echo ready; . /dev/stdin'
+    } 2> /dev/null
+    scope_pid=$!
+}
+# True when the shell in the scope waits. Gives up on every version when systemd does not answer within 2 s.
+scope_ready() {
+    local line= status=0
+    # bash takes PREMIERE away when the process has ended
+    [ -z "${PREMIERE[0]:-}" ] || read -r -t 2 line <&"${PREMIERE[0]}" || status=$?
+    [ "$line" != ready ] || return 0
+    if [ "$status" -gt 128 ]; then
+        scope_try=-1
+        kill "$scope_pid" 2> /dev/null
+    fi
+    wait "$scope_pid" 2> /dev/null
+    return 1
+}
+if [ "${PRNUX_PRIORITY:-1}" = 1 ] && command -v systemd-run > /dev/null 2>&1; then scope_start 0; fi
+# The sound server is asked meanwhile too; the answer is read further down.
+audio_fd=
+if [ "${PRNUX_AUDIO_CHECK:-1}" = 1 ]; then
+    exec {audio_fd}< <(prnux_audio_setup
+                       printf '%s\n' "$PRNUX_AUDIO" "${PULSE_SERVER-}" "$PRNUX_AUDIO_INFO")
+fi
 loader_dir=
 cleanup_session() {
     if [ -n "$loader_dir" ]; then
@@ -178,18 +230,40 @@ if [ "$shared" = 0 ] && "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1; then
         launch_error "The wineserver of $WINEPREFIX did not stop within 8 s."
     }
 fi
+# Plug-ins and extensions linked from --ext-location folders. One that cannot be linked (a real folder of that name in
+# the prefix, a missing source) is reported, and Premiere starts with the others.
+EXT_LOG="$LOGD/extensions.log"
+if [ "${#EXT_LOCATIONS[@]}" -gt 0 ]; then
+    if ! command -v python3 > /dev/null 2>&1; then echo "--ext-location needs python3" >&2; exit 1; fi
+    if python3 "$HERE/premiere_ext.py" --register "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}" \
+            "${EXT_LOCATIONS[@]}" > "$EXT_LOG" 2>&1; then
+        cat "$EXT_LOG"
+    else
+        cat "$EXT_LOG" >&2
+        echo "--ext-location: not everything was linked (above); Premiere starts anyway" >&2
+    fi
+fi
+# The usual start changes nothing in the prefix, and a C helper checks that meanwhile. It only reads; its answer is
+# taken further down, where launch_prepare.py does what is left to do.
+user_dir="$WINEPREFIX/drive_c/users/${USER:-$(id -un)}"
+prepare="$PRNUX_HOME/lib/premierenux-prepare"
+prepare_fd=
+prepare_status=1
+# A scripts-only update may have changed the compiled defaults.
+for source in dark_menu premiere_settings prepare_media premiere_extensions launch_prepare; do
+    if [ "$HERE/$source.py" -nt "$prepare" ]; then prepare=; break; fi
+done
+if [ "${PRNUX_NATIVE_LAUNCH:-1}" = 1 ] && [ -x "$prepare" ]; then
+    exec {prepare_fd}< <("$prepare" "$user_dir" auto 2>> "$LOGD/prepare.log"; echo "status $?")
+fi
 # Wine scans the prefix fonts on first start. Premiere uses Tahoma for small
 # panel labels as well as menus. The runner disables smoothing at those sizes.
 export PRNUX_UI_TEXT="${PRNUX_UI_TEXT:-1}"
 fonts="$WINEPREFIX/drive_c/windows/Fonts"
 if [[ $PRNUX_UI_TEXT != 1 || ! -f "$fonts/tahoma.ttf" || ! -f "$fonts/tahomabd.ttf" ]]; then
     font_helper="$PRNUX_HOME/lib/premierenux-fonts"
-    if [ "${PRNUX_NATIVE_LAUNCH:-1}" = 1 ] && [ -x "$font_helper" ] &&
-            [ ! "$HERE/ui_fonts.py" -nt "$font_helper" ] &&
-            "$font_helper" "$WINE_BIN_DIR" "$WINEPREFIX" "$PRNUX_UI_TEXT"; then
-        :
-    elif command -v python3 >/dev/null && [ -f "$HERE/ui_fonts.py" ]; then
-        python3 -I "$HERE/ui_fonts.py" "$WINE_BIN_DIR" "$WINEPREFIX" "$PRNUX_UI_TEXT" ||
+    if [ -x "$font_helper" ]; then
+        "$font_helper" "$WINE_BIN_DIR" "$WINEPREFIX" "$PRNUX_UI_TEXT" ||
             echo "Could not update Wine font smoothing" >&2
     fi
 fi
@@ -228,19 +302,6 @@ else
     echo "display: X11 (${DISPLAY:-none}), Wine's X11 driver${WAYLAND_SESSION:+ on Xwayland}"
 fi > "$LOGD/display.log"
 
-# Plug-ins and extensions linked from --ext-location folders. One that cannot be linked (a real folder of that name in
-# the prefix, a missing source) is reported, and Premiere starts with the others.
-EXT_LOG="$LOGD/extensions.log"
-if [ "${#EXT_LOCATIONS[@]}" -gt 0 ]; then
-    if ! command -v python3 > /dev/null 2>&1; then echo "--ext-location needs python3" >&2; exit 1; fi
-    if python3 "$HERE/premiere_ext.py" --register "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}" \
-            "${EXT_LOCATIONS[@]}" > "$EXT_LOG" 2>&1; then
-        cat "$EXT_LOG"
-    else
-        cat "$EXT_LOG" >&2
-        echo "--ext-location: not everything was linked (above); Premiere starts anyway" >&2
-    fi
-fi
 # Extension panels (CEP) and UXP plug-ins (premiere_extensions.py says what CEP and UXP load). CEP opens an extension
 # without a signature, or one whose files differ from its signature, only with PlayerDebugMode: the check turns it on
 # (regedit) when such an extension is there, or CEP refused one at the last start, and it is off. A UXP plug-in that the
@@ -258,20 +319,25 @@ fi
 # winepulse.so of wine-speed/, which give buffers back as soon as they have played, and 30 ms with others.
 prepared_types=
 if command -v python3 > /dev/null 2>&1; then
-    user_dir="$WINEPREFIX/drive_c/users/${USER:-$(id -un)}"
-    prepare="$PRNUX_HOME/lib/premierenux-prepare"
-    # A scripts-only update may have changed the compiled defaults.
-    for source in dark_menu premiere_settings prepare_media premiere_extensions launch_prepare; do
-        if [ "$HERE/$source.py" -nt "$prepare" ]; then prepare=; break; fi
-    done
-    # Only the unchanged case returns success. All writes, including CEP
-    # and UXP updates, remain in the regular preparation routines.
-    if [ "${PRNUX_NATIVE_LAUNCH:-1}" = 1 ] && [ -x "$prepare" ] &&
-            prepared_types=$("$prepare" "$user_dir" auto 2>> "$LOGD/prepare.log"); then
+    # Only the unchanged case has status 0. All writes, including CEP
+    # and UXP updates, remain in the regular preparation routines. A miss
+    # prints what the extensions looked like, for the next start.
+    if [ -n "$prepare_fd" ]; then
+        IFS= read -r -d '' prepared_types <&"$prepare_fd"
+        exec {prepare_fd}<&-
+        prepare_status=${prepared_types##*status }
+        prepared_types=${prepared_types%status *}
+        prepared_types=${prepared_types%$'\n'}
+    fi
+    if [ "$prepare_status" -eq 0 ]; then
         echo 'native: settings already prepared' >> "$LOGD/prepare.log"
-        if [ "${PRNUX_EXT_CHECK:-1}" = 1 ]; then
-            echo "extensions: none apart from Premiere's own" >> "$EXT_LOG"
-        fi
+        # Behind the Import filter are the lines of the last extension check, when nothing changed since.
+        extension_lines="extensions: none apart from Premiere's own"
+        case "$prepared_types" in *$'\n'*)
+            extension_lines=${prepared_types#*$'\n'}
+            prepared_types=${prepared_types%%$'\n'*} ;;
+        esac
+        if [ "${PRNUX_EXT_CHECK:-1}" = 1 ]; then printf '%s\n' "$extension_lines" >> "$EXT_LOG"; fi
         if [ "${PRNUX_DARK_MENU:-1}" = 1 ]; then : > "$LOGD/menu.log"; fi
         : > "$LOGD/settings.log"
     else
@@ -280,22 +346,31 @@ if command -v python3 > /dev/null 2>&1; then
            LC_ALL=C grep -qa 'steady clock offset' "$WINE_BIN_DIR/../lib/wine/x86_64-unix/winepulse.so" 2> /dev/null; then
             MME_MS=20
         fi
-        prepared_types=$(python3 -IB "$HERE/launch_prepare.py" "$LOGD" "$user_dir" "$MME_MS" \
+        prepared_types=$(python3 -IB "$HERE/launch_prepare.py" "$LOGD" "$user_dir" "$MME_MS" "$prepared_types" \
             2>> "$LOGD/prepare.log") || prepared_types=
     fi
     if [ -s "$LOGD/cep.reg" ]; then
-        wine regedit /s "$LOGD/cep.reg" >> "$EXT_LOG" 2>&1 || echo "CEP: regedit failed" >> "$EXT_LOG"
+        "${SLACK[@]}" wine regedit /s "$LOGD/cep.reg" >> "$EXT_LOG" 2>&1 || echo "CEP: regedit failed" >> "$EXT_LOG"
         rm -f "$LOGD/cep.reg"
     fi
+    if [ -s "$LOGD/crash.reg" ]; then
+        "${SLACK[@]}" wine regedit /s "$LOGD/crash.reg" >> "$LOGD/menu.log" 2>&1 &&
+            echo "crash dialog: PRNUX_CRASH_DIALOG=${PRNUX_CRASH_DIALOG:-0} set" >> "$LOGD/menu.log"
+        rm -f "$LOGD/crash.reg"
+    fi
     if [ -s "$LOGD/menu.reg" ]; then
-        wine regedit /s "$LOGD/menu.reg" >> "$LOGD/menu.log" 2>&1 && echo "menu: dark menu and window colors, flat menus set" >> "$LOGD/menu.log"
+        "${SLACK[@]}" wine regedit /s "$LOGD/menu.reg" >> "$LOGD/menu.log" 2>&1 && echo "menu: dark menu and window colors, flat menus set" >> "$LOGD/menu.log"
         rm -f "$LOGD/menu.reg"
     fi
 fi
 
 # Sound: pick a server that answers before Wine opens its audio. Without one Premiere stops at a modal box.
-if [ "${PRNUX_AUDIO_CHECK:-1}" = 1 ]; then
-    prnux_audio_setup
+if [ -n "$audio_fd" ]; then
+    { read -r PRNUX_AUDIO; read -r audio_server; read -r PRNUX_AUDIO_INFO; } <&"$audio_fd"
+    exec {audio_fd}<&-
+    if [ "$PRNUX_AUDIO" = ok ]; then
+        if [ -n "$audio_server" ]; then export PULSE_SERVER="$audio_server"; else unset PULSE_SERVER; fi
+    fi
     case "$PRNUX_AUDIO" in
         ok)
             echo "audio: $PRNUX_AUDIO_INFO" > "$LOGD/audio.log"
@@ -355,10 +430,36 @@ if [ "$PRNUX_CUDA_CACHE$PRNUX_GL_UPLOAD" != 00 ] && [ -f "$FRAMES_LIB" ] && [ -f
         *) PRELOAD="$FRAMES_LIB${PRELOAD:+:$PRELOAD}" ;;
     esac
 fi
+# Wine can map a program only when its sections start at whole pages in the file. Adobe's do not, so it copies them:
+# 1.4 GB of memory for Premiere 27.0.1, read from the disk at each start. premierenux_images.so (image-maps/ in the
+# repository) maps page-aligned copies from cache/images instead, which premierenux-images makes after Premiere's end
+# (docs/performance.md, "Memory for Premiere's programs"). PRNUX_IMAGE_CACHE=0 leaves it out.
+image_dir="$PRNUX_HOME/cache/images"
+IMAGES_LIB="$loader_home/lib/premierenux_images.so"
+unset PRNUX_IMAGE_DIR
+if [ "${PRNUX_IMAGE_CACHE:-1}" = 1 ] && [ -f "$IMAGES_LIB" ] && [ -x "$PRNUX_HOME/lib/premierenux-images" ] &&
+        { [ -d "$image_dir" ] || mkdir -p -m 700 -- "$image_dir"; }; then
+    case "$IMAGES_LIB" in
+        *[[:space:]:]*) echo "premierenux_images.so is left out: LD_PRELOAD cannot hold the path $IMAGES_LIB" >&2 ;;
+        *)
+            PRELOAD="$IMAGES_LIB${PRELOAD:+:$PRELOAD}"
+            export PRNUX_IMAGE_DIR="$image_dir" ;;
+    esac
+fi
+# Wine ends a program that deletes a menu item whose submenu is open, and Premiere does that when it builds a menu again.
+# premierenux_menus.so (menu-fix/ in the repository) does the same change without Wine's lock held. PRNUX_MENU_FIX=0
+# leaves it out.
+MENUS_LIB="$loader_home/lib/premierenux_menus.so"
+if [ "${PRNUX_MENU_FIX:-1}" = 1 ] && [ -f "$MENUS_LIB" ]; then
+    case "$MENUS_LIB" in
+        *[[:space:]:]*) echo "premierenux_menus.so is left out: LD_PRELOAD cannot hold the path $MENUS_LIB" >&2 ;;
+        *) PRELOAD="$MENUS_LIB${PRELOAD:+:$PRELOAD}" ;;
+    esac
+fi
 # On AMD GPUs Premiere's OpenCL renderer can run on the GPU through Mesa's Rusticl. GPUSniffer.exe rejects Rusticl
 # because its platform vendor is "Mesa/X.org"; premierenux_opencl.so (opencl/ in the repository) reports the platform
 # as AMD's OpenCL 2.0, and the device under it stays the real AMD GPU. The projects the launcher opens get the OpenCL
-# renderer set (premiere_renderer.py), since Premiere saves the renderer in the project file.
+# renderer set (launch/renderer.c), since Premiere saves the renderer in the project file.
 # PRNUX_OPENCL=0 leaves the shim out, PRNUX_OPENCL_RENDERER=0 leaves project files alone.
 OPENCL_LIB="$loader_home/lib/premierenux_opencl.so"
 opencl_on=0
@@ -379,13 +480,13 @@ else
     esac
 fi
 if [ "$opencl_on" = 1 ] && [ "${#FILES[@]}" -gt 0 ] && [ "${PRNUX_OPENCL_RENDERER:-1}" != 0 ] &&
-        [ -f "$HERE/premiere_renderer.py" ] && command -v python3 > /dev/null 2>&1; then
+        [ -x "$PRNUX_HOME/lib/premierenux-renderer" ]; then
     for file in "${FILES[@]}"; do
         case "${file,,}" in
             *.prproj)
                 project=${file#Z:}
                 project=${project//\\//}
-                python3 -I "$HERE/premiere_renderer.py" "$project" >> "$LOGD/opencl.log" 2>&1 || true ;;
+                "$PRNUX_HOME/lib/premierenux-renderer" "$project" >> "$LOGD/opencl.log" 2>&1 || true ;;
         esac
     done
 fi
@@ -411,51 +512,20 @@ else
     esac
 fi
 
-# Priority. KDE and GNOME run every application in a systemd scope of its own, and the kernel shares CPU time (disk time
-# too, with the BFQ scheduler) out among the scopes by weight (100 each), whatever the nice values inside them. Next to
-# a compiler that kept ten threads busy, Premiere then dropped 798 of 1222 frames while it read a clip from a hard disk;
-# with CPUWeight 1000 it dropped none, and none in this scope. MemorySwapMax keeps all but 2 GiB of Premiere in RAM: its idle memory would otherwise go to swap first,
-# which costs time when Premiere touches it again, and makes it the application with the most swap, the one that
-# systemd-oomd stops when memory and swap run out. systemd 254 and later would expand "${...}" in the command; older ones
-# know neither that switch nor ManagedOOMPreference, so they get the three weights and limits alone. When the kernel's
-# OOM killer ends one process of a scope, systemd stops the whole scope (DefaultOOMPolicy=stop): BCC Particle Illusion's
-# window, a program of its own, grew to 15 GB and took Premiere down with it. OOMPolicy=continue keeps the rest running.
-SCOPE=()
-weights="-p CPUWeight=1000 -p IOWeight=1000 -p MemorySwapMax=2G"
-protection=
-if [ -f "$WINEPREFIX/drive_c/windows/system32/prnux-video.dll" ] && [ "${PRNUX_NVDEC:-1}" = 1 ]; then
-    export PRNUX_NVDEC=1
-    # Decoding, conversion, display and sound all share this scope. Bias
-    # it towards short playback deadlines when other scopes saturate the
-    # machine. MemoryLow is soft reclaim protection, not a reservation.
-    weights="-p CPUWeight=10000 -p IOWeight=4000 -p MemorySwapMax=2G"
-    if [ -r /proc/meminfo ] && awk '/^MemTotal:/ { large = $2 >= 30 * 1024 * 1024 } END { exit !large }' /proc/meminfo; then
-        protection="-p MemoryLow=10G"
-    fi
-fi
-if [ "${PRNUX_PRIORITY:-1}" = 1 ] && command -v systemd-run > /dev/null 2>&1; then
-    for props in "--expand-environment=no $weights $protection -p ManagedOOMPreference=avoid -p OOMPolicy=continue" \
-                 "--expand-environment=no $weights -p ManagedOOMPreference=avoid" \
-                 "$weights"; do
-        read -r -a opts <<< "$props"
-        if timeout -k 1 2 systemd-run --user --scope --quiet --collect "${opts[@]}" true > /dev/null 2>&1; then
-            SCOPE=(systemd-run --user --scope --quiet --collect --unit="premierenux-$$"
-                   --description="Adobe Premiere Pro (PremiereNux)" "${opts[@]}" --)
-            break
-        else
-            # Older versions reject unsupported properties immediately. A hung
-            # user manager will not respond to simpler properties either.
-            case $? in 124|137) break ;; esac
-        fi
+# The scope that was started at the top. Older systemd versions reject unsupported properties immediately and get the
+# next ones. A hung user manager will not respond to simpler properties either.
+if [ "$scope_try" -ge 0 ]; then
+    while ! scope_ready; do
+        if [ "$scope_try" -lt 0 ] || ! scope_start $((scope_try + 1)); then scope_pid=; break; fi
     done
-    if [ "${#SCOPE[@]}" -gt 0 ]; then
-        echo "priority: premierenux-$$.scope with ${opts[*]}" > "$LOGD/priority.log"
+    if [ -n "$scope_pid" ]; then
+        echo "priority: premierenux-$$.scope with ${scope_opts[*]}" > "$LOGD/priority.log"
     else
         echo "priority: systemd-run --user --scope does not work here, so Premiere has no scope of its own" \
             > "$LOGD/priority.log"
     fi
 fi
-# Deep idle states: while Premiere runs, the native helper (fallback cpu_latency.py) keeps a request on /dev/cpu_dma_latency that holds every core in
+# Deep idle states: while Premiere runs, the helper keeps a request on /dev/cpu_dma_latency that holds every core in
 # the idle states that wake up within PRNUX_CPU_WAKE_US microseconds (default 0: polling alone, the shortest wake-up and
 # the most power; 2 also allows C1E on Intel; off leaves them). A thread that sleeps 2 ms woke 10 us late at the 99th
 # percentile with this and the timer slack, 100 to 650 us without (docs/performance.md).
@@ -465,7 +535,7 @@ native_watch=0
 if [ -n "$latency_helper" ] && [ "$SECS" = 0 ] && [ "${PRNUX_THREAD_HINTS:-1}" = 1 ]; then
     native_watch=1
 fi
-if [ -n "${PRNUX_TIMER_SLACK_SET:-}" ]; then echo "cpu: timer slack ${PRNUX_TIMER_SLACK_SET} ns for Premiere's processes"
+if [ "${#SLACK[@]}" -gt 0 ]; then echo "cpu: timer slack ${SLACK[2]} ns for Premiere's processes"
 else echo "cpu: the kernel's timer slack (PRNUX_TIMER_SLACK_NS=${PRNUX_TIMER_SLACK_NS:-1})"; fi > "$LOGD/cpu.log"
 case "${PRNUX_CPU_WAKE_US:-0}" in
     '' | *[!0-9]*) echo "cpu: the CPUs keep their deep idle states (PRNUX_CPU_WAKE_US=${PRNUX_CPU_WAKE_US:-})" \
@@ -476,9 +546,8 @@ case "${PRNUX_CPU_WAKE_US:-0}" in
                 "$latency_helper" hold "$$" "${PRNUX_CPU_WAKE_US:-0}" >> "$LOGD/cpu.log" 2>&1 &
                 cpu_pid=$!
             fi
-        elif command -v python3 > /dev/null 2>&1; then
-            python3 -I "$HERE/cpu_latency.py" "${PRNUX_CPU_WAKE_US:-0}" "$$" >> "$LOGD/cpu.log" 2>&1 &
-            cpu_pid=$!
+        else
+            echo "cpu: no $PRNUX_HOME/lib/premierenux-latency: the CPUs keep their deep idle states" >> "$LOGD/cpu.log"
         fi ;;
 esac
 # wine-speed/'s gdiplus.dll hands what GDI drew to the screen every PRNUX_SURFACE_FLUSH_MS ms (its own default is 2):
@@ -519,61 +588,54 @@ else
 fi
 
 cd "$PP_DIR" || exit 1
-if [ "$SECS" -gt 0 ]; then
-    timeout -s TERM "$SECS" "${SCOPE[@]}" env LD_PRELOAD="$PRELOAD" wine "Adobe Premiere Pro.exe" "${FILES[@]}" \
-        > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null
-    rc=$?
+command=(wine "Adobe Premiere Pro.exe" "${FILES[@]}")
+[ "$SECS" = 0 ] || command=(timeout -s TERM "$SECS" "${command[@]}")
+if [ -n "$scope_pid" ]; then
+    {
+        printf '{\n'
+        export -p
+        printf 'export LD_PRELOAD=%q\ncd %q || exit 1\nexec' "$PRELOAD" "$PP_DIR"
+        printf ' %q' "${command[@]}"
+        printf ' > %q 2> %q < /dev/null\n}\n' "$LOGD/out.log" "$LOGD/err.log"
+    } >&"${PREMIERE[1]}"
+    exec {PREMIERE[1]}>&-
+    premiere_pid=$scope_pid
 else
-    "${SCOPE[@]}" env LD_PRELOAD="$PRELOAD" wine "Adobe Premiere Pro.exe" "${FILES[@]}" \
-        > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null &
+    "${SLACK[@]}" env LD_PRELOAD="$PRELOAD" "${command[@]}" > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null &
     premiere_pid=$!
-    media_pid=
+fi
+helpers=()
+if [ "$SECS" = 0 ]; then
     # Only a wrapper with its own private socket and a writable output directory opts in. The worker hands the files
     # it made to Premiere as an X11 drop.
     if [ -n "${PRNUX_MEDIA_SOCKET:-}" ] && [ -n "${PRNUX_MEDIA_OUTPUT:-}" ]; then
-        if [ "$DISPLAY_MODE" = x11 ]; then
-            python3 -I "$HERE/media_drop.py" "$premiere_pid" > "$LOGD/media.log" 2>&1 &
-            media_pid=$!
-        else
+        if [ "$DISPLAY_MODE" != x11 ]; then
             echo "media: the conversion of dropped files works with Wine's X11 driver alone (PRNUX_DISPLAY=x11)" \
+                > "$LOGD/media.log"
+        elif [ -x "$PRNUX_HOME/lib/premierenux-media" ]; then
+            "$PRNUX_HOME/lib/premierenux-media" "$premiere_pid" "$HERE/prepare_media.py" > "$LOGD/media.log" 2>&1 &
+            helpers+=($!)
+        else
+            echo "media: no $PRNUX_HOME/lib/premierenux-media (install.sh builds it with libxcb's headers)" \
                 > "$LOGD/media.log"
         fi
     fi
-    latency_pid=
     if [ "$native_watch" = 1 ]; then
         "$latency_helper" watch "$premiere_pid" "${PRNUX_CPU_WAKE_US:-0}" > "$LOGD/latency.log" 2>> "$LOGD/cpu.log" &
-        latency_pid=$!
-    elif [ "${PRNUX_THREAD_HINTS:-1}" = 1 ] && command -v python3 > /dev/null 2>&1; then
-        python3 -I "$HERE/premiere_latency.py" "$premiere_pid" > "$LOGD/latency.log" 2>&1 &
-        latency_pid=$!
+        helpers+=($!)
     fi
-    panel_pid=
-    panel_mode=${PRNUX_PANEL_FIX:-1}
-    if [[ $DISPLAY_MODE == x11 && -n ${DISPLAY:-} && ( $panel_mode == 1 || $panel_mode == python ) ]]; then
-        panel_helper="$PRNUX_HOME/lib/premierenux-panels"
-        if [ "$panel_mode" = 1 ] && [ -x "$panel_helper" ]; then
-            "$panel_helper" "$premiere_pid" > "$LOGD/panels.log" 2>&1 &
-            panel_pid=$!
-        elif command -v python3 >/dev/null; then
-            python3 "$HERE/premiere_panels.py" "$premiere_pid" > "$LOGD/panels.log" 2>&1 &
-            panel_pid=$!
-        fi
-    fi
-    wait "$premiere_pid"
-    rc=$?
-    if [ -n "$media_pid" ]; then
-        kill "$media_pid" 2> /dev/null || true
-        wait "$media_pid" 2> /dev/null || true
-    fi
-    if [ -n "$latency_pid" ]; then
-        kill "$latency_pid" 2> /dev/null || true
-        wait "$latency_pid" 2> /dev/null || true
-    fi
-    if [ -n "$panel_pid" ]; then
-        kill "$panel_pid" 2> /dev/null || true
-        wait "$panel_pid" 2> /dev/null || true
+    if [[ $DISPLAY_MODE == x11 && -n ${DISPLAY:-} && ${PRNUX_PANEL_FIX:-1} == 1 &&
+          -x $PRNUX_HOME/lib/premierenux-panels ]]; then
+        "$PRNUX_HOME/lib/premierenux-panels" "$premiere_pid" > "$LOGD/panels.log" 2>&1 &
+        helpers+=($!)
     fi
 fi
+wait "$premiere_pid"
+rc=$?
+for pid in "${helpers[@]}"; do
+    kill "$pid" 2> /dev/null || true
+    wait "$pid" 2> /dev/null || true
+done
 if [ -n "$cpu_pid" ]; then
     kill "$cpu_pid" 2> /dev/null || true
     wait "$cpu_pid" 2> /dev/null || true
@@ -581,6 +643,9 @@ fi
 echo "rc=$rc" > "$LOGD/rc"
 [ "$shared" = 1 ] || "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1 || true
 if [ "$rc" = 0 ]; then mask_cache save; fi
+if [ -n "${PRNUX_IMAGE_DIR:-}" ] && [ -s "$image_dir/wanted" ]; then
+    nice -n 19 "$PRNUX_HOME/lib/premierenux-images" "$image_dir" > "$LOGD/images.log" 2>&1 || true
+fi
 echo "log directory: $LOGD (rc=$rc)"
 if [ "$rc" != 0 ] && [ "$SECS" = 0 ]; then
     notify_user "Premiere exited with code $rc. See $LOGD/err.log"

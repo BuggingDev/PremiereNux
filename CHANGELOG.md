@@ -7,6 +7,29 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- Premiere takes about 1.2 GB less memory, and its window comes about 1 s sooner when the programs are not in the page
+  cache. A new library, `image-maps/`, maps Adobe's programs where Wine copied them. It needs 1.6 GB on the disk and
+  works from the second start on. See [the measurements](docs/performance.md#memory-for-premieres-programs).
+- Premiere no longer disappears when it changes a menu that is open. Wine destroyed the submenu with a lock held and
+  ended the program. A new library, `menu-fix/`, does it in the right order. `PRNUX_MENU_FIX=0` leaves it out.
+- Some starts of Premiere ended after a few seconds without a message. Wine's C library could read a number with locale
+  data that another thread had just freed. `wine-speed/ucrtbase.dll` fixes it, and finds the length of a text in less
+  than half the time.
+- A question that Premiere asks while it starts opens above its splash screen: after an effect had stopped Premiere,
+  the next start asked whether to disable the effect, under the splash screen, and looked frozen
+  (`wine-speed/winex11-splash.patch`).
+- A helper program of a plug-in that crashes no longer holds Premiere until someone closes Wine's crash dialog. The
+  first Continuum effect without a network card took 78 s, and 4 s now. `PRNUX_CRASH_DIALOG=1` brings the dialog back.
+- A font that cannot be read no longer stops Premiere at its start (`wine-speed/gdiplus.dll`).
+- The launcher no longer starts Python for CEP and UXP panels that did not change, NuxLink among them.
+  See [launcher measurements](docs/performance.md#launch-and-extensions).
+- Premiere starts about 85 ms sooner after a click: the launcher prepares the systemd scope, sound and settings side
+  by side. See [launcher measurements](docs/performance.md#launch-and-extensions).
+- The remaining Python helpers that ran beside Premiere are C programs: conversion of dropped files, the OpenCL
+  renderer setting for AMD GPUs, and the fallbacks for popups, fonts, timer slack and thread hints. python-xlib is no
+  longer needed, and `PRNUX_NATIVE_LATENCY` and `PRNUX_PANEL_FIX=python` are gone. `./update.sh` removes the old scripts.
+- Animation Composer support starts only when the plug-in is installed, and leaves no Python process in
+  memory while Premiere runs.
 - NuxLink replaces timeline clips with a live After Effects composition. Changes show in Premiere without a render or
   a save. Motion, speed, blend modes, dissolves, nested sequences and the effects that After Effects has come along.
   Both editors need to share one Wine prefix. See [Live link](nuxlink/README.md#live-link).

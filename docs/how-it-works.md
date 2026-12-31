@@ -36,9 +36,11 @@ What the installer puts in place, what the launcher does at each start of Premie
 | `Common Files/Adobe/Premiere Pro/<version>/<id>/ObjectMask` (Premiere Pro 25 and newer) | the models of the Object Mask tool, 380 MB with 2026 and 870 MB with 2027, copied into the prefix; without them the tool does nothing |
 | Premiere Pro 2024, 2026 or 2027 | copied into the prefix |
 | Audio check | looks for a sound server that answers and tells you when there is none (see Notes) |
-| `python3`, python-xlib | the launcher's settings for Premiere 2026 and 2027, its window helper and its thread hints (see [below](#settings-the-launcher-writes-for-premiere)) |
+| `python3` | the launcher's settings for Premiere 2026 and 2027, when something changed since the last start (see [below](#settings-the-launcher-writes-for-premiere)) |
 | `x11-drop/premierenux_drop.so`, built with the system's C compiler (`gcc`) | without it a dialog that Premiere opens for dropped files takes no input, and Premiere stops responding, and a file list with LF line ends arrives as one empty path (see [Drag and drop](#drag-and-drop)); on Xwayland every color that Premiere's eyedroppers take is black (see [Eyedroppers and Windows' dialogs](#eyedroppers-and-windows-dialogs)) |
 | `frame-buffers/premierenux_frames.so`, built with the system's C compiler, loaded when the CUDA bridge is installed | 4K frames took too long from the GPU to the monitor (see [Large frames on their way to the monitor](performance.md#large-frames-on-their-way-to-the-monitor)) |
+| `image-maps/premierenux_images.so` and `premierenux-images`, built with the system's C compiler | Wine copied most of Adobe's programs into memory at each start, because Linux cannot map their sections (see [Memory for Premiere's programs](performance.md#memory-for-premieres-programs)) |
+| `menu-fix/premierenux_menus.so`, built with the system's C compiler | Wine ends a program that deletes a menu item whose submenu is open (see [Menus that change while they are open](#menus-that-change-while-they-are-open)) |
 | `vk-present/premierenux_present.so`, built with the system's C compiler | a window that DXVK or vkd3d-proton shows inside another one (a child window, as Premiere's monitors are on the DirectX display path) showed some frames late or never; the layer has the present return once the frame is there (see [Frames on time](performance.md#frames-on-time)) |
 | Menu entry with the `.prproj` type (`~/.local/share/mime/packages/premierenux.xml`), and a copy of it on the desktop (`--no-desktop-icon` leaves it out); Wine menu entries that name the setup prefix are removed | a double-clicked project opens through the launcher, not in the setup prefix. The desktop copy is executable, as KDE and most file managers want before they start a desktop file from there; for GNOME's desktop icons and Xfce it is also marked as trusted (with `gio`) |
 
@@ -98,10 +100,8 @@ Premiere process. After three black samples at least 180 ms apart, it moves the 
 behind the focused editor. A lit interior pixel or another window covering the popup
 stops the move. It never closes a window.
 
-The installer builds the helper from `x11-panels/` with libxcb. If the executable is
-missing, the launcher uses `scripts/premiere_panels.py` with python-xlib and a longer
-delay. Set `PRNUX_PANEL_FIX=python` to select that version or `PRNUX_PANEL_FIX=0` to
-disable both. Native Wine Wayland sessions run neither helper.
+The installer builds the helper from `x11-panels/` with libxcb. `PRNUX_PANEL_FIX=0`
+leaves it out. Native Wine Wayland sessions do not run it.
 
 ## X11 or Wayland
 
@@ -425,6 +425,52 @@ Before launch it restores a missing Masks folder only when the saved project mat
 It leaves existing folders, including partial ones, alone. Subdirectories, symlinks and mixed folders are skipped.
 The cache under `$PRNUX_HOME/backups/object-masks` holds up to 512 MiB, dropping older entries first. Keep
 independent backups. Check `masks.log` in the launch log directory for recovery events.
+
+## Questions while Premiere starts, and helpers that crash
+
+When Premiere stopped while an effect was at work, the next start asks whether to disable that effect. On Wine's X11
+driver the question was hidden: the splash screen is a dialog without a frame, which Wine does not hand to the window
+manager, and an X window of that kind stays above all others. The start looked frozen at "Finished Loading Plugins",
+though the question had the focus and took Enter. With `winex11-splash.patch` in `wine-speed/`, a window with a caption
+that opens hands such dialogs of its thread below it to the window manager first, and opens above them. Menus, tooltips
+and Premiere's own overlay windows have other window classes and stay as they were.
+
+Some plug-ins run a helper program and wait for its end. When a program crashes, Wine shows a dialog, and the program
+does not end before someone closes it. Continuum's `bfx-license-tool.exe` crashes without a network card (`strcpy_s` of
+"127.0.0.1" into 8 characters): the first Continuum effect took 78 s, until the plug-in gave up on its helper, and
+Premiere did not answer meanwhile. The launcher turns that dialog off in the prefix (`ShowCrashDialog` in
+`HKCU\Software\Wine\WineDbg`; `PRNUX_CRASH_DIALOG=1` turns it on again). The helper then ends in less than a second, its
+crash is still in `err.log`, and the first Continuum effect takes 4 s (measured once each, Premiere 27.0.1, a
+1920x1080 clip, in a network namespace with only `lo`).
+
+## Menus that change while they are open
+
+Premiere was gone in the middle of its work, without a question about unsaved changes, and `err.log` ended with
+"user_check_not_lock: Assertion `0' failed". Premiere had deleted a menu item whose submenu had a window. Wine 11.17
+destroys the submenu, and with it the window, while it holds its lock for user objects (`NtUserDeleteMenu` in
+`dlls/win32u/menu.c`). That sends messages, and sending one with the lock held is an assertion that ends the program.
+To see it, hold *Window > Timelines* open while a script makes a sequence: Premiere builds that submenu again for each
+new one. Premiere 27.0.1 ended there without the library, and went on with it, also with eight other submenus held open.
+
+`menu-fix/premierenux_menus.so` puts its own function into Wine's table of system calls. It looks up the submenu, removes
+the item and then destroys the submenu, and holds no lock over these steps. `win32u.so` itself stays as it is.
+`PRNUX_MENU_FIX=0` leaves the library out.
+
+## Starts that end after a few seconds
+
+Some starts of Premiere ended 6 to 13 seconds after the click, without a message; the launcher noted exit code 5, the
+last digits of Windows' code for an access violation. In Wine 11.17's C library, `strtod()` took the thread's locale
+data and then skipped the spaces in front of the number with a function that looks the locale up again. When another
+thread had changed the locale in between, that second look freed the data that `strtod()` still held, and the next line
+read it (`strtod_helper` in `dlls/msvcrt/string.c`; `wcstod`, `scanf` and `mbtowc` had the same order).
+The older `msvcrt.dll` and the 32-bit libraries come from the same source and stay as the runner has them: Premiere
+reads its numbers with the 64-bit `ucrtbase.dll`.
+
+`wine-speed/ucrtbase.dll` (`ucrtbase-locale.patch`) takes the locale data after the last such call.
+`wine-speed/check/locale.sh` reads numbers in four threads while a fifth changes the locale: the runner's own library
+ends there within seconds, the patched one reads every number right. In a test that made
+sequences and played them between the starts, two of 33 starts of Premiere 27.0.1 ended so with the runner's own
+library, and none of 60 with the patched one.
 
 ## Eyedroppers and Windows' dialogs
 
