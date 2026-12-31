@@ -1,0 +1,5 @@
+/* Append to either native profile. Wine colors last for the server session. */
+:root { --accent: #df842d; }
+menu, menubar { background: #24252e; color: #fafafa; }
+menu:hover, selection { background: var(--accent); color: #111; }
+menu:disabled { color: #888; }

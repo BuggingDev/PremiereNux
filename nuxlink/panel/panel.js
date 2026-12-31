@@ -12,9 +12,26 @@
         get("watch").textContent = "Yeni sürümleri otomatik eşle";
         get("cameratext").textContent = "Blender kamerasını canlı göster";
     }
+    // Apply browser CSS before starting any background work.
+    if (document.head && window.cep && window.cep.fs) {
+        var css = window.cep.fs.readFile("C:/NuxControl/panel.css");
+        if (!css.err && css.data) {
+            var style = document.createElement("style");
+            style.textContent = css.data;
+            document.head.appendChild(style);
+        }
+    }
+    function removed(node) {
+        if (!style || !window.getComputedStyle) return false;
+        while (node && node.nodeType === 1) {
+            if (window.getComputedStyle(node).display === "none") return true;
+            node = node.parentElement;
+        }
+        return false;
+    }
     var auto = get("auto");
     var busy = false, timer, last, queued;
-    function enabled() { return auto.checked && !document.hidden && !document.webkitHidden; }
+    function enabled() { return auto.checked && !removed(auto) && !document.hidden && !document.webkitHidden; }
 
     // Read a single short hint in CEP. No ExtendScript call for unchanged renders.
     function hint(name) {
@@ -97,7 +114,7 @@
     }
     function watch() {
         clearTimeout(watchTimer);
-        if (document.hidden || document.webkitHidden) return;
+        if (document.hidden || document.webkitHidden || (!pending.length && removed(get("link")))) return;
         if (!busy) {
             for (var i = 0; i < pending.length; i++) {
                 if (hint(pending[i] + "\\comp.tsv")) {
@@ -123,7 +140,7 @@
     var camera = get("camera"), live = get("live"), liveTimer, shown = "", quiet = 0;
     function look() {
         clearTimeout(liveTimer);
-        if (!camera.checked || document.hidden || document.webkitHidden) return;
+        if (!camera.checked || removed(camera) || document.hidden || document.webkitHidden) return;
         var value = hint("live.txt");
         if (value && value !== shown) {
             shown = value;
@@ -145,7 +162,11 @@
     camera.onchange = function () {
         quiet = 0;
         shown = "";
-        if (!camera.checked) live.hidden = true;
+        if (!camera.checked || removed(camera)) {
+            live.hidden = true;
+            live.onload = live.onerror = null;
+            if (live.removeAttribute) live.removeAttribute("src");
+        }
         look();
     };
     get("link").onclick = function () { run("NuxLink.link()", false); };
@@ -155,6 +176,12 @@
     document.addEventListener("hidden" in document ? "visibilitychange" : "webkitvisibilitychange", function () {
         resume();
         look();
+        watch();
+    });
+    if (style && window.addEventListener) window.addEventListener("resize", function () {
+        resume();
+        if (removed(camera)) camera.onchange();
+        else look();
         watch();
     });
     watch();

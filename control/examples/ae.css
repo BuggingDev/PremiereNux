@@ -1,0 +1,6 @@
+/* NuxFX preview budget in MiB. Shorter RAM previews may use disk cache. */
+preview { --memory-mb: 4096; }
+
+/* Uncomment to disable the NuxLink listener on startup.
+nuxlink { display: none; }
+*/

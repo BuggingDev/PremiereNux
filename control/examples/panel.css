@@ -1,0 +1,5 @@
+:root { --accent: #ffaf63; }
+.nuxcontrol h1, .nuxlink h1 span { color: var(--accent); }
+.nuxlink button { border-radius: 9px; padding: 10px; }
+.nuxlink button:hover { background: #424253; }
+.nuxlink #camera-options, .nuxlink #sync-options { display: none; }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="nuxlink">
 <meta charset="utf-8">
 <title>NuxLink</title>
 <style>
@@ -17,8 +17,8 @@ output{display:block;border-top:1px solid #484848;margin-top:14px;padding-top:10
 <button id="link">Replace with a live After Effects composition</button>
 <button id="send">Send to After Effects or Blender</button>
 <button id="sync">Import finished renders</button>
-<label><input type="checkbox" id="auto"> <span id="watch">Sync new versions automatically</span></label>
-<br><label><input type="checkbox" id="camera"> <span id="cameratext">Show the Blender camera live</span></label>
+<label id="sync-options"><input type="checkbox" id="auto"> <span id="watch">Sync new versions automatically</span></label>
+<br><label id="camera-options"><input type="checkbox" id="camera"> <span id="cameratext">Show the Blender camera live</span></label>
 <img id="live" alt="" hidden>
 <output aria-live="polite" id="status"></output>
 <script src="panel.js"></script>

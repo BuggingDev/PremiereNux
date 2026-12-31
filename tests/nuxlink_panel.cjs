@@ -156,3 +156,21 @@ assert.equal(timer,null);
     assert.equal(next,null);
     console.log('Live link: placed once, one refresh per change, no timer when hidden.');
 }
+
+// CSS-hidden features must not do background work even with restored checkboxes.
+{
+    const hidden = {nodeType:1, parentElement:null};
+    const controls = {};
+    for (const name of ['auto','camera','link','sync','send','live'])
+        controls[name] = {nodeType:1,checked:true,parentElement:hidden};
+    const page = {head:{appendChild(s){assert.match(s.textContent,/display:none/)}},
+        createElement:()=>({}),getElementById:id=>controls[id],addEventListener(){}};
+    const browser = {getComputedStyle:n=>({display:n===hidden?'none':'block'}),
+        cep:{fs:{readFile(p){assert.equal(p,'C:/NuxControl/panel.css');return {err:0,data:'label{display:none}'}}}}};
+    vm.runInNewContext(fs.readFileSync('nuxlink/panel/panel.js','utf8'),{
+        window:browser,document:page,navigator:{language:'en'},setTimeout(){assert.fail('unexpected timer')},clearTimeout(){}
+    });
+    controls.auto.onchange();
+    controls.camera.onchange();
+    assert.equal(controls.live.hidden,true);
+}
