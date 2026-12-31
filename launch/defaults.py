@@ -6,14 +6,6 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-if sys.argv[1:] == ["fonts"]:
-    import ui_fonts
-    print("static const struct face faces[] = {")
-    for name, hashes in ui_fonts.FONTS.items():
-        print("    {%s}," % ", ".join(map(json.dumps, (name, *hashes))))
-    print("};")
-    sys.exit(0)
-
 import dark_menu
 import premiere_settings as settings
 import prepare_media
@@ -24,8 +16,9 @@ if sys.argv[1:] == ["formats"]:
     sys.exit(0)
 
 if sys.argv[1:] == ["media"]:
-    for name, types in (("kinds", prepare_media.KINDS), ("native", prepare_media.NATIVE)):
-        print("static const char *const %s[] = {%s, NULL};" %
+    for name, types in (("kinds", prepare_media.KINDS), ("native", prepare_media.NATIVE),
+                        ("pictures", prepare_media.NATIVE_PICTURE)):
+        print("static __attribute__((unused)) const char *const %s[] = {%s, NULL};" %
               (name, ", ".join(map(json.dumps, sorted(types)))))
     sys.exit(0)
 

@@ -1,0 +1,59 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+ucrtbase: strlen and wcslen read eight bytes at a time
+
+Built with clang, the byte by byte loops took 72 ns for a text of 255
+characters, where the runner's own library takes 51 ns. Aligned reads of eight
+bytes stay within the page of the text.
+
+--- a/dlls/msvcrt/string.c
++++ b/dlls/msvcrt/string.c
+@@ -1568,9 +1568,19 @@
+  */
+ size_t __cdecl strlen(const char *str)
+ {
++    /* PremiereNux: eight bytes at a time. An aligned read never reaches into the next page, whatever lies behind the
++     * end of the text. The lowest byte that is found is the first zero byte. */
++    typedef UINT64 __attribute__((may_alias)) block;
++    const UINT64 ones = 0x0101010101010101ull, high = 0x8080808080808080ull;
+     const char *s = str;
+-    while (*s) s++;
+-    return s - str;
++    UINT64 v, zero;
++
++    for (; (ULONG_PTR)s % sizeof(block); s++) if (!*s) return s - str;
++    for (;; s += sizeof(block))
++    {
++        v = *(const block *)s;
++        if ((zero = (v - ones) & ~v & high)) return s - str + __builtin_ctzll(zero) / 8;
++    }
+ }
+ 
+ /******************************************************************
+--- a/dlls/msvcrt/wcs.c
++++ b/dlls/msvcrt/wcs.c
+@@ -2972,9 +2972,23 @@
+  */
+ size_t CDECL wcslen(const wchar_t *str)
+ {
++    /* PremiereNux: four characters at a time, as strlen does. Text at an odd address is read one by one. */
++    typedef UINT64 __attribute__((may_alias)) block;
++    const UINT64 ones = 0x0001000100010001ull, high = 0x8000800080008000ull;
+     const wchar_t *s = str;
+-    while (*s) s++;
+-    return s - str;
++    UINT64 v, zero;
++
++    if ((ULONG_PTR)s % sizeof(*s))
++    {
++        while (*s) s++;
++        return s - str;
++    }
++    for (; (ULONG_PTR)s % sizeof(block); s++) if (!*s) return s - str;
++    for (;; s += sizeof(block) / sizeof(*s))
++    {
++        v = *(const block *)s;
++        if ((zero = (v - ones) & ~v & high)) return s - str + __builtin_ctzll(zero) / 16;
++    }
+ }
+ 
+ /*********************************************************************

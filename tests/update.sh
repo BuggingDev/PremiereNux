@@ -13,6 +13,7 @@ echo registry > "$WINEPREFIX/system.reg"
 launcher="$PRNUX_HOME/scripts/launch_premiere.sh"
 echo original > "$launcher"
 echo personal > "$PRNUX_HOME/scripts/extra.py"
+echo old > "$PRNUX_HOME/scripts/media_drop.py"
 ./update.sh --dry-run --scripts-only | grep -q 'Would update'
 [ ! -e "$WINEPREFIX.plugins.lock" ]
 grep -qx original "$launcher"
@@ -34,10 +35,11 @@ expect_failure --scripts-only
 grep -q 'regular file' "$tmp/output"
 unlink "$PRNUX_HOME/scripts/uninstall.sh"
 CC=/bin/false expect_failure
+[ -e "$PRNUX_HOME/scripts/media_drop.py" ]
 [ ! -e "$PRNUX_HOME/scripts/common.sh" ]
 ./update.sh --scripts-only >/dev/null
 cmp scripts/launch_premiere.sh "$launcher"
-[ -x "$launcher" ] && [ ! -e "$PRNUX_HOME/lib" ]
+[ -x "$launcher" ] && [ ! -e "$PRNUX_HOME/lib" ] && [ ! -e "$PRNUX_HOME/scripts/media_drop.py" ]
 ./update.sh --scripts-only | grep -q 'Already up to date'
 if command -v cc >/dev/null; then
     ./update.sh >/dev/null
@@ -45,21 +47,26 @@ if command -v cc >/dev/null; then
     [ -s "$PRNUX_HOME/lib/premierenux_drop.so" ]
     [ -s "$PRNUX_HOME/lib/premierenux_frames.so" ]
     [ -s "$PRNUX_HOME/lib/premierenux_present.so" ]
+    [ -s "$PRNUX_HOME/lib/premierenux_images.so" ]
+    [ -s "$PRNUX_HOME/lib/premierenux_menus.so" ]
+    [ -x "$PRNUX_HOME/lib/premierenux-images" ]
     if pkg-config --exists json-c 2>/dev/null; then
         [ -x "$PRNUX_HOME/lib/premierenux-prepare" ]
     fi
     if pkg-config --exists libpulse 2>/dev/null; then
         [ -x "$PRNUX_HOME/lib/premierenux-audio" ]
     fi
-    if pkg-config --exists glib-2.0 2>/dev/null; then
-        [ -x "$PRNUX_HOME/lib/premierenux-fonts" ]
-        [ -x "$PRNUX_HOME/lib/premierenux-import" ]
+    [ -x "$PRNUX_HOME/lib/premierenux-fonts" ]
+    [ -x "$PRNUX_HOME/lib/premierenux-import" ]
+    if pkg-config --exists zlib 2>/dev/null; then
+        [ -x "$PRNUX_HOME/lib/premierenux-renderer" ]
     fi
     if pkg-config --exists libavformat libavcodec libavutil json-c 2>/dev/null; then
         [ -x "$PRNUX_HOME/lib/premierenux-probe" ]
     fi
     if pkg-config --exists xcb 2>/dev/null; then
         [ -x "$PRNUX_HOME/lib/premierenux-panels" ]
+        [ -x "$PRNUX_HOME/lib/premierenux-media" ]
     fi
     python3 -I - "$PRNUX_HOME" <<'PY'
 import json, sys
@@ -111,6 +118,23 @@ with patch.dict(update.os.environ, WINE_BIN_DIR=str(home / "runner/bin")):
         assert list(update.drawing_library(home)) == [
             (home / "backups/runner-stock/mlang.dll", b"stock", 0o644),
             (font, Path("wine-speed/mlang.dll").read_bytes(), 0o644)]
+    # The same for the C library.
+    library = dll.with_name("ucrtbase.dll")
+    library.write_bytes(b"stock")
+    library.chmod(0o644)
+    assert not list(update.drawing_library(home))
+    with patch.object(update, "STOCK_UCRTBASE", update.sha256(b"stock").hexdigest()):
+        assert list(update.drawing_library(home)) == [
+            (home / "backups/runner-stock/ucrtbase.dll", b"stock", 0o644),
+            (library, Path("wine-speed/ucrtbase.dll").read_bytes(), 0o644)]
+    # So does our earlier build of the X11 driver, and no other one.
+    driver = home / "runner/lib/wine/x86_64-unix/winex11.so"
+    driver.parent.mkdir()
+    driver.write_bytes(b"earlier")
+    driver.chmod(0o755)
+    assert not list(update.drawing_library(home))
+    with patch.object(update, "PREVIOUS_WINEX11", {update.sha256(b"earlier").hexdigest()}):
+        assert list(update.drawing_library(home)) == [(driver, Path("wine-speed/winex11.so").read_bytes(), 0o755)]
     dll.write_bytes(b"custom")
     with patch.object(update, "PREVIOUS_GDIPLUS", {update.sha256(b"custom").hexdigest()}):
         dll.rename(dll.with_suffix(".original"))

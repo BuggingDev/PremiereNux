@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Read-only checks for an already configured prefix. Any unknown state,
-// incomplete read or required change goes through launch_prepare.py.
+// incomplete read or required change goes through launch_prepare.py. Its
+// result for third-party extensions is used again until one of them changes.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -135,6 +138,154 @@ static int reg_value(const char *section, const char *key, const char *value, in
     return *p == '\n' || !*p;
 }
 
+// The identity of everything that premiere_extensions.py reads, without
+// reading it here: launch_prepare.py stores this number with its log lines
+// when a check had nothing to change, and the next start repeats the lines
+// while the number stays the same. It detects changes, it is no signature.
+struct scan { uint64_t sum; unsigned entries; };
+
+static uint64_t mix(uint64_t hash, const void *data, size_t length)
+{
+    const unsigned char *p = data;
+    while (length--) hash = (hash ^ *p++) * 0x100000001b3ULL;
+    return hash;
+}
+
+// Records are added up, so the order of readdir does not matter.
+static void record(struct scan *scan, const char *path, const char *extra, const struct stat *st)
+{
+    uint64_t hash = mix(0xcbf29ce484222325ULL, path, strlen(path) + 1);
+    hash = mix(hash, extra, strlen(extra) + 1);
+    if (st) {
+        // An installer can preserve size and mtime when replacing a file.
+        const int64_t id[] = {st->st_size, st->st_mtim.tv_sec, st->st_mtim.tv_nsec, st->st_ctim.tv_sec,
+                              st->st_ctim.tv_nsec, st->st_ino, st->st_mode};
+        hash = mix(hash, id, sizeof(id));
+    }
+    hash = (hash ^ hash >> 30) * 0xbf58476d1ce4e5b9ULL;
+    hash = (hash ^ hash >> 27) * 0x94d049bb133111ebULL;
+    scan->sum += hash ^ hash >> 31;
+}
+
+// --ext-location links whole extensions into the folders that Adobe reads.
+// A linked folder anywhere else would hide changes, so it fails the scan.
+static int walk(struct scan *scan, const char *path, int depth)
+{
+    DIR *dir = opendir(path);
+    if (!dir) {
+        record(scan, path, "absent", NULL);
+        return errno == ENOENT && !depth;
+    }
+    const char *base = strrchr(path, '/');
+    int links = base && (!strcmp(base, "/extensions") || !strcmp(base, "/External")), ok = depth < 32;
+    struct dirent *e;
+    while (ok && (errno = 0, e = readdir(dir))) {
+        char name[PATH_MAX], target[PATH_MAX] = "";
+        struct stat st, own;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        ok = ++scan->entries < 200000 &&
+             snprintf(name, sizeof(name), "%s/%s", path, e->d_name) < (int)sizeof(name) &&
+             !fstatat(dirfd(dir), e->d_name, &own, AT_SYMLINK_NOFOLLOW);
+        if (!ok) break;
+        st = own;
+        if (S_ISLNK(own.st_mode) && fstatat(dirfd(dir), e->d_name, &st, 0)) {
+            ok = links && errno == ENOENT;
+            record(scan, name, "broken", &own);
+        } else if (!S_ISDIR(st.st_mode)) record(scan, name, "", &st);
+        else {
+            if (S_ISLNK(own.st_mode)) ok = links && realpath(name, target);
+            record(scan, name, target, NULL);
+            ok = ok && walk(scan, name, depth + 1);
+        }
+    }
+    if (errno) ok = 0;
+    closedir(dir);
+    return ok;
+}
+
+static int extensions_id(const char *prefix, const char *user, const char *pp, uint64_t *id)
+{
+    // The helper itself is in the list: an update rebuilds it, and may log
+    // the same extensions in other words.
+    const char *files[] = {"AMT/application.xml", "Adobe Premiere Pro.exe", "PlugPlug.dll", "/proc/self/exe"};
+    const char *roots[] = {"drive_c/Program Files (x86)/Common Files/Adobe",
+                           "drive_c/Program Files/Common Files/Adobe", "AppData/Roaming/Adobe"};
+    char root[PATH_MAX], path[PATH_MAX];
+    struct scan scan = {0};
+    struct stat st;
+    if (stat(user, &st) || !S_ISDIR(st.st_mode)) return 0;
+    for (size_t i = 0; i < COUNT(files); i++) {
+        int n = *files[i] == '/' ? snprintf(path, sizeof(path), "%s", files[i])
+                                 : snprintf(path, sizeof(path), "%s/%s", pp, files[i]);
+        if (n >= (int)sizeof(path)) return 0;
+        int missing = stat(path, &st);
+        if (missing && errno != ENOENT) return 0;
+        record(&scan, path, missing ? "absent" : "", missing ? NULL : &st);
+    }
+    for (size_t i = 0; i < COUNT(roots); i++) {
+        if (snprintf(root, sizeof(root), "%s/%s", i == 2 ? user : prefix, roots[i]) >= (int)sizeof(root) ||
+            snprintf(path, sizeof(path), "%s/CEP/extensions", root) >= (int)sizeof(path) ||
+            !walk(&scan, path, 0)) return 0;
+        if (i == 0) continue;
+        if (snprintf(path, sizeof(path), "%s/UXP/Plugins", root) >= (int)sizeof(path) ||
+            !walk(&scan, path, 0)) return 0;
+        // UXP may write the same list again: compare what it says.
+        if (snprintf(path, sizeof(path), "%s/UXP/PluginsInfo/v1/premierepro.json", root) >= (int)sizeof(path))
+            return 0;
+        int missing = lstat(path, &st);
+        if (missing && errno != ENOENT) return 0;
+        char *list = missing ? NULL : load(root, "UXP/PluginsInfo/v1/premierepro.json");
+        if (!missing && !list) return 0;
+        record(&scan, path, list ? list : "", NULL);
+        free(list);
+    }
+    *id = scan.sum;
+    return 1;
+}
+
+// CEP names the extensions that it refused in a log in the user's Temp.
+static int cep_refused(const char *user, int csxs)
+{
+    char dir[PATH_MAX], name[64];
+    if (snprintf(dir, sizeof(dir), "%s/AppData/Local/Temp", user) >= (int)sizeof(dir)) return 1;
+    snprintf(name, sizeof(name), "CEP%d-PPRO.log", csxs);
+    DIR *temp = opendir(dir);
+    if (!temp) return errno != ENOENT;
+    struct dirent *e;
+    int refused = 0;
+    while (!refused && (errno = 0, e = readdir(temp))) {
+        if (strcasecmp(e->d_name, name)) continue;
+        struct stat st;
+        if (!fstatat(dirfd(temp), e->d_name, &st, 0) && !st.st_size) continue;
+        char *log = load(dir, e->d_name);
+        refused = !log || strstr(log, "Signature verification failed");
+        free(log);
+    }
+    if (errno) refused = 1;
+    closedir(temp);
+    return refused;
+}
+
+// The stored state is "ID CSXS DEBUG" and the log lines of that check.
+static char *known_extensions(const char *prefix, const char *user, uint64_t id)
+{
+    const char *home = getenv("PRNUX_HOME");
+    char *state = home ? load(home, "cache/extensions.state") : NULL, *lines = NULL;
+    unsigned long long saved;
+    int csxs, debug, used = 0;
+    if (!state || sscanf(state, "%16llx %d %d%n", &saved, &csxs, &debug, &used) != 3 || saved != id ||
+        state[used] != '\n' || !state[used + 1]) goto end;
+    char *reg = load(prefix, "user.reg"), key[64];
+    snprintf(key, sizeof(key), "[Software\\\\Adobe\\\\CSXS.%d]", csxs);
+    int on = reg && reg_value(section(reg, key), "PlayerDebugMode", "1", 1);
+    int off = reg && !on && !strcasestr(reg, "\"PlayerDebugMode\"");
+    free(reg);
+    if (debug ? on : off && !cep_refused(user, csxs)) lines = strdup(state + used + 1);
+end:
+    free(state);
+    return lines;
+}
+
 static int menu_ok(const char *reg)
 {
     const char *color = section(reg, "[Control Panel\\\\Colors]");
@@ -149,6 +300,13 @@ static int menu_ok(const char *reg)
         if (!dll || (end && dll >= end) || reg_value(theme, "DllName", "", 1)) return 0;
     } else if (!reg_value(theme, "ThemeActive", "0", 1)) return 0;
     return reg_value(color, "ButtonText", active ? button_dark : button_light, 1);
+}
+
+// Wine's crash dialog is off, or PRNUX_CRASH_DIALOG=1 has it on (launch_prepare.py says why).
+static int crash_ok(const char *reg)
+{
+    int off = reg_value(section(reg, "[Software\\\\Wine\\\\WineDbg]"), "ShowCrashDialog", "dword:00000000", 0);
+    return option("PRNUX_CRASH_DIALOG", "1") ? !off : off;
 }
 
 static int database_ok(char *data)
@@ -277,13 +435,14 @@ static int settings_ok(const char *user, const char *name, int version, int mme)
     return ok;
 }
 
-int main(int argc, char **argv)
+// On a miss, *id is what the extensions looked like before Python reads them.
+static int prepared(int argc, char **argv, uint64_t *id, char **lines)
 {
     const char *prefix = getenv("WINEPREFIX"), *pp = getenv("PP_DIR"), *name = getenv("USER");
-    if (argc != 3 || !prefix || !pp || !name || !*name || strchr(name, '/')) return 1;
-    if (strcmp(argv[2], "auto") && strcmp(argv[2], "20") && strcmp(argv[2], "30")) return 1;
+    if (argc != 3 || !prefix || !pp || !name || !*name || strchr(name, '/')) return 0;
+    if (strcmp(argv[2], "auto") && strcmp(argv[2], "20") && strcmp(argv[2], "30")) return 0;
     char *xml = load(pp, "AMT/application.xml");
-    if (!xml) return 1;
+    if (!xml) return 0;
     const char *key = "<Data key=\"ProductVersion\">";
     const char *value = strstr(xml, key);
     int version = 0;
@@ -293,20 +452,39 @@ int main(int argc, char **argv)
         if (!strncmp(value, "26.", 3)) version = 26;
     }
     free(xml);
-    if (!version || (enabled("PRNUX_EXT_CHECK") && !no_extensions(prefix, argv[1], name))) return 1;
-    if (enabled("PRNUX_DARK_MENU")) {
-        char *reg = load(prefix, "user.reg");
-        int ok = reg && menu_ok(reg);
-        free(reg);
-        if (!ok) return 1;
+    if (!version) return 0;
+    if (enabled("PRNUX_EXT_CHECK") && !no_extensions(prefix, argv[1], name)) {
+        if (!extensions_id(prefix, argv[1], pp, id)) return 0;
+        *lines = known_extensions(prefix, argv[1], *id);
+        if (!*lines) return 0;
     }
+    char *reg = load(prefix, "user.reg");
+    int ok = crash_ok(reg ? reg : "") && (!enabled("PRNUX_DARK_MENU") || (reg && menu_ok(reg)));
+    free(reg);
+    if (!ok) return 0;
     int mme = atoi(argv[2]);
     if (!mme) {
         const char *bin = getenv("WINE_BIN_DIR");
         mme = has_marker(bin, "x86_64-windows/winmm.dll", "due back by the audio clock") &&
               has_marker(bin, "x86_64-unix/winepulse.so", "steady clock offset") ? 20 : 30;
     }
-    if (!settings_ok(argv[1], name, version, mme)) return 1;
-    if (!option("PRNUX_IMPORT_CONVERT", "0")) puts(import_types);
-    return 0;
+    return settings_ok(argv[1], name, version, mme);
+}
+
+// Success prints the Import filter, then the log lines of the extensions.
+// Status 1 prints the number for launch_prepare.py, when there is one.
+int main(int argc, char **argv)
+{
+    uint64_t id = 0;
+    char *lines = NULL;
+    int ok = prepared(argc, argv, &id, &lines);
+    if (!ok) {
+        if (id) printf("%016llx\n", (unsigned long long)id);
+    } else {
+        if (!option("PRNUX_IMPORT_CONVERT", "0")) puts(import_types);
+        else if (lines) putchar('\n');
+        if (lines) fputs(lines, stdout);
+    }
+    free(lines);
+    return !ok;
 }

@@ -3,6 +3,7 @@
 """Prepare local editing copies. Supported media keeps its original path.
 Usage: prepare_media.py [--force | --seek] OUTPUT_DIR FILE...
        prepare_media.py --import JOB_DIR
+       prepare_media.py --serve OUTPUT_DIR
        prepare_media.py --types
 
 A video gets an H.264/AAC MP4 copy (ProRes in a MOV with more than 8 bits or alpha), a file with sound alone a WAV, a
@@ -15,7 +16,8 @@ its key frames are more than 30 frames apart, as in most screen and game recordi
 chosen files, each ended by a NUL byte. The tool keeps JOB_DIR/status up to date while it works, and writes a line for
 each file to JOB_DIR/result at the end: "same" for a file that Premiere imports as it is, "copy<TAB>PATH" or
 "error<TAB>MESSAGE". A file named cancel in JOB_DIR, or the removal of the folder, stops it. The copies go to
-$PRNUX_MEDIA_OUTPUT, else to $PRNUX_HOME/editing-copies. --types prints the file types that the dialog sends.
+$PRNUX_MEDIA_OUTPUT, else to $PRNUX_HOME/editing-copies. --serve answers launch/media.c: it reads paths from its input
+and writes the file to use for each one, or nothing for a failure, all ended by a NUL byte. --types prints the file types that the dialog sends.
 """
 import fcntl
 import hashlib
@@ -453,6 +455,23 @@ def write_atomic(folder, name, data):
     os.replace(tmp, folder / name)
 
 
+def serve_paths(output):
+    """Answers one path after the other until the input ends (see --serve)."""
+    pending = b''
+    while True:
+        chunk = os.read(0, 65536)
+        if not chunk:
+            return
+        *paths, pending = (pending + chunk).split(b'\0')
+        for name in paths:
+            try:
+                ready = os.fsencode(prepare(os.fsdecode(name), output))
+            except Exception as exc:  # each file gets its answer
+                print('prepare_media: %s: %s' % (os.fsdecode(name), describe(exc)), file=sys.stderr, flush=True)
+                ready = b''
+            os.write(1, ready + b'\0')
+
+
 def serve_import(job):
     """Makes the copies for one choice in Wine's file dialog (see --import)."""
     job = Path(job)
@@ -516,6 +535,9 @@ if __name__ == '__main__':
         sys.exit(0)
     if args[:1] == ['--import'] and len(args) == 2:
         serve_import(args[1])
+        sys.exit(0)
+    if args[:1] == ['--serve'] and len(args) == 2:
+        serve_paths(args[1])
         sys.exit(0)
     force = args[:1] == ['--force']
     seek = args[:1] == ['--seek']

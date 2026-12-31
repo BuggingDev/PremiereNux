@@ -42,8 +42,8 @@ args+=(--bind "$HOME/Videos/Editing" "$HOME/Videos/Editing"
 ## Automatic conversion on drop
 
 Use a **private** `--tmpfs /tmp` for the socket. Each session needs its own socket. Install the current
-`scripts/` and rebuild `premierenux_drop.so` with `x11-drop/build.sh`. The guest needs FFmpeg, ffprobe,
-python-xlib and the Wine X11 driver. Leave the drop fix enabled. Omit both variables to disable conversion.
+`scripts/` and helpers with `./update.sh` (the worker, `launch/media.c`, is built with libxcb's headers). The guest
+needs FFmpeg, ffprobe, Python 3 and the Wine X11 driver. Leave the drop fix enabled. Omit both variables to disable conversion.
 
 Drop video or images onto the Project panel of an open, saved project. The Wine helper offers Unicode
 file drops to a local worker. It waits up to 120 ms for a queue decision. Conversion runs separately while

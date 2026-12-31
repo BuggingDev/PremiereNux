@@ -1331,6 +1331,24 @@ def check(px, out_reg, cache=None, registry=None):
     return lines, False
 
 
+def settled(px, lines, wrote, registry):
+    """"CSXS DEBUG" when check() gives the same lines at the next start for as long as launch/prepare.c finds the same
+    files, PlayerDebugMode and no refusal in CEP's log; None when it changed something or read other files."""
+    if wrote or not px.csxs or any(re.match(r"(CEP|UXP): ", line) for line in lines):
+        return None
+    for scope in px.uxp:
+        try:
+            _data, entries = read_list(scope.list)
+        except ValueError:
+            return None
+        for entry in entries or []:
+            # A list can name a folder anywhere on C:, which the helper does not look at.
+            folder = list_folder(px, entry)
+            if folder is not None and scope.plugins not in folder.parents:
+                return None
+    return "%d %d" % (px.csxs, bool(debug_mode(px, registry)[1]))
+
+
 def load_cache(path):
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))

@@ -29,8 +29,9 @@ for t in tests/*.sh; do bash "$t" || echo "FAILED: $t"; done
 | Tool | Tests |
 |---|---|
 | a C compiler | `x11_drop.sh`, `monitor_strip.sh`, `media_drop.sh`, `vk_present.sh`, `screen_read.sh`, parts of `wine_speed.sh` |
-| python-xlib | the Python part of `media_drop.sh` |
+| python-xlib, Xvfb and the headers of libxcb | `premiere_panels.sh`, the worker of `media_drop.sh` |
 | Xvfb and the headers of libX11 | `screen_read.sh` |
+| the headers of zlib | `project_renderer.sh` |
 | FFmpeg with libx264 | `prepare_media.sh` |
 | 7-Zip (`7zz` or `7z`) | the archive parts of `install_plugin.sh` and `premiere_extensions.sh` |
 | a working `bwrap` | `media_mounts.sh` |
@@ -49,13 +50,13 @@ ends up in the repository.
 ## Style
 
 - Shell scripts are Bash (`#!/bin/bash`, `set -u` or `set -eu`), Python scripts need only Python 3's standard library
-  (python-xlib is the one exception, for X11). C code builds without warnings with `-Wall -Wextra` (`vk_present.sh`
+  (python-xlib only for tests and `playback_report.py`). C code builds without warnings with `-Wall -Wextra` (`vk_present.sh`
   and `monitor_strip.sh` build with `-Werror`).
 - Four spaces to indent, no tabs, and lines of up to 120 columns where it can be done (tables and long commands are
   the exception).
 - A new file starts with its SPDX line and `Copyright (C) 2026 PremiereNux contributors`: `GPL-3.0-or-later` for the
-  installer, the scripts and the tests; `LGPL-2.1-or-later` in `winrt-json/`, `x11-drop/`, `frame-buffers/`, `vk-present/` and
-  `wine-speed/`, whose code derives from Wine or is loaded into it.
+  installer, the scripts and the tests; `LGPL-2.1-or-later` in `winrt-json/`, `x11-drop/`, `frame-buffers/`, `image-maps/`,
+  `menu-fix/`, `vk-present/` and `wine-speed/`, whose code derives from Wine or is loaded into it.
 - Comments say why something is done, and what goes wrong without it.
 - A setting gets a switch (`PRNUX_...=0` and the like) when it changes how Premiere runs, and a line in the README's
   settings table.
@@ -67,7 +68,7 @@ A pull request opens with a checklist of these points (`.github/pull_request_tem
 
 ## Changing a prebuilt file
 
-The repository holds nine compiled files (`wine-speed/*.dll`, `wine-speed/*.so`, `winrt-json/premierenux_json.dll`);
+The repository holds eleven compiled files (`wine-speed/*.dll`, `wine-speed/*.so`, `winrt-json/premierenux_json.dll`);
 nothing else in it may be binary except the screenshots, and `tools/verify-binaries.sh` fails on any other.
 
 1. Change the patch or the source, and build: `wine-speed/build.sh` (with `WORK=DIR` to keep Wine's source) or
@@ -80,5 +81,6 @@ nothing else in it may be binary except the screenshots, and `tools/verify-binar
 ## Licence of contributions
 
 A contribution is under the licence of the files that it changes: the GNU GPL, version 3 or later, for most of the
-repository, and the GNU LGPL, version 2.1 or later, for `winrt-json/`, `x11-drop/`, `frame-buffers/`, `vk-present/` and `wine-speed/`
+repository, and the GNU LGPL, version 2.1 or later, for `winrt-json/`, `x11-drop/`, `frame-buffers/`,
+`image-maps/`, `menu-fix/`, `vk-present/` and `wine-speed/`
 ([LICENSE](LICENSE), [wine-speed/LICENSE-LGPL-2.1.txt](wine-speed/LICENSE-LGPL-2.1.txt), [NOTICE](NOTICE)).

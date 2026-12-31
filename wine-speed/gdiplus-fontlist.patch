@@ -1,0 +1,23 @@
+PremiereNux: a font that cannot be read is left out of the installed fonts. Wine gave up on the whole list then, but
+kept its length: the next search went through a list that was gone, and Premiere stopped at its start.
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/gdiplus/font.c
++++ b/dlls/gdiplus/font.c
+@@ -1725,6 +1725,7 @@
+ 
+     installedFontCollection.FontFamilies = NULL;
+     installedFontCollection.allocated = 0;
++    installedFontCollection.count = 0;
+ }
+ 
+ static INT CALLBACK add_font_proc(const LOGFONTW *lfw, const TEXTMETRICW *ntm,
+@@ -1795,6 +1796,8 @@
+         DeleteObject(hfont);
+ 
+         free(family);
++        /* PremiereNux: one font that cannot be read must not take the others away */
++        if (param->is_system) return 1;
+         param->stat = OutOfMemory;
+         return 0;
+     }

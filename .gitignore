@@ -1,5 +1,5 @@
 # build output (the shipped shim and wine-speed's gdiplus.dll, winmm.dll, comdlg32.dll, dxgi.dll, dcomp.dll, mlang.dll,
-# winepulse.so, winewayland.so and winex11.so are the exceptions)
+# ucrtbase.dll, winepulse.so, winewayland.so and winex11.so are the exceptions)
 *.dll
 !winrt-json/premierenux_json.dll
 !wine-speed/gdiplus.dll
@@ -8,6 +8,7 @@
 !wine-speed/dxgi.dll
 !wine-speed/dcomp.dll
 !wine-speed/mlang.dll
+!wine-speed/ucrtbase.dll
 *.exe
 *.o
 *.so

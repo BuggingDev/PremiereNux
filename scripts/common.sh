@@ -9,7 +9,7 @@
 # (~/.config/premierenux/premierenux.conf, KEY=value lines), else from the defaults below.
 
 PRNUX_CONFIG="${PRNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/premierenux/premierenux.conf}"
-PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_NOTIFY PRNUX_DISABLE_CUDA PRNUX_OPENCL PRNUX_OPENCL_RENDERER PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_NVDEC PRNUX_VIDEO_TRACE PRNUX_THREAD_HINTS PRNUX_NATIVE_LATENCY PRNUX_NATIVE_LAUNCH PRNUX_NATIVE_MEDIA PRNUX_LOCALE_FIX PRNUX_START_PROJECT PRNUX_PRESENT_FIX PRNUX_CUDA_CACHE PRNUX_GL_UPLOAD PRNUX_SURFACE_FLUSH_MS PRNUX_DISPLAY PRNUX_DARK_MENU PRNUX_UI_TEXT PRNUX_CPU_WAKE_US PRNUX_TIMER_SLACK_NS PRNUX_PREVIEW_DIVISOR PRNUX_STRIP_FIX PRNUX_IMPORT_CONVERT PRNUX_IMPORT_JOIN PRNUX_MEDIA_OUTPUT"
+PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_NOTIFY PRNUX_DISABLE_CUDA PRNUX_OPENCL PRNUX_OPENCL_RENDERER PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_NVDEC PRNUX_VIDEO_TRACE PRNUX_THREAD_HINTS PRNUX_NATIVE_LAUNCH PRNUX_NATIVE_MEDIA PRNUX_LOCALE_FIX PRNUX_START_PROJECT PRNUX_PRESENT_FIX PRNUX_CUDA_CACHE PRNUX_GL_UPLOAD PRNUX_IMAGE_CACHE PRNUX_MENU_FIX PRNUX_SURFACE_FLUSH_MS PRNUX_DISPLAY PRNUX_DARK_MENU PRNUX_CRASH_DIALOG PRNUX_UI_TEXT PRNUX_CPU_WAKE_US PRNUX_TIMER_SLACK_NS PRNUX_PREVIEW_DIVISOR PRNUX_STRIP_FIX PRNUX_IMPORT_CONVERT PRNUX_IMPORT_JOIN PRNUX_MEDIA_OUTPUT"
 if [ -f "$PRNUX_CONFIG" ]; then
     while IFS= read -r _line || [ -n "$_line" ]; do
         _line=${_line%$'\r'}
@@ -59,9 +59,9 @@ is_d3d12_host() { [ -e /dev/dxg ]; }
 
 # True when an AMD GPU (vendor 0x1002) is in the system.
 prnux_amd_gpu() {
-    local v
+    local v id
     for v in /sys/class/drm/card[0-9]*/device/vendor; do
-        [ -r "$v" ] && [ "$(tr -d '\n' < "$v")" = 0x1002 ] && return 0
+        [ -r "$v" ] && read -r id < "$v" && [ "$id" = 0x1002 ] && return 0
     done
     return 1
 }
@@ -436,8 +436,15 @@ prnux_pkg_hint() {
             apt:libxcb-dev) p=libxcb1-dev ;;
             pacman:libxcb-dev) p=libxcb ;;
             dnf:libxcb-dev|zypper:libxcb-dev) p=libxcb-devel ;;
-            pacman:python3-xlib) p=python-xlib ;;
-            zypper:python3-xlib) p=python3-python-xlib ;;
+            pacman:libjson-c-dev) p=json-c ;;
+            dnf:libjson-c-dev) p=json-c-devel ;;
+            zypper:libjson-c-dev) p=libjson-c-devel ;;
+            pacman:libpulse-dev) p=libpulse ;;
+            dnf:libpulse-dev) p=pulseaudio-libs-devel ;;
+            zypper:libpulse-dev) p=libpulse-devel ;;
+            apt:zlib-dev) p=zlib1g-dev ;;
+            pacman:zlib-dev) p=zlib ;;
+            dnf:zlib-dev|zypper:zlib-dev) p=zlib-devel ;;
         esac
         # Debian 13 and Ubuntu 24.04 renamed libraries for the 64-bit time_t (libasound2 is a virtual package there,
         # the library is in libasound2t64): take the name that exists

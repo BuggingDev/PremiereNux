@@ -18,6 +18,10 @@ sys.path.insert(0, str(ROOT))
 from playback import install as playback
 
 
+# Scripts of earlier versions whose work the C helpers do now.
+REPLACED = ("cpu_latency", "premiere_latency", "premiere_panels", "ui_fonts", "media_drop", "premiere_renderer")
+
+
 def validate(path, root):
     if path.resolve() != path or not path.is_relative_to(root) or (path.exists() and not path.is_file()):
         raise ValueError(f"expected a regular file under {root}: {path}")
@@ -36,14 +40,18 @@ def scripts(home):
         yield home / "scripts" / path.name, data, 0o755
 
 
-# The shipped PremiereNux builds before the timeline, text and font updates. Leave stock
+# The shipped PremiereNux builds before the timeline, text, font and font list updates. Leave stock
 # Wine, custom builds and runners outside this installation untouched.
 PREVIOUS_GDIPLUS = {
     "2a6da8e583fcdff03a921179ebfd186f37c0534f9a8a0ee850a970affcd3f646",
     "9c151beebe7c22b7ded24b06adadb9420dc29127fd41ce80e506eef6228160ad",
     "d2caae72f124bffc808d49f6beef08edbc69d3950db6553b3b7e5f33813f9efc",
+    "84d5894607380e4bba188b51f0f13c242f5f1f9d548cfab390f5e3dc4bd01db4",
 }
+# The build of Wine's X11 driver before the splash screen update.
+PREVIOUS_WINEX11 = {"09ce94cd1c12c2b9a1f66d0f1bdc357a261232b68a7e5ec0ee9b77ba4a996a3a"}
 STOCK_MLANG = "2c75b2b16ad3dc08604e6305bdacabaa3483a4ebaa13c3869a57d7731a261607"
+STOCK_UCRTBASE = "f4e21a47ac748d44bf51cd94ce307092483d5d8d204af6ee1d4b96cc858155b1"
 
 
 def pinned(name, variable):
@@ -75,26 +83,35 @@ def drawing_library(home):
         yield path, data, stat.S_IMODE(path.stat().st_mode)
     elif known != sha256(data).hexdigest():
         return
-    # This runner has our GDI+ build, so it takes the font mapping build too.
-    # Keep the runner's own file where install.sh --stock-wine looks for it.
-    path = folder / "mlang.dll"
-    if digest(path) == STOCK_MLANG:
-        mode = stat.S_IMODE(path.stat().st_mode)
-        yield home / "backups/runner-stock/mlang.dll", path.read_bytes(), mode
-        yield path, pinned("mlang.dll", "MLANG_SHA"), mode
+    path = runner / "lib/wine/x86_64-unix/winex11.so"
+    if digest(path) in PREVIOUS_WINEX11:
+        yield path, pinned("winex11.so", "WINEX11_SHA"), stat.S_IMODE(path.stat().st_mode)
+    # This runner has our GDI+ build, so it takes the font mapping and C library builds too.
+    # Keep the runner's own files where install.sh --stock-wine looks for them.
+    for name, stock, variable in (("mlang.dll", STOCK_MLANG, "MLANG_SHA"),
+                                  ("ucrtbase.dll", STOCK_UCRTBASE, "UCRTBASE_SHA")):
+        path = folder / name
+        if digest(path) == stock:
+            mode = stat.S_IMODE(path.stat().st_mode)
+            yield home / "backups/runner-stock" / name, path.read_bytes(), mode
+            yield path, pinned(name, variable), mode
 
 
 def helpers(home, prefix, temp):
     for folder, name in (("latency", "premierenux-latency"), ("x11-drop", "premierenux_drop.so"),
                          ("frame-buffers", "premierenux_frames.so"), ("vk-present", "premierenux_present.so"),
-                         ("opencl", "premierenux_opencl.so")):
+                         ("opencl", "premierenux_opencl.so"), ("menu-fix", "premierenux_menus.so")):
         out = temp / name
         subprocess.run(["bash", ROOT / folder / "build.sh", out], stdout=subprocess.DEVNULL, check=True)
         yield home / "lib" / name, out.read_bytes(), 0o755
+    subprocess.run(["bash", ROOT / "image-maps/build.sh", temp], stdout=subprocess.DEVNULL, check=True)
+    for name in ("premierenux_images.so", "premierenux-images"):
+        yield home / "lib" / name, (temp / name).read_bytes(), 0o755
     subprocess.run(["bash", ROOT / "launch/build.sh", temp], check=True)
-    for name in ("premierenux-prepare", "premierenux-audio", "premierenux-fonts", "premierenux-import", "premierenux-probe"):
-        if (temp / name).is_file():
-            yield home / "lib" / name, (temp / name).read_bytes(), 0o755
+    for name in ("prepare", "audio", "fonts", "import", "media", "renderer", "probe"):
+        path = temp / ("premierenux-" + name)
+        if path.is_file():
+            yield home / "lib" / path.name, path.read_bytes(), 0o755
     if shutil.which("pkg-config") and not subprocess.run(["pkg-config", "--exists", "xcb"]).returncode:
         panel = temp / "premierenux-panels"
         subprocess.run(["bash", ROOT / "x11-panels/build.sh", panel], check=True)
@@ -180,8 +197,8 @@ def update(home, prefix, args):
         # the compiled defaults identical (including after --scripts-only).
         inputs = {
             "premierenux-prepare": ("dark_menu", "premiere_settings", "prepare_media", "premiere_extensions", "launch_prepare"),
-            "premierenux-fonts": ("ui_fonts",),
             "premierenux-import": ("prepare_media",),
+            "premierenux-media": ("prepare_media",),
             "premierenux-probe": ("prepare_media",),
         }
         changed_scripts = set()
@@ -198,12 +215,16 @@ def update(home, prefix, args):
                 changed_scripts.add(path.stem)
             changes.append((path, data, mode))
             print(f"  {path}")
-    if not changes:
+    old = [path for path in (home / "scripts" / (name + ".py") for name in REPLACED) if path.is_file()]
+    if not changes and not old:
         print("Already up to date.")
     elif args.dry_run:
         print(f"Would update {len(changes)} files.")
     else:
         apply(changes)
+        for path in old:
+            path.unlink()
+            print(f"  removed {path}")
         print(f"Updated {len(changes)} files.")
 
 

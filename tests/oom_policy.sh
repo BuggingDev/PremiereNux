@@ -22,7 +22,7 @@ cat > "$tmp/stub/systemd-run" <<'FAKE'
 #!/bin/bash
 if [ "${TIMEOUT_SYSTEMD:-0}" = 1 ]; then
     echo timeout >> "$RESULT.attempts"
-    exit 124
+    exec sleep 60
 fi
 props=()
 while [ $# -gt 0 ]; do
@@ -36,7 +36,7 @@ done
 for p in "${props[@]}"; do
     [ "$p" = OOMPolicy=continue ] && [ "${OLD_SYSTEMD:-0}" = 1 ] && exit 1
 done
-[ "$1" = true ] || echo "${props[*]}" > "$RESULT.scope"
+echo "${props[*]}" > "$RESULT.scope"
 exec "$@"
 FAKE
 chmod +x "$tmp/stub/systemd-run"

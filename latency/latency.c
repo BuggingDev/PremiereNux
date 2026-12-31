@@ -245,9 +245,10 @@ static int prefix_pids(const char *name)
     while ((entry = readdir(proc))) {
         int pid = number(entry->d_name);
         if (pid <= 0 || pid == self) continue;
+        struct stat st;
+        if (fstatat(dirfd(proc), entry->d_name, &st, 0) || st.st_uid != uid) continue;
         int dir = openat(dirfd(proc), entry->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (dir < 0) continue;
-        struct stat st;
         if (!fstat(dir, &st) && st.st_uid == uid && (!name || editor_command(dir, name)) &&
             same_prefix(dir, prefix)) printf("%d\n", pid);
         close(dir);
@@ -439,7 +440,7 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "timer")) {
         if (value > 0 && prctl(PR_SET_TIMERSLACK, (unsigned long)value, 0L, 0L, 0L))
             perror("PR_SET_TIMERSLACK");
-        execv(argv[3], argv + 3);
+        execvp(argv[3], argv + 3);
         perror(argv[3]);
         return 1;
     }

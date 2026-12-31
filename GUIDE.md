@@ -62,7 +62,7 @@ The launcher now also makes the white menu bar dark.*
   ([details](docs/system-changes.md#network-use)).
 - **No telemetry.** PremiereNux's scripts send nothing and look for no updates. Premiere and Adobe's components connect
   to Adobe as they do on Windows ([details](docs/system-changes.md#network-use)).
-- **Nine compiled files**, eight patched Wine files in [wine-speed/](wine-speed/) and the JSON shim in
+- **Eleven compiled files**, ten patched Wine files in [wine-speed/](wine-speed/) and the JSON shim in
   [winrt-json/](winrt-json/), pinned by SHA-256. [tools/verify-binaries.sh](tools/verify-binaries.sh) builds them
   again from source to compare the bytes, which needs
   [the same compilers](docs/system-changes.md#compiled-files-in-the-repository).
@@ -218,8 +218,8 @@ That system (`fastfetch`):
 - a GPU driver with Vulkan 1.3. GPU rendering was checked only with CUDA on an NVIDIA GPU (`--cuda`); AMD and Intel
   GPUs were not checked
 - a sound server: PipeWire with `pipewire-pulse`, or PulseAudio
-- `sudo`, `curl` and `git`. The installer adds what else it needs (Wine's libraries, `python3`, python-xlib, a C
-  compiler) with apt, dnf, pacman or zypper, and prints the list on other distributions
+- `sudo`, `curl` and `git`. The installer adds what else it needs (Wine's libraries, `python3`, a C compiler
+  and a few development headers) with apt, dnf, pacman or zypper, and prints the list on other distributions
 - about 15 GB of free disk space, and room for a second copy of Premiere with `--setup`
 - Premiere Pro 2024 (24.4), 2026 or 2027, and your own Adobe licence: the folders of a Windows installation, or Adobe's
   `Set-up.exe` (not checked end to end, and Premiere may not start from it: [below](#from-adobes-set-upexe)). Premiere
@@ -296,7 +296,7 @@ files together, and run one of these:
 | `--no-dzn` | no dzn and Mesa OpenGL (the default when `/dev/dxg` is missing) |
 | `--build-shim` | build the JSON shim from `winrt-json/` (needs MinGW-w64) |
 | `--build-wine-speed` | build the files of `wine-speed/` from Wine's source in place of the shipped ones |
-| `--stock-wine` | keep, or put back, the runner's own `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so`, `winex11.so`, `dxgi.dll`, `dcomp.dll`, `mlang.dll`, font cache and `user32.dll` |
+| `--stock-wine` | keep, or put back, the runner's own `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so`, `winex11.so`, `dxgi.dll`, `dcomp.dll`, `mlang.dll`, `ucrtbase.dll`, font cache and `user32.dll` |
 | `--force` | redo parts that look finished |
 | `--dry-run` | show the plan and change nothing |
 
@@ -336,7 +336,7 @@ On an AMD GPU the installer uses the system's Vulkan driver (Mesa RADV) for DXVK
 - the launcher loads `premierenux_opencl.so` (`opencl/`), which reports Rusticl's platform as AMD's OpenCL 2.0, so
   `GPUSniffer.exe` and Premiere accept the AMD GPU as a compute device;
 - Premiere saves the renderer in each project, so the launcher sets the OpenCL renderer in the projects it opens
-  (`scripts/premiere_renderer.py`; the first change saves a copy in `~/.local/share/premierenux/backups/project-renderer/`);
+  (`launch/renderer.c`; the first change saves a copy in `~/.local/share/premierenux/backups/project-renderer/`);
   projects opened inside a running Premiere need *File > Project Settings > Renderer > Mercury Playback Engine GPU
   Acceleration (OpenCL)* once;
 - `PRNUX_OPENCL=0` leaves the shim out and `PRNUX_OPENCL_RENDERER=0` leaves project files alone;
@@ -507,18 +507,19 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_LOCALE_FIX=0` | 1 | keep a Turkish (`tr_TR`) locale for Premiere (see [Troubleshooting](#troubleshooting)) |
 | `PRNUX_NVDEC=0` | 1 when installed | let NukeAV handle all frames without the [optional native reader](playback/README.md) |
 | `PRNUX_VIDEO_TRACE=1` | 0 | log native cache hits, seeks, fallbacks and request times for `scripts/doctor.sh` |
-| `PRNUX_NATIVE_LAUNCH=0` | 1 | use the original session and font checks, Python launch preparation and pactl audio discovery |
+| `PRNUX_NATIVE_LAUNCH=0` | 1 | use Python launch preparation, pactl audio discovery and pgrep to find a running Premiere |
 | `PRNUX_NATIVE_MEDIA=0` | 1 | use Python for repeat imports and ffprobe for media scans. [Compare timings](docs/performance.md#native-helper-timings) |
-| `PRNUX_NATIVE_LATENCY=0` | 1 | use the Python helpers for timer slack, CPU wake-up and thread scheduling |
 | `PRNUX_THREAD_HINTS=0` | 1 | leave out the priority hints for the threads that playback and clicks wait for |
 | `PRNUX_SURFACE_FLUSH_MS=N` | 1 | how often, in ms, `wine-speed/`'s gdiplus hands what was drawn to the screen; 0 turns it off |
 | `PRNUX_PRESENT_FIX=0` | 1 | leave out the Vulkan present layer |
 | `PRNUX_GL_UPLOAD=0` | 1 | upload 4K frames to OpenGL from plain memory ([details](docs/performance.md#large-frames-on-their-way-to-the-monitor)) |
+| `PRNUX_IMAGE_CACHE=0` | 1 | read Premiere's programs into memory at each start, without the 1.6 GB of copies in `cache/images` ([details](docs/performance.md#memory-for-premieres-programs)) |
 | `PRNUX_CUDA_CACHE=0` | 1 | do not keep CUDA's large pinned buffers (up to 512 MiB) between frames |
 | `PRNUX_CPU_WAKE_US=...` | 0 | while Premiere runs, keep the CPUs in idle states that wake up within this many microseconds (0: polling, the most power; 2: also C1E; `off`: leave them); needs write access to `/dev/cpu_dma_latency` ([details](docs/performance.md#waking-up-on-time-timer-slack-and-idle-states)) |
 | `PRNUX_TIMER_SLACK_NS=N` | 1 | timer slack of Premiere's processes in ns (the kernel's default is 50000); 0 leaves the kernel's |
 | `PRNUX_EXT_CHECK=0` *(env)* | 1 | leave out the check of extensions and UXP plug-ins before a start (PlayerDebugMode for an extension without a signature, Adobe's list of UXP plug-ins) |
 | `PRNUX_UI_TEXT=0` | 1 | Restore the previous text rendering on the next launch. By default, Wine’s Tahoma menu and panel labels use grayscale smoothing at 9–16 pixels. The bundled GDI+ uses ClearType for display DCs and increases edge coverage for light grey text in software. Font sizes, spacing and desktop DPI stay the same. |
+| `PRNUX_CRASH_DIALOG=1` | 0 | show Wine's dialog when a program crashes. It keeps the crashed program, and the plug-in that waits for it, until you close it |
 | `PRNUX_DARK_MENU=0` | 1 | leave Wine's colors as they are (the launcher gives the menu bar, drop-down menus and the window color Premiere's dark grey, and Windows' own dialogs, such as *Import*, a dark face) |
 | `PRNUX_VULKAN=...` | `auto` | the Vulkan driver: `auto`, `dzn` (Vulkan on Direct3D 12) or `system` |
 | `PRNUX_DISPLAY=...` | `auto` | Wine's display driver: `x11` (on Xwayland under a Wayland desktop), or `wayland`; `auto` takes X11 unless there is no X server ([details](docs/how-it-works.md#x11-or-wayland)) |
@@ -526,9 +527,10 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_EXTRA_OVERRIDES=...` | none | more Wine DLL overrides, as in `WINEDLLOVERRIDES` |
 | `PP_DIR=DIR` | set by the installer | the Premiere folder in the prefix to start |
 | `PRNUX_PRIORITY=0` *(env)* | 1 | do not run Premiere in its own systemd scope, ahead of other applications for CPU and disk |
-| `PRNUX_PANEL_FIX=0` *(env)* | 1 | disable [black popup cleanup](docs/how-it-works.md#leftover-black-popups) on X11 and Xwayland. Use `python` for the older helper. |
+| `PRNUX_PANEL_FIX=0` *(env)* | 1 | disable [black popup cleanup](docs/how-it-works.md#leftover-black-popups) on X11 and Xwayland |
 | `PRNUX_STRIP_FIX=0` | 1 | disable the Premiere 27 monitor seam correction in the X11 drop library (MIT-SHM) |
 | `PRNUX_DROP_FIX=0` *(env)* | 1 | leave out the drop library (a dialog after a file drop may freeze, and the eyedroppers take black on Xwayland) |
+| `PRNUX_MENU_FIX=0` | 1 | leave out the menu library (Wine can end Premiere when a menu changes while it is open, [details](docs/how-it-works.md#menus-that-change-while-they-are-open)) |
 | `PRNUX_SCREEN_READ=0` *(env)* | 1 | leave Wine's reads of the screen as they are: on Xwayland every color that an eyedropper takes is then black |
 | `PRNUX_AUDIO_CHECK=0` *(env)* | 1 | do not look for a sound server that answers |
 | `PRNUX_PREMIERE_SETTINGS=0` *(env)* | 1 | leave Premiere's Debug Database and preferences alone |
@@ -636,6 +638,9 @@ read [SECURITY.md](SECURITY.md) first.
 | The sound breaks up | start with *Try 20 ms audio latency*, or 40 ms on a busy CPU |
 | Premiere stops with `MissingFonts` on a Turkish desktop | install the `en_US.UTF-8` locale: the launcher then gives it to Premiere |
 | A file with İ, ı, Ş, ş, Ğ or ğ in its path does not import or relink | rename the folder, or start with `PRNUX_LOCALE_FIX=0` (the `MissingFonts` stop may come back) |
+| Premiere is gone a few seconds after the click, now and then, and the next start works | Wine's C library could use freed memory when two threads read a number and changed the locale at once; `./update.sh` puts the `ucrtbase.dll` of `wine-speed/` into the runner, unless you installed with `--stock-wine` ([details](docs/how-it-works.md#starts-that-end-after-a-few-seconds)) |
+| Premiere is gone while a menu is open, and `err.log` ends with "user_check_not_lock: Assertion" | Wine ends a program that changes an open submenu; the menu library prevents it. `./update.sh` builds it with the system's C compiler, and `scripts/doctor.sh` tells whether it is there ([details](docs/how-it-works.md#menus-that-change-while-they-are-open)) |
+| Premiere asks at start whether to disable an effect | that effect was at work when Premiere last stopped. *Keep enabled* leaves it on; closing the question disables it, and *Manage Video Effects...* in the *Effects* panel's menu enables it again |
 | Premiere starts in the *Learning* workspace | *Window > Workspaces > Editing* gives the usual layout |
 | Object Mask does nothing at first | the first hover loads its models, which takes up to a minute |
 | "Premiere Pro already runs in this prefix" | close it, or start with `PRNUX_RESTART=1` |

@@ -54,12 +54,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the tools of the optional test parts
-        # python-xlib (media_drop.sh), Xvfb and the headers of libX11 (screen_read.sh), FFmpeg with libx264
+        # python-xlib (media_drop.sh, premiere_panels.sh), Xvfb and the headers of libX11 (screen_read.sh), FFmpeg with libx264
         # (prepare_media.sh), 7-Zip (the archive parts of install_plugin.sh and premiere_extensions.sh)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-xlib xvfb xauth libx11-dev ffmpeg 7zip \
-            pkg-config libglib2.0-dev libjson-c-dev libpulse-dev libxcb-damage0-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev
+            pkg-config zlib1g-dev libjson-c-dev libpulse-dev libxcb-damage0-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev
       - name: The prebuilt files against the pins of install.sh
         run: bash tools/verify-binaries.sh --no-build
       - name: tests/*.sh

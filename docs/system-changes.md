@@ -24,7 +24,7 @@ full log in `~/.local/share/premierenux/logs/install_<time>.log`.
   runtime, `d3dcompiler_47` and the core fonts. The installer only reads your Windows files.
 - The launcher and the helper scripts open no network connections, send nothing anywhere and look for no updates.
   Premiere and Adobe's own components connect to Adobe as they do on Windows; PremiereNux neither adds nor blocks that.
-- The only compiled files in the repository are eight patched Wine files and the JSON shim. `install.sh` pins their
+- The only compiled files in the repository are ten patched Wine files and the JSON shim. `install.sh` pins their
   SHA-256, and `tools/verify-binaries.sh` builds them again from source and compares the bytes.
 - `scripts/uninstall.sh` removes all of it except system packages, your Windows files, winetricks' download cache and
   the prefixes of `--setup`, and moves the files that you saved inside the prefix, and the editing copies in the
@@ -49,7 +49,7 @@ spaces or colons. It removes the link and its directory on exit.
 
 | What | When | After `uninstall.sh` |
 |---|---|---|
-| System packages: the libraries Wine needs, the Vulkan loader, `python3` with python-xlib, `gcc`, `git`, `curl`, `tar`, `gzip`, `xz`, `zstd`, `cabextract`, `rsync`, `fontconfig`, `pactl` and a few base tools; on hosts with `/dev/dxg`, the libraries that the Mesa packages need | when one of them is missing. The installer shows the command and asks "Run this with sudo?" | stay installed |
+| System packages: the libraries Wine needs, the Vulkan loader, `python3`, `gcc`, the development headers of libxcb, json-c, libpulse and zlib, `git`, `curl`, `tar`, `gzip`, `xz`, `zstd`, `cabextract`, `rsync`, `fontconfig`, `pactl` and a few base tools; on hosts with `/dev/dxg`, the libraries that the Mesa packages need | when one of them is missing. The installer shows the command and asks "Run this with sudo?" | stay installed |
 | Font packages of your distribution | when `fc-list` lists 100 fonts or fewer (Premiere stops without fonts). Asked the same way | stay installed |
 | `/etc/sysctl.d/99-premierenux.conf` with `vm.max_map_count=1048576`, also set at once (`sysctl -w`) | when the current value is lower | the file goes; the value stays until the next boot |
 | `/etc/modules-load.d/premierenux-ntsync.conf` with `ntsync`, also loaded at once (`modprobe ntsync`) | when the kernel has the `ntsync` module and it is not loaded, or not set to load at boot | the file goes; the module stays loaded until the next boot |
@@ -101,7 +101,7 @@ The install folder contains the following files.
 
 | Folder | What |
 |---|---|
-| `runner/` | the Wine runner, with the files of `wine-speed/` in place of eight of its own, a larger font cache in `win32u.so` and 8 bytes of `user32.dll` changed by `scripts/window_text.py` (not with `--stock-wine`) |
+| `runner/` | the Wine runner, with the files of `wine-speed/` in place of ten of its own, a larger font cache in `win32u.so` and 8 bytes of `user32.dll` changed by `scripts/window_text.py` (not with `--stock-wine`) |
 | `backups/runner-stock/` | the runner's own files that `wine-speed/` replaced; `--stock-wine` puts them back |
 | `wineprefix/` | the Wine prefix: Premiere, Adobe Desktop Common, the WebView2 runtime, Adobe's fonts, the Object Mask models and `msxml3`, copied from your Windows files; DXVK, vkd3d-proton, the JSON shim, what winetricks installed, and nvidia-libs with `--cuda` |
 | `downloads/` | the downloaded archives; a second run uses them again when their SHA-256 is still right |
@@ -111,7 +111,7 @@ The install folder contains the following files.
 | `lib/`, `share/vulkan/` | locally built X11 drop library, popup helper and Vulkan present layer |
 | `dzn/`, `mesa-gl/` | only on hosts with `/dev/dxg` (WSL): Mesa's Vulkan driver on Direct3D 12 and its OpenGL driver |
 | `plugin-backups/` | what the plug-in installer replaced or removed, and the previous prefix after an EXE or MSI installer |
-| `cache/` | the launcher's record of the extensions' signature checks, so that a start reads a signed extension again only after it changed |
+| `cache/` | the launcher's record of the extensions' signature checks, so that a start reads a signed extension again only after it changed; `cache/images/`: page-aligned copies of parts of Adobe's programs, about 1.6 GB with Premiere 27.0.1 (at most 4 GB, and never less than 8 GB left free on the disk), which the launcher makes after Premiere's end and removes when the program changed (`PRNUX_IMAGE_CACHE=0` leaves them out; the folder can be deleted at any time) |
 | `joined-presets/` | the preset files that *Import Presets* makes of several chosen ones, for Premiere to import (`scripts/join_presets.py`); each is removed a day later |
 | `editing-copies/` | the copies that the Import dialog makes of files Premiere cannot import (when `PRNUX_MEDIA_OUTPUT` names no other folder); as projects link to these files, `uninstall.sh` moves them to `~/PremiereNux-user-files-<time>/` before it removes the install folder, and projects that use them then need them relinked |
 
@@ -204,17 +204,18 @@ prefix, and Adobe's `Set-up.exe` does its own network traffic, as it does on Win
 | `wine-speed/comdlg32.dll` | `wine-speed/build.sh` | Wine 11.17 with `staging/`, `comdlg32-state.patch` and `comdlg32-import.patch` | `COMDLG32_SHA` |
 | `wine-speed/winepulse.so` | `wine-speed/build.sh` | Wine 11.17 with `staging/` and `winepulse-clock.patch` | `WINEPULSE_SHA` |
 | `wine-speed/winewayland.so` | `wine-speed/build.sh` | Wine 11.17 with `winewayland-dnd.patch` and `winewayland-frame.patch` | `WINEWAYLAND_SHA` |
-| `wine-speed/winex11.so` | `wine-speed/build.sh` | Wine 11.17 with `staging/` and `winex11-alpha.patch` | `WINEX11_SHA` |
+| `wine-speed/winex11.so` | `wine-speed/build.sh` | Wine 11.17 with `staging/`, `winex11-alpha.patch` and `winex11-splash.patch` | `WINEX11_SHA` |
 | `wine-speed/dxgi.dll` | `wine-speed/build.sh` | Wine 11.17 with `dxgi-composition.patch` | `DXGI_SHA` |
 | `wine-speed/dcomp.dll` | `wine-speed/build.sh` | Wine 11.17 with `dxgi-composition.patch` | `DCOMP_SHA` |
 | `wine-speed/mlang.dll` | `wine-speed/build.sh` | Wine 11.17 with `mlang-font.patch` | `MLANG_SHA` |
+| `wine-speed/ucrtbase.dll` | `wine-speed/build.sh` | Wine 11.17 with `ucrtbase-locale.patch` and `ucrtbase-strlen.patch` | `UCRTBASE_SHA` |
 | `winrt-json/premierenux_json.dll` | `winrt-json/build.sh` | `winrt-json/premierenux_json.c` | `SHIM_SHA` |
 
 `install.sh` uses a shipped file only when its SHA-256 is the pinned one; otherwise the runner keeps its own file, or
 the shim is built from source with MinGW-w64. `--build-wine-speed` and `--build-shim` build them on your machine in
 any case, and `--stock-wine` leaves the runner as it came. The installer builds the drop library (`x11-drop/`), popup helper
-(`x11-panels/`), frame library (`frame-buffers/`), OpenCL platform shim (`opencl/`) and present layer (`vk-present/`)
-with your C compiler.
+(`x11-panels/`), frame library (`frame-buffers/`), image library (`image-maps/`), menu library (`menu-fix/`),
+OpenCL platform shim (`opencl/`) and present layer (`vk-present/`) with your C compiler.
 
 `tools/verify-binaries.sh` checks the shipped files:
 
