@@ -22,6 +22,7 @@ clip() {
     ffmpeg -nostdin -loglevel error -y -f lavfi -i "testsrc2=size=${1}x${2}:rate=30" \
         -frames:v "$3" -c:v "${CODEC:-libx264}" "${extra[@]}" -g 12 -bf "${BF:-2}" -preset ultrafast \
         -colorspace bt709 -color_range tv "$tmp/dosdevices/c:/test.MP4"
+    if [ "$1" = 642 ]; then cp "$tmp/dosdevices/c:/test.MP4" "$tmp/dosdevices/c:/other.MP4"; fi
     timeout 45 "$tmp/check" "$@"
 }
 clip 642 360 170

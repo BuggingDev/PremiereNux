@@ -1,0 +1,89 @@
+PremiereNux: keep Premiere from reclaiming focus after the user switches away.
+SPDX-License-Identifier: LGPL-2.1-or-later
+Copyright (C) 2026 PremiereNux contributors
+
+--- a/dlls/winex11.drv/x11drv.h
++++ b/dlls/winex11.drv/x11drv.h
+@@ -765,6 +765,7 @@
+ extern XContext cursor_context;
+
+ extern BOOL is_current_process_focused(void);
++extern BOOL premiere_in_background(void);
+ extern void X11DRV_ActivateWindow( HWND hwnd, HWND previous );
+ extern void reapply_cursor_clipping(void);
+ extern void ungrab_clipping_window(void);
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -37,6 +37,7 @@
+
+ #include <assert.h>
+ #include <stdarg.h>
++#include <stdlib.h>
+ #include <string.h>
+
+ #include "x11drv.h"
+@@ -469,6 +470,7 @@
+     DWORD timestamp;
+
+     if (!data->whole_window) return;
++    if (!data->embedder && premiere_in_background()) return;
+
+     if (EVENT_x11_time_to_win32_time(0))
+         /* ICCCM says don't use CurrentTime, so try to use last message time if possible */
+@@ -670,6 +672,17 @@
+     "NotifyWhileGrabbed"
+ };
+
++/* Wine sends activation as a pager, which can override the user's Alt+Tab.
++ * Only arm after a real focus loss. Leave startup, WM_TAKE_FOCUS and the
++ * window manager's own activation path alone. Dialogs can use other threads. */
++static LONG premiere_lost_focus;
++
++BOOL premiere_in_background(void)
++{
++    if (!InterlockedCompareExchange( &premiere_lost_focus, 0, 0 )) return FALSE;
++    return !is_current_process_focused();
++}
++
+ BOOL is_current_process_focused(void)
+ {
+     Display *display = x11drv_thread_data()->display;
+@@ -717,6 +730,7 @@
+     /* ignore wm specific NotifyUngrab / NotifyGrab events w.r.t focus */
+     if (event->mode == NotifyGrab || event->mode == NotifyUngrab) return FALSE;
+
++    InterlockedExchange( &premiere_lost_focus, 0 );
+     x11drv_xinput2_enable( event->display, DefaultRootWindow( event->display ) );
+     xim_set_focus( hwnd, TRUE );
+
+@@ -811,6 +825,11 @@
+     /* ignore wm specific NotifyUngrab / NotifyGrab events w.r.t focus */
+     if (event->mode == NotifyGrab || event->mode == NotifyUngrab) return FALSE;
+
++    if (!is_virtual_desktop() && process_name && !strcmp( process_name, "adobe premiere pro.exe" ))
++    {
++        const char *guard = getenv( "PRNUX_FOCUS_GUARD" );
++        if (!guard || strcmp( guard, "0" )) InterlockedExchange( &premiere_lost_focus, 1 );
++    }
+     x11drv_xinput2_disable( event->display, DefaultRootWindow( event->display ) );
+     focus_out( event->display, hwnd );
+     return TRUE;
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -1617,6 +1617,7 @@
+     {
+         /* try forcing activation if the window is supposed to be foreground or if it is fullscreen */
+         if (data->hwnd == foreground || data->is_fullscreen) activate = TRUE;
++        if (activate && data->managed && premiere_in_background()) activate = FALSE;
+         window_set_user_time( data, activate ? -1 : 0, TRUE );
+     }
+
+@@ -2056,6 +2057,8 @@
+     if (!is_net_supported( x11drv_atom(_NET_ACTIVE_WINDOW) )) return;
+     if (!(window = X11DRV_get_whole_window( hwnd ))) return;
+     if (data->pending_state.net_active_window == window) return;
++    /* Decline before recording a pending request. There will be no reply. */
++    if (premiere_in_background()) return;
+     if (window_set_pending_activate( hwnd, &withdrawn )) return;
+
+     xev.xclient.type = ClientMessage;

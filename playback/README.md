@@ -52,6 +52,10 @@ frame in `image.rs` and handling an async read hint in `async_importer.rs`.
 The patched plug-in also declares footage without alpha as `alphaOpaque`,
 since NukeAV and the reader both fill that channel. Premiere then skips its
 own [copy of each frame](../docs/performance.md#4k-playback-and-the-alpha-channel).
+At a cut between files the reader releases the old frames and codec but keeps a
+working CUDA device for the next decoder. It still releases the device on idle
+shutdown. When multiple importer contexts request the same file and stream, the
+reader checks file identity and timestamps before sharing cached frames.
 Only the context that successfully returned native pixels skips redundant
 speculative decoding. The reader keeps decoded frames as 4:2:0, at most
 352 MiB of them (704 MiB beyond 4K), and converts a frame to BGRA when Premiere asks for it,

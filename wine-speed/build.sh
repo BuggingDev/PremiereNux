@@ -16,6 +16,7 @@
 #   winex11.so     with winex11-alpha.patch (OpenGL window formats with alpha on Wine's X11 driver) and
 #                  winex11-splash.patch (windows open above a splash screen); Linux code,
 #                  compiled as winepulse.so is, in a second build folder that is configured with X11 as the runner is
+#                  winex11-focus.patch keeps Premiere from reclaiming focus in the background
 #   dxgi.dll       with dxgi-composition.patch (composition swapchains, for a program that draws through
 #                  DirectComposition on Wine's own Direct3D)
 #   dcomp.dll      with dxgi-composition.patch (a DirectComposition device that shows such a swapchain in a window)
@@ -106,7 +107,8 @@ for p in "$HERE"/staging/*.patch "$HERE/gdiplus-fast.patch" "$HERE/gdiplus-text.
     "$HERE/gdiplus-draw.patch" "$HERE/gdiplus-labels.patch" "$HERE/gdiplus-timeline.patch" "$HERE/gdiplus-fonts.patch" \
     "$HERE/gdiplus-fontlist.patch" "$HERE/winmm-clock.patch" "$HERE/winepulse-clock.patch" "$HERE/winewayland-dnd.patch" \
     "$HERE/winewayland-frame.patch" "$HERE/comdlg32-state.patch" "$HERE/comdlg32-import.patch" \
-    "$HERE/winex11-alpha.patch" "$HERE/winex11-splash.patch" "$HERE/dxgi-composition.patch" "$HERE/mlang-font.patch" \
+    "$HERE/winex11-alpha.patch" "$HERE/winex11-splash.patch" "$HERE/winex11-focus.patch" \
+    "$HERE/dxgi-composition.patch" "$HERE/mlang-font.patch" \
     "$HERE/ucrtbase-locale.patch" "$HERE/ucrtbase-strlen.patch"; do
     patch -d "$src" -p1 --quiet --forward < "$p" || die "$(basename "$p") does not apply"
 done

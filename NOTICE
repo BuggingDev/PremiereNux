@@ -16,7 +16,7 @@ Wine (https://www.winehq.org), LGPL-2.1-or-later:
   the Wine project) with wine-staging's patches in wine-speed/staging/ (by Dmitry Timoshkov, Sebastian Lackner, Michael
   Müller, Mohamad Al-Jaf and Alistair Leslie-Hughes) and the patches of wine-speed/ (gdiplus-fast, gdiplus-text,
   gdiplus-flush, gdiplus-draw, winmm-clock, winepulse-clock, winewayland-dnd, winewayland-frame, comdlg32-state,
-  comdlg32-import, winex11-alpha, winex11-splash, dxgi-composition, mlang-font,
+  comdlg32-import, winex11-alpha, winex11-splash, winex11-focus, dxgi-composition, mlang-font,
   ucrtbase-locale and ucrtbase-strlen);
   wine-speed/check/gdipcheck.c copies parts of gdiplus. The source is the Wine 11.17 tarball that wine-speed/build.sh
   downloads (checked by SHA-256) and the patches in wine-speed/; build.sh rebuilds the ten files

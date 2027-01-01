@@ -43,6 +43,7 @@ typedef struct {
     int64_t slowest_us;
     AVFrame *buffers[N];
     char url[PATH_MAX];
+    struct stat source;
     AVBufferPool *pool;
     size_t pool_size;
     AVBufferRef *hw_device;
@@ -195,6 +196,26 @@ static int open_vaapi(Reader *r, AVCodecParameters *cp) {
     r->vaapi = 1;
     return 0;
 }
+// With an explicit CUDA device FFmpeg can select GPU-only output. Keep
+// decoded pixels in the host buffers used by the BGRA converter.
+static enum AVPixelFormat cuvid_format(AVCodecContext *c, const enum AVPixelFormat *fmts) {
+    (void)c;
+    for (; *fmts != AV_PIX_FMT_NONE; fmts++)
+        if (*fmts == AV_PIX_FMT_NV12)
+            return *fmts;
+    return AV_PIX_FMT_NONE;
+}
+// A cut or a duplicate clip can bring another importer context for the same
+// stream. Recheck the file on a context change so a relink or replacement
+// cannot inherit the old frames. Normal sequential reads need no stat.
+static int unchanged(const Reader *r) {
+    const struct stat *a = &r->source;
+    struct stat b;
+    return !stat(r->fmt->url, &b) && a->st_dev == b.st_dev && a->st_ino == b.st_ino &&
+           a->st_size == b.st_size && a->st_mtim.tv_sec == b.st_mtim.tv_sec &&
+           a->st_mtim.tv_nsec == b.st_mtim.tv_nsec && a->st_ctim.tv_sec == b.st_ctim.tv_sec &&
+           a->st_ctim.tv_nsec == b.st_ctim.tv_nsec;
+}
 static int open_video(Reader *r, const char *name, int idx) {
     char path[PATH_MAX];
     const char *prefix = getenv("WINEPREFIX");
@@ -211,8 +232,7 @@ static int open_video(Reader *r, const char *name, int idx) {
     for (char *p = path; *p; p++)
         if (*p == '\\')
             *p = '/';
-    struct stat sb;
-    if (stat(path, &sb) || !S_ISREG(sb.st_mode))
+    if (stat(path, &r->source) || !S_ISREG(r->source.st_mode))
         return -1;
     if (!__builtin_cpu_supports("avx2"))
         return -1;
@@ -237,8 +257,20 @@ static int open_video(Reader *r, const char *name, int idx) {
         r->codec->thread_count = 4;
         r->codec->opaque = r;
         r->codec->get_buffer2 = pinned_buffer;
-        if (avcodec_open2(r->codec, codec, NULL) < 0)
+        // CUVID otherwise creates and destroys a CUDA context at every cut.
+        // Keep only the device across clips, never the codec or its frames.
+        int cuvid = !strcmp(codec->name, "h264_cuvid") || !strcmp(codec->name, "hevc_cuvid");
+        if (cuvid) {
+            r->codec->get_format = cuvid_format;
+            if (!r->hw_device)
+                av_hwdevice_ctx_create(&r->hw_device, AV_HWDEVICE_TYPE_CUDA, NULL, NULL, 0);
+            if (r->hw_device)
+                r->codec->hw_device_ctx = av_buffer_ref(r->hw_device);
+        }
+        if ((cuvid && !r->codec->hw_device_ctx) || avcodec_open2(r->codec, codec, NULL) < 0) {
             avcodec_free_context(&r->codec);
+            av_buffer_unref(&r->hw_device);
+        }
     }
     // Without NVIDIA's decoder (another GPU, or no CUDA library) decode on the
     // GPU through FFmpeg's VAAPI hardware path (AMD and Intel GPUs).
@@ -605,7 +637,7 @@ static void *prefetch(void *arg) {
     av_frame_free(&before);
 done:
     atomic_store(&active, 0);
-    failed = 1;
+    failed = !stop;
     pthread_cond_broadcast(&signal_frame);
     pthread_mutex_unlock(&lock);
     return NULL;
@@ -633,7 +665,11 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
             return 1;
     }
     Reader *r = &reader;
-    pthread_mutex_lock(&client);
+    // Speculative open hints must not queue behind a seek or a device open.
+    if (image)
+        pthread_mutex_lock(&client);
+    else if (pthread_mutex_trylock(&client))
+        return 1;
     int ok = 0;
     static uintptr_t last_key;
     static char rejected[PATH_MAX];
@@ -642,7 +678,8 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
     int64_t now = av_gettime_relative();
     if (!image && online)
         goto out;
-    if (!online || last_key != (uintptr_t)key || strcmp(url, r->url) || idx != r->idx) {
+    if (!online || idx != r->idx || strcmp(url, r->url) ||
+        (last_key != (uintptr_t)key && !unchanged(r))) {
         // Let the stock path handle other tracks in a multicam edit. Do not
         // tear down a working decoder for each layer or each scaled thumbnail.
         if ((now < retry_at && idx == rejected_idx && !strcmp(url, rejected)) ||
@@ -655,7 +692,13 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
             pthread_cond_broadcast(&signal_frame);
             pthread_mutex_unlock(&lock);
             pthread_join(worker, NULL);
+            AVBufferRef *device = NULL;
+            if (!failed && !r->vaapi) {
+                device = r->hw_device;
+                r->hw_device = NULL;
+            }
             shut(r);
+            r->hw_device = device;
             online = 0;
         }
         if (open_video(r, url, idx) < 0) {
@@ -667,7 +710,6 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
         }
         stop = failed = eof = 0;
         request = MISS;
-        last_key = (uintptr_t)key;
         if (pthread_create(&worker, NULL, prefetch, r)) {
             shut(r);
             goto out;
@@ -676,6 +718,7 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
     }
     if (image && (w != r->width || h != r->height))
         goto out;
+    last_key = (uintptr_t)key;
     last_use = now;
     pthread_mutex_lock(&lock);
     if (failed) {
