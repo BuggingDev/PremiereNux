@@ -529,6 +529,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PP_DIR=DIR` | set by the installer | the Premiere folder in the prefix to start |
 | `PRNUX_PRIORITY=0` *(env)* | 1 | do not run Premiere in its own systemd scope, ahead of other applications for CPU and disk |
 | `PRNUX_PANEL_FIX=0` *(env)* | 1 | disable [black popup cleanup](docs/how-it-works.md#leftover-black-popups) on X11 and Xwayland |
+| `PRNUX_FOCUS_GUARD=0` | 1 | allow Premiere to request focus again after switching to another app on X11 or Xwayland |
 | `PRNUX_STRIP_FIX=0` | 1 | disable the Premiere 27 monitor seam correction in the X11 drop library (MIT-SHM) |
 | `PRNUX_DROP_FIX=0` *(env)* | 1 | leave out the drop library (a dialog after a file drop may freeze, and the eyedroppers take black on Xwayland) |
 | `PRNUX_MENU_FIX=0` | 1 | leave out the menu library (Wine can end Premiere when a menu changes while it is open, [details](docs/how-it-works.md#menus-that-change-while-they-are-open)) |

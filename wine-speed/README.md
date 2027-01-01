@@ -18,7 +18,7 @@ or puts back, the runner's own files. What the files change and how it was measu
 | `dxgi.dll`, `dcomp.dll` | `dlls/dxgi`, `dlls/dcomp` | `dxgi-composition` | composition swapchains and a DirectComposition device for Wine's own Direct3D, for a program that draws with Direct2D through them (Mister Horse Product Manager, which takes them in place of DXVK's alone); DXVK programs, Premiere among them, do not load them | `DXGI_SHA`, `DCOMP_SHA` |
 | `mlang.dll` | `dlls/mlang` | `mlang-font` | a font for each text that Premiere draws, without opening the system's fonts one by one | `MLANG_SHA` |
 | `ucrtbase.dll` | `dlls/ucrtbase` (from `dlls/msvcrt`) | `ucrtbase-locale`, `ucrtbase-strlen` | the C library: a thread can read a number while another one changes the locale, which ended some starts of Premiere; `strlen` and `wcslen` read eight bytes at a time | `UCRTBASE_SHA` |
-| `winex11.so` | `dlls/winex11.drv` | `winex11-alpha`, `winex11-splash` | OpenGL window formats with alpha on Wine's X11 driver with EGL, which NVIDIA's EGL gives only with a 32-bit X visual (BCC Title Studio's Composite view needs one); a question that a program asks while it starts opens above its splash screen, not hidden under it | `WINEX11_SHA` |
+| `winex11.so` | `dlls/winex11.drv` | `winex11-alpha`, `winex11-splash`, `winex11-focus` | keeps Premiere from requesting activation in the background. OpenGL window formats with alpha on Wine's X11 driver with EGL, which NVIDIA's EGL gives only with a 32-bit X visual (BCC Title Studio's Composite view needs one); a question that a program asks while it starts opens above its splash screen, not hidden under it | `WINEX11_SHA` |
 
 - `staging/` holds the patches of wine-staging 11.17 that the TkG staging runner has for gdiplus, winmm, comdlg32,
   winepulse and Wine's X11 driver (`winex11-Window_Style`, `wintab32-improvements`), so that the files of this folder
@@ -32,7 +32,9 @@ or puts back, the runner's own files. What the files change and how it was measu
   patched `gdiplus.dll` and compares every result, `gdipbench.sh` times text and images with each,
   `fontlist.sh` checks that one unreadable font does not take the font list away, `locale.sh` reads numbers while
   another thread changes the locale, and `avclock.sh` shows the sound clock
-  that a video player sees. Without Wine, `tests/wine_speed.sh` runs the changed region and pixel
+  that a video player sees. Run `bash wine-speed/check/focus.sh /path/to/runner` with the patched runner,
+  Xvfb, xauth and python-xlib to check background activation and switching back in an isolated Wine prefix.
+  Without Wine, `tests/wine_speed.sh` runs the changed region and pixel
   functions next to the original ones (`gdipcheck.c`) and checks the file lists of the Wayland driver's drops
   (`uricheck.c`) ([docs/development.md](../docs/development.md#tests)).
 

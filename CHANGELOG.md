@@ -7,6 +7,11 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- The native video reader reuses the CUDA device across cuts and keeps cached frames when another importer
+  requests the same unchanged source. File-open hints no longer wait for a busy reader.
+- On X11 and Xwayland, Premiere stops requesting activation while another app has focus after Alt+Tab.
+  Set `PRNUX_FOCUS_GUARD=0` to restore Wine's usual behavior.
+
 - Premiere takes about 1.2 GB less memory, and its window comes about 1 s sooner when the programs are not in the page
   cache. A new library, `image-maps/`, maps Adobe's programs where Wine copied them. It needs 1.6 GB on the disk and
   works from the second start on. See [the measurements](docs/performance.md#memory-for-premieres-programs).

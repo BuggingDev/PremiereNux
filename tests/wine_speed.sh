@@ -309,11 +309,11 @@ if [ -n "$TARBALL" ] && [ -f "$TARBALL" ] && command -v patch > /dev/null 2>&1; 
     tar -xJf "$TARBALL" -C "$t/x" --strip-components=1 wine-11.17/dlls/winex11.drv wine-11.17/dlls/wintab32/context.c
     applied=1
     for p in wine-speed/staging/*winex11*.patch wine-speed/staging/*wintab32*.patch \
-        wine-speed/winex11-alpha.patch wine-speed/winex11-splash.patch; do
+        wine-speed/winex11-alpha.patch wine-speed/winex11-splash.patch wine-speed/winex11-focus.patch; do
         patch -d "$t/x" -p1 --quiet --forward < "$p" > /dev/null ||
             { echo "wine_speed: FAILED: $p does not apply"; applied=0; fail=1; }
     done
-    [ "$applied" = 0 ] || echo "wine_speed: winex11-alpha.patch and winex11-splash.patch apply to Wine 11.17 with staging/"
+    [ "$applied" = 0 ] || echo "wine_speed: winex11-alpha.patch, winex11-splash.patch and winex11-focus.patch apply to Wine 11.17 with staging/"
 fi
 
 # the composition patch applies to dxgi, dcomp and the private dxgi interfaces

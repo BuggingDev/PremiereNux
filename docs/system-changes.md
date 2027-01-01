@@ -204,7 +204,7 @@ prefix, and Adobe's `Set-up.exe` does its own network traffic, as it does on Win
 | `wine-speed/comdlg32.dll` | `wine-speed/build.sh` | Wine 11.17 with `staging/`, `comdlg32-state.patch` and `comdlg32-import.patch` | `COMDLG32_SHA` |
 | `wine-speed/winepulse.so` | `wine-speed/build.sh` | Wine 11.17 with `staging/` and `winepulse-clock.patch` | `WINEPULSE_SHA` |
 | `wine-speed/winewayland.so` | `wine-speed/build.sh` | Wine 11.17 with `winewayland-dnd.patch` and `winewayland-frame.patch` | `WINEWAYLAND_SHA` |
-| `wine-speed/winex11.so` | `wine-speed/build.sh` | Wine 11.17 with `staging/`, `winex11-alpha.patch` and `winex11-splash.patch` | `WINEX11_SHA` |
+| `wine-speed/winex11.so` | `wine-speed/build.sh` | Wine 11.17 with `staging/`, `winex11-alpha.patch`, `winex11-splash.patch` and `winex11-focus.patch` | `WINEX11_SHA` |
 | `wine-speed/dxgi.dll` | `wine-speed/build.sh` | Wine 11.17 with `dxgi-composition.patch` | `DXGI_SHA` |
 | `wine-speed/dcomp.dll` | `wine-speed/build.sh` | Wine 11.17 with `dxgi-composition.patch` | `DCOMP_SHA` |
 | `wine-speed/mlang.dll` | `wine-speed/build.sh` | Wine 11.17 with `mlang-font.patch` | `MLANG_SHA` |
