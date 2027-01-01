@@ -55,6 +55,9 @@ typedef struct {
     AVRational time_base, rate;
 } Reader;
 static Reader reader;
+// Reopening the CUDA device creates a new CUDA context (90 to 210 ms). Keep it
+// for the life of the process; idle shutdown releases only frames and codec.
+static AVBufferRef *cuda_device;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER, client = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t signal_frame = PTHREAD_COND_INITIALIZER;
 // One bounded ring per process (at most 352 MiB of decoded 4:2:0 frames, or
@@ -282,23 +285,39 @@ static int cuda_decoder(const AVCodec *c) {
     }
     return 0;
 }
+// MOV and MP4 carry the AVC configuration in the file header. For the native
+// NVDEC path, which checks colors and layout on every decoded frame, a stream
+// probe reads the bitstream for 10 to 60 ms and adds nothing. Other files keep it.
+static int header_avc(const AVFormatContext *fmt, int idx) {
+    const AVStream *st = fmt->streams[idx];
+    const AVCodecParameters *cp = st->codecpar;
+    return cp->codec_type == AVMEDIA_TYPE_VIDEO && simple_avc(st) &&
+           cp->width * cp->height <= 2560 * 1440 &&
+           av_cmp_q(st->avg_frame_rate, (AVRational){60, 1}) <= 0;
+}
 static int open_video(Reader *r) {
     int idx = r->idx;
-    if (avformat_find_stream_info(r->fmt, NULL) < 0 || (unsigned)idx >= r->fmt->nb_streams)
+    if ((unsigned)idx >= r->fmt->nb_streams)
+        return -1;
+    const char *opt = getenv("PRNUX_FAST_CUTS");
+    int fast = (!opt || strcmp(opt, "0")) && header_avc(r->fmt, idx) &&
+               cuda_decoder(avcodec_find_decoder(AV_CODEC_ID_H264));
+    int unprobed = fast;
+    if (!fast && avformat_find_stream_info(r->fmt, NULL) < 0)
         return -1;
     r->st = r->fmt->streams[idx];
     AVCodecParameters *cp = r->st->codecpar;
     if ((cp->field_order != AV_FIELD_PROGRESSIVE && cp->field_order != AV_FIELD_UNKNOWN) ||
         !supported_size(cp->width, cp->height) || (cp->codec_id != AV_CODEC_ID_H264 && cp->codec_id != AV_CODEC_ID_HEVC) ||
-        cp->format != AV_PIX_FMT_YUV420P || cp->color_space != AVCOL_SPC_BT709 ||
-        cp->color_range != AVCOL_RANGE_MPEG || r->st->avg_frame_rate.num <= 0 ||
-        r->st->avg_frame_rate.den <= 0)
+        (fast ? !simple_avc(r->st) : (cp->format != AV_PIX_FMT_YUV420P ||
+         cp->color_space != AVCOL_SPC_BT709 || cp->color_range != AVCOL_RANGE_MPEG)) ||
+        r->st->avg_frame_rate.num <= 0 || r->st->avg_frame_rate.den <= 0)
         return -1;
     const AVCodec *codec = avcodec_find_decoder_by_name(cp->codec_id == AV_CODEC_ID_HEVC ? "hevc_cuvid" : "h264_cuvid");
     // Keep pipelined CUVID for high frame rates and large pictures.
-    int fast = simple_avc(r->st) && cp->width * cp->height <= 2560 * 1440 &&
+    if (!fast)
+        fast = simple_avc(r->st) && cp->width * cp->height <= 2560 * 1440 &&
                av_cmp_q(r->st->avg_frame_rate, (AVRational){60, 1}) <= 0;
-    const char *opt = getenv("PRNUX_FAST_CUTS");
     if (opt && !strcmp(opt, "0"))
         fast = 0;
     if (fast && codec && !strcmp(codec->name, "h264_cuvid")) {
@@ -323,8 +342,12 @@ static int open_video(Reader *r) {
         int cuvid = !strcmp(codec->name, "h264_cuvid") || !strcmp(codec->name, "hevc_cuvid");
         if (cuvid || r->nvdec) {
             r->codec->get_format = r->nvdec ? cuda_format : cuvid_format;
-            if (!r->hw_device)
-                av_hwdevice_ctx_create(&r->hw_device, AV_HWDEVICE_TYPE_CUDA, NULL, NULL, 0);
+            if (!r->hw_device) {
+                if (cuda_device)
+                    r->hw_device = av_buffer_ref(cuda_device);
+                else if (!av_hwdevice_ctx_create(&r->hw_device, AV_HWDEVICE_TYPE_CUDA, NULL, NULL, 0))
+                    cuda_device = av_buffer_ref(r->hw_device);
+            }
             if (r->hw_device)
                 r->codec->hw_device_ctx = av_buffer_ref(r->hw_device);
         }
@@ -336,6 +359,21 @@ static int open_video(Reader *r) {
     }
     // Without NVIDIA's decoder (another GPU, or no CUDA library) decode on the
     // GPU through FFmpeg's VAAPI hardware path (AMD and Intel GPUs).
+    if (!r->codec && unprobed) {
+        // The NVDEC path did not open after all. VAAPI has no frame check of
+        // its own, so probe the stream and enforce its colors before use.
+        if (avformat_find_stream_info(r->fmt, NULL) < 0 || (unsigned)idx >= r->fmt->nb_streams)
+            return -1;
+        r->st = r->fmt->streams[idx];
+        cp = r->st->codecpar;
+        if (cp->format != AV_PIX_FMT_YUV420P || cp->color_space != AVCOL_SPC_BT709 ||
+            cp->color_range != AVCOL_RANGE_MPEG || cp->field_order != AV_FIELD_PROGRESSIVE)
+            return -1;
+        fast = simple_avc(r->st) && cp->width * cp->height <= 2560 * 1440 &&
+               av_cmp_q(r->st->avg_frame_rate, (AVRational){60, 1}) <= 0;
+        if (opt && !strcmp(opt, "0"))
+            fast = 0;
+    }
     if (!r->codec && open_vaapi(r, cp) < 0)
         return -1;
     r->pkt = av_packet_alloc();
@@ -655,7 +693,8 @@ static void *prefetch(void *arg) {
             until.tv_sec += 15;
             if (pthread_cond_timedwait(&signal_frame, &lock, &until) == ETIMEDOUT &&
                 pthread_mutex_trylock(&client) == 0) {
-                // Free GPU and host buffers while Premiere sits idle.
+                // Free host buffers and the decoder while Premiere sits idle.
+                // The CUDA device stays, so the next start needs no new context.
                 atomic_store(&active, 0);
                 pthread_mutex_unlock(&lock);
                 av_frame_free(&before);

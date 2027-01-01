@@ -7,6 +7,12 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- Playback starts 4 times sooner after Premiere was idle: the native reader keeps its CUDA device when it
+  releases frames and decoder after 15 idle seconds, about 100 ms less for the next start. It also skips the
+  stream probe for MP4 and MOV clips on the native NVDEC path, where the header already holds the AVC
+  configuration and each decoded frame is checked. See
+  [the measurements](docs/performance.md#holding-decoded-frames).
+
 - Premiere can reopen when Adobe’s relaunch helper stays behind in a shared Wine prefix.
   An open editor still blocks a second launch.
 

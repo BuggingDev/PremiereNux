@@ -365,6 +365,28 @@ on those requests, but does not prevent them: one of four first playbacks still 
 Three other ideas gave no gain in Premiere and are not included: copying BGRA frames with several threads, page-locked
 buffers for Continuum's OpenCL transfers, and sleeping in place of spinning while OpenCL works.
 
+### Starting playback after an idle pause
+
+Replaying the 36 clips of the TiklamaSpami v5 sequence (2560×1440, 60 fps H.264, a keyframe every 15 frames) through
+the importer ABI on an RTX 4060 Ti, 2,000 full-size requests per run. Between clips the test paused for 16 s, longer
+than the 15 s after which the reader releases its frames and decoder:
+
+| First frame of the next clip | Before | After |
+| --- | ---: | ---: |
+| Three restarts each | 207–248 ms | 44–50 ms |
+| Pause under 15 s (reader still holds its frames) | 6–12 ms | 6–12 ms |
+
+All 2,000 frames had the same pixels as before. Two things took the time: opening the file ran the stream probe
+(`avformat_find_stream_info`, 10 to 41 ms on these clips) and the released decoder made a new CUDA context (about 100
+to 210 ms). MP4 and MOV headers already hold the AVC configuration, so the native NVDEC path, which checks colors and
+layout on every decoded frame, now skips the probe. The CUDA device stays after idle shutdown and is reused.
+The remaining 40 ms is the first NVDEC decode when the GPU has been idle, and a start in the middle of a keyframe
+group decodes the frames before it at about 3 to 4 ms each.
+
+Across cuts with 370 ms between clips the change stays within the run-to-run noise: median first frame 8.4 ms before
+and 7.1 ms after, 33 of 35 cuts within 16.67 ms in both runs (2,000 frames each, same pixels). The two slowest cuts
+start at frames 18 and 24 of their files, after the keyframe at frame 15, and took 18 to 23 ms and 49 to 53 ms.
+
 ### 4K playback and the alpha channel
 
 A 41.6-second 3840×2160 H.264 clip at 20 fps lost frames at **Full** in Premiere 27.0.1, though the reader had 599 of 600

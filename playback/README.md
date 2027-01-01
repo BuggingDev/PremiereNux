@@ -52,22 +52,27 @@ frame in `image.rs` and handling an async read hint in `async_importer.rs`.
 The patched plug-in also declares footage without alpha as `alphaOpaque`,
 since NukeAV and the reader both fill that channel. Premiere then skips its
 own [copy of each frame](../docs/performance.md#4k-playback-and-the-alpha-channel).
-At a cut the reader discards the old frames and keeps a working CUDA device
-until idle shutdown. For progressive H.264 `avc1` clips without reordered
-frames, up to 60 fps and 2560×1440 pixels by area, it can reuse the NVDEC
-session. The first clip gets a full probe. Subsequent clips need identical
-AVC configuration bytes, dimensions, time base and frame rate, with timestamps
-starting at zero. The reader checks the decoded format and color before use.
-After four forward steps, a matching full-size request for frames 0–30 can
-switch files within the usual 350 ms multicam holdoff. Set `PRNUX_FAST_CUTS=0`
-to use CUVID with a fresh decoder for each file.
+At a cut the reader discards the old frames and keeps a working CUDA device.
+The device also stays when the reader releases its frames and decoder after 15
+idle seconds, so playback starts again without a new CUDA context (about 100
+ms). For progressive H.264 `avc1` clips without reordered frames, up to 60 fps
+and 2560×1440 pixels by area, it can reuse the NVDEC session. For the native
+NVDEC path the MP4 and MOV headers already hold the AVC configuration, so the
+reader skips the stream probe (10 to 60 ms per file); it checks the decoded
+format, color and layout of every frame before use. Other files keep the probe.
+Subsequent clips need identical AVC configuration bytes, dimensions, time base
+and frame rate, with timestamps starting at zero. After four forward steps, a
+matching full-size request for frames 0–30 can switch files within the usual
+350 ms multicam holdoff. Set `PRNUX_FAST_CUTS=0` to use CUVID with a fresh
+decoder for each file.
 
 When multiple importer contexts request the same file and stream, the
 reader checks file identity and timestamps before sharing cached frames.
 Only the context that successfully returned native pixels skips redundant
 speculative decoding. The reader keeps decoded frames as 4:2:0, at most
 352 MiB of them (704 MiB beyond 4K), and converts a frame to BGRA when Premiere asks for it,
-straight into Premiere's buffer. It releases the frames after 15 idle seconds.
+straight into Premiere's buffer. It releases the frames and the decoder after
+15 idle seconds; the CUDA device stays.
 FFmpeg and the driver also use memory for decoding. Forward playback keeps up
 to 112 frames with 48 ahead at 1080p, about 29 with 12 ahead at 3840×2160, or
 14 with 6 ahead at 7680×4320.
