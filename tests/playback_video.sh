@@ -12,7 +12,7 @@ if ! pkg-config --exists 'libavcodec >= 59' libavformat libavutil 'libswscale >=
 fi
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-export WINEPREFIX="$tmp" PRNUX_THREAD_HINTS=0
+export WINEPREFIX="$tmp" PRNUX_THREAD_HINTS=0 PRNUX_FAST_CUTS=1
 mkdir -p "$tmp/dosdevices/c:"
 # shellcheck disable=SC2046
 cc -O2 -pthread -Wall -Wextra -o "$tmp/check" tests/playback_video.c \
@@ -37,7 +37,13 @@ ffmpeg -nostdin -loglevel error -y -f lavfi -i "testsrc2=size=642x360:rate=30" \
     -frames:v 170 -c:v libx264 -threads 3 -g 12 -bf 2 -preset ultrafast \
     -colorspace bt709 -color_range tv "$tmp/dosdevices/c:/test.MP4"
 TEST_GAP=1 timeout 45 "$tmp/check" 642 360 170
-BF=0 clip 642 360 170  # without reordered frames
+# Same AVC configuration and timestamps, different pixels at every position.
+ffmpeg -nostdin -loglevel error -y -f lavfi -i "testsrc2=size=642x360:rate=30" \
+    -vf negate -frames:v 170 -c:v libx264 -threads 3 -g 12 -bf 0 -preset ultrafast \
+    -colorspace bt709 -color_range tv "$tmp/dosdevices/c:/cut.MP4"
+TEST_CUT=1 BF=0 clip 642 360 170  # without reordered frames
+cp "$tmp/dosdevices/c:/test.MP4" "$tmp/dosdevices/c:/other.MP4"
+PRNUX_FAST_CUTS=0 TEST_OPT_OUT=1 timeout 45 "$tmp/check" 642 360 170
 clip 720 1280 8
 clip 1920 1080 170
 clip 2560 1440 8

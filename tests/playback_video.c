@@ -206,6 +206,39 @@ int main(int argc, char **argv) {
             assert(frame(back[i], 0) == sums[back[i]]);
         assert(flushes == before);
     }
+    if (getenv("TEST_OPT_OUT") || reader.vaapi || reader.st->codecpar->video_delay)
+        assert(!reader.avcc && !reader.nvdec);
+    if (getenv("TEST_CUT") && !reader.vaapi) {
+        assert(reader.avcc);
+        if (getenv("TEST_NVDEC") && !strcmp(getenv("TEST_NVDEC"), "1"))
+            assert(reader.nvdec);
+        AVFormatContext *candidate = NULL;
+        struct stat source;
+        const char *cut = "C:\\cut.MP4";
+        assert(!open_input(cut, 0, &candidate, &source));
+        AVStream *st = candidate->streams[0];
+        assert(compatible(&reader, st));
+        st->codecpar->extradata[reader.avcc_size - 1] ^= 1;
+        assert(!compatible(&reader, st));
+        st->codecpar->extradata[reader.avcc_size - 1] ^= 1;
+        st->codecpar->color_range = AVCOL_RANGE_JPEG;
+        assert(!compatible(&reader, st));
+        avformat_close_input(&candidate);
+        // An isolated request from another track cannot steal this reader.
+        assert(frame(0, 0) == sums[0]);
+        assert(Read(cut, image, 0, image) && Active(&key));
+        for (int i = 1; i <= 6; i++)
+            assert(frame(i, 0) == sums[i]);
+        int before = flushes;
+        url = cut;
+        for (int i = 0; i <= 6; i++)
+            assert(frame(i, 0) != sums[i]);
+        assert(reader.codec == original && flushes == before + 1);
+        url = "C:\\test.MP4";
+        for (int i = 0; i <= 6; i++)
+            assert(frame(i, 0) == sums[i]);
+        assert(reader.codec == original && flushes == before + 2);
+    }
     if (w == 642 && !getenv("TEST_GAP")) {
         // Change files after the multicam holdoff. Retain a reference so
         // allocator address reuse cannot masquerade as the same device.

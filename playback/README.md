@@ -1,7 +1,7 @@
 # Full-size playback on NVIDIA and AMD
 
 This optional PremiereNux module uses the Linux FFmpeg H.264 and HEVC hardware decoders.
-On NVIDIA it uses CUVID (NVDEC). On AMD and Intel GPUs it uses VAAPI (FFmpeg's
+On NVIDIA it uses NVDEC through FFmpeg’s H.264 decoder or CUVID. On AMD and Intel GPUs it uses VAAPI (FFmpeg's
 `vaapi` hardware device through a DRM render node, for example
 `/dev/dri/renderD128`), when the CUVID decoder is not available or cannot open.
 `PRNUX_VAAPI_DEVICE` names another render node.
@@ -52,9 +52,17 @@ frame in `image.rs` and handling an async read hint in `async_importer.rs`.
 The patched plug-in also declares footage without alpha as `alphaOpaque`,
 since NukeAV and the reader both fill that channel. Premiere then skips its
 own [copy of each frame](../docs/performance.md#4k-playback-and-the-alpha-channel).
-At a cut between files the reader releases the old frames and codec but keeps a
-working CUDA device for the next decoder. It still releases the device on idle
-shutdown. When multiple importer contexts request the same file and stream, the
+At a cut the reader discards the old frames and keeps a working CUDA device
+until idle shutdown. For progressive H.264 `avc1` clips without reordered
+frames, up to 60 fps and 2560×1440 pixels by area, it can reuse the NVDEC
+session. The first clip gets a full probe. Subsequent clips need identical
+AVC configuration bytes, dimensions, time base and frame rate, with timestamps
+starting at zero. The reader checks the decoded format and color before use.
+After four forward steps, a matching full-size request for frames 0–30 can
+switch files within the usual 350 ms multicam holdoff. Set `PRNUX_FAST_CUTS=0`
+to use CUVID with a fresh decoder for each file.
+
+When multiple importer contexts request the same file and stream, the
 reader checks file identity and timestamps before sharing cached frames.
 Only the context that successfully returned native pixels skips redundant
 speculative decoding. The reader keeps decoded frames as 4:2:0, at most
@@ -67,11 +75,11 @@ The frames behind the playhead cover the step back that Premiere makes when
 playback stops. During reverse playback, the decoder retains up to 48 earlier
 frames on a seek and prepares just two ahead.
 Without reordered frames, a step back or a forward jump past a keyframe
-continues at the keyframe without a decoder flush, which would destroy the
-NVDEC session. Other forward jumps decode the frames between, without
+continues at the keyframe without a decoder flush, which would destroy a
+CUVID session. Other forward jumps decode the frames between, without
 converting them. Streams with reordered frames flush on a step back and on
 jumps of more than 120 frames.
-The decoder writes into pinned memory where CUDA allows it. Four threads share
+CUVID writes into pinned memory where CUDA allows it. Four threads share
 the conversion of frames wider than 1920 pixels. It gives the pixels of
 libswscale with accurate rounding and full chroma interpolation.
 Preview time follows the source timestamps.
@@ -121,8 +129,8 @@ tools/benchmark-playback.sh /path/to/1080p.mp4 /tmp/before.c
 
 Run these from the repository root with FFmpeg development headers and
 libx264. The first run uses software decoding for machines without an NVIDIA
-GPU. The second runs the production CUVID decoder. Each run generates
-temporary clips up to 3840×2160 (7680×4320 with libx265), checks frame order, reverse reads, forward jumps,
+GPU. The second exercises both NVDEC paths. Each run generates
+temporary clips up to 3840×2160 (7680×4320 with libx265), checks frame order, rapid cuts between different pictures, reverse reads, forward jumps,
 timestamp gaps, buffer sizes, row padding and pixels, then removes the clips.
 
 ```sh

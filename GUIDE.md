@@ -506,6 +506,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_OPENCL=0` | 1 on AMD | leave out `premierenux_opencl.so`: Premiere does not see Rusticl as an AMD OpenCL platform and renders in software |
 | `PRNUX_OPENCL_RENDERER=0` | 1 on AMD | do not set the OpenCL renderer in the projects the launcher opens |
 | `PRNUX_LOCALE_FIX=0` | 1 | keep a Turkish (`tr_TR`) locale for Premiere (see [Troubleshooting](#troubleshooting)) |
+| `PRNUX_FAST_CUTS=0` | 1 | turn off [NVDEC session reuse](playback/README.md) across matching H.264 clips |
 | `PRNUX_NVDEC=0` | 1 when installed | let NukeAV handle all frames without the [optional native reader](playback/README.md) |
 | `PRNUX_VIDEO_TRACE=1` | 0 | log native cache hits, seeks, fallbacks and request times for `scripts/doctor.sh` |
 | `PRNUX_NATIVE_LAUNCH=0` | 1 | use Python launch preparation, pactl audio discovery and pgrep to find a running Premiere |

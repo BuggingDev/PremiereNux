@@ -265,7 +265,7 @@ if [ -n "$LAST" ] && [ -d "$LAST" ]; then
     [ -s "$LAST/settings.log" ] && sed 's/^/  settings: /' "$LAST/settings.log" | head -n 6
     [ -f "$LAST/panels.log" ] && printf '  windows:  %s empty popup window(s) moved behind Premiere\n' "$(grep -c '^Lowering' "$LAST/panels.log")"
     # Show only decoder metadata. A file path or clip name need not go into the report.
-    awk '/^PremiereNux: (h264|hevc)_(cuvid|vaapi) [0-9]+x[0-9]+ BT.709 full-size playback/ { mode=$0; stats="" }
+    awk '/^PremiereNux: (h264|hevc)_(cuvid|nvdec|vaapi) [0-9]+x[0-9]+ BT.709 full-size playback/ { mode=$0; stats="" }
          /^prdecode: pos=/ { stats=$0 }
          END { if (mode) print "  decoder:  " substr(mode, 14); if (stats) print "  delivery: " substr(stats, 11) }' \
         "$LAST/err.log" 2> /dev/null

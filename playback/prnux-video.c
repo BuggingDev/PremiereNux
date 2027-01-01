@@ -47,7 +47,12 @@ typedef struct {
     AVBufferPool *pool;
     size_t pool_size;
     AVBufferRef *hw_device;
-    int vaapi;
+    int vaapi, nvdec, forward;
+    // Immutable while the worker owns the demuxer. Do not inspect a live
+    // AVStream from the thread deciding whether a cut is compatible.
+    uint8_t *avcc;
+    int avcc_size;
+    AVRational time_base, rate;
 } Reader;
 static Reader reader;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER, client = PTHREAD_MUTEX_INITIALIZER;
@@ -216,12 +221,11 @@ static int unchanged(const Reader *r) {
            a->st_mtim.tv_nsec == b.st_mtim.tv_nsec && a->st_ctim.tv_sec == b.st_ctim.tv_sec &&
            a->st_ctim.tv_nsec == b.st_ctim.tv_nsec;
 }
-static int open_video(Reader *r, const char *name, int idx) {
+static int open_input(const char *name, int idx, AVFormatContext **fmt, struct stat *source) {
     char path[PATH_MAX];
     const char *prefix = getenv("WINEPREFIX");
     if (!prefix || *prefix != '/' || !name || strlen(name) >= PATH_MAX)
         return -1;
-    strcpy(r->url, name);
     if (!strncmp(name, "\\\\?\\", 4))
         name += 4;
     if (!isalpha((unsigned char)name[0]) || name[1] != ':' || name[2] != '\\')
@@ -232,13 +236,55 @@ static int open_video(Reader *r, const char *name, int idx) {
     for (char *p = path; *p; p++)
         if (*p == '\\')
             *p = '/';
-    if (stat(path, &r->source) || !S_ISREG(r->source.st_mode))
+    if (stat(path, source) || !S_ISREG(source->st_mode))
         return -1;
     if (!__builtin_cpu_supports("avx2"))
         return -1;
     const AVInputFormat *mov = av_find_input_format("mov");
-    if (!mov || avformat_open_input(&r->fmt, path, mov, NULL) < 0 ||
-        avformat_find_stream_info(r->fmt, NULL) < 0 || (unsigned)idx >= r->fmt->nb_streams)
+    if (!mov || avformat_open_input(fmt, path, mov, NULL) < 0)
+        return -1;
+    if ((unsigned)idx >= (*fmt)->nb_streams) {
+        avformat_close_input(fmt);
+        return -1;
+    }
+    return 0;
+}
+// FFmpeg's H.264 decoder can flush its references without destroying the
+// NVDEC session. Limit reuse to progressive AVC with no reordered pictures.
+static int simple_avc(const AVStream *st) {
+    const AVCodecParameters *cp = st->codecpar;
+    return cp->codec_type == AVMEDIA_TYPE_VIDEO && cp->codec_id == AV_CODEC_ID_H264 &&
+           cp->codec_tag == MKTAG('a', 'v', 'c', '1') &&
+           cp->extradata && cp->extradata_size >= 7 && cp->extradata_size <= 65536 &&
+           cp->extradata[0] == 1 && !cp->video_delay &&
+           (cp->format == AV_PIX_FMT_NONE || cp->format == AV_PIX_FMT_YUV420P) &&
+           (cp->field_order == AV_FIELD_PROGRESSIVE || cp->field_order == AV_FIELD_UNKNOWN) &&
+           (cp->color_range == AVCOL_RANGE_UNSPECIFIED || cp->color_range == AVCOL_RANGE_MPEG) &&
+           (cp->color_space == AVCOL_SPC_UNSPECIFIED || cp->color_space == AVCOL_SPC_BT709) &&
+           st->start_time == 0 && st->nb_frames > 0 && st->avg_frame_rate.num > 0 && st->avg_frame_rate.den > 0;
+}
+static enum AVPixelFormat cuda_format(AVCodecContext *c, const enum AVPixelFormat *fmts) {
+    (void)c;
+    for (; *fmts != AV_PIX_FMT_NONE; fmts++)
+        if (*fmts == AV_PIX_FMT_CUDA)
+            return *fmts;
+    return AV_PIX_FMT_NONE;
+}
+static int cuda_decoder(const AVCodec *c) {
+    if (!c)
+        return 0;
+    for (int i = 0; ; i++) {
+        const AVCodecHWConfig *config = avcodec_get_hw_config(c, i);
+        if (!config)
+            break;
+        if (config->pix_fmt == AV_PIX_FMT_CUDA && (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX))
+            return 1;
+    }
+    return 0;
+}
+static int open_video(Reader *r) {
+    int idx = r->idx;
+    if (avformat_find_stream_info(r->fmt, NULL) < 0 || (unsigned)idx >= r->fmt->nb_streams)
         return -1;
     r->st = r->fmt->streams[idx];
     AVCodecParameters *cp = r->st->codecpar;
@@ -249,25 +295,41 @@ static int open_video(Reader *r, const char *name, int idx) {
         r->st->avg_frame_rate.den <= 0)
         return -1;
     const AVCodec *codec = avcodec_find_decoder_by_name(cp->codec_id == AV_CODEC_ID_HEVC ? "hevc_cuvid" : "h264_cuvid");
+    // Keep pipelined CUVID for high frame rates and large pictures.
+    int fast = simple_avc(r->st) && cp->width * cp->height <= 2560 * 1440 &&
+               av_cmp_q(r->st->avg_frame_rate, (AVRational){60, 1}) <= 0;
+    const char *opt = getenv("PRNUX_FAST_CUTS");
+    if (opt && !strcmp(opt, "0"))
+        fast = 0;
+    if (fast && codec && !strcmp(codec->name, "h264_cuvid")) {
+        const AVCodec *h264 = avcodec_find_decoder(AV_CODEC_ID_H264);
+        if (cuda_decoder(h264)) {
+            codec = h264;
+            r->nvdec = 1;
+        }
+    }
     if (codec) {
         r->codec = avcodec_alloc_context3(codec);
         if (!r->codec || avcodec_parameters_to_context(r->codec, cp) < 0)
             return -1;
         r->codec->pkt_timebase = r->st->time_base;
-        r->codec->thread_count = 4;
+        r->codec->thread_count = r->nvdec ? 1 : 4;
         r->codec->opaque = r;
-        r->codec->get_buffer2 = pinned_buffer;
+        if (!r->nvdec)
+            r->codec->get_buffer2 = pinned_buffer;
         // CUVID otherwise creates and destroys a CUDA context at every cut.
         // Keep only the device across clips, never the codec or its frames.
+        // The native H.264 NVDEC path can also retain the flushed decoder.
         int cuvid = !strcmp(codec->name, "h264_cuvid") || !strcmp(codec->name, "hevc_cuvid");
-        if (cuvid) {
-            r->codec->get_format = cuvid_format;
+        if (cuvid || r->nvdec) {
+            r->codec->get_format = r->nvdec ? cuda_format : cuvid_format;
             if (!r->hw_device)
                 av_hwdevice_ctx_create(&r->hw_device, AV_HWDEVICE_TYPE_CUDA, NULL, NULL, 0);
             if (r->hw_device)
                 r->codec->hw_device_ctx = av_buffer_ref(r->hw_device);
         }
-        if ((cuvid && !r->codec->hw_device_ctx) || avcodec_open2(r->codec, codec, NULL) < 0) {
+        if (((cuvid || r->nvdec) && !r->codec->hw_device_ctx) || avcodec_open2(r->codec, codec, NULL) < 0) {
+            r->nvdec = 0;
             avcodec_free_context(&r->codec);
             av_buffer_unref(&r->hw_device);
         }
@@ -288,8 +350,14 @@ static int open_video(Reader *r, const char *name, int idx) {
             return -1;
     const char *trace = getenv("PRNUX_VIDEO_TRACE");
     r->trace = trace && !strcmp(trace, "1");
-    r->idx = idx;
-    const char *label = r->vaapi ? (cp->codec_id == AV_CODEC_ID_HEVC ? "hevc_vaapi" : "h264_vaapi") : codec->name;
+    if (fast && !r->vaapi && !strcmp(codec->name, "h264")) {
+        r->avcc = av_memdup(cp->extradata, cp->extradata_size);
+        r->avcc_size = cp->extradata_size;
+        r->time_base = r->st->time_base;
+        r->rate = r->st->avg_frame_rate;
+    }
+    const char *label = r->vaapi ? (cp->codec_id == AV_CODEC_ID_HEVC ? "hevc_vaapi" : "h264_vaapi") :
+                        r->nvdec ? "h264_nvdec" : codec->name;
     fprintf(stderr, "PremiereNux: %s %dx%d BT.709 full-size playback (%d slots, %d ahead)\n",
             label, r->width, r->height, r->slots, r->ahead);
     return 0;
@@ -302,23 +370,63 @@ static void shut(Reader *r) {
     av_frame_free(&r->sw);
     av_packet_free(&r->pkt);
     av_buffer_pool_uninit(&r->pool);
+    av_free(r->avcc);
     avcodec_free_context(&r->codec);
     av_buffer_unref(&r->hw_device);
     avformat_close_input(&r->fmt);
     memset(r, 0, sizeof *r);
 }
-static int next(Reader *r) {
+// A matching AVC configuration record includes the sequence and picture
+// parameter sets. Check the decoded frame too before trusting color or layout.
+static int compatible(const Reader *r, const AVStream *st) {
+    const AVCodecParameters *cp = st->codecpar;
+    return r->avcc && simple_avc(st) && cp->width == r->width && cp->height == r->height &&
+           !av_cmp_q(st->time_base, r->time_base) && !av_cmp_q(st->avg_frame_rate, r->rate) &&
+           cp->extradata_size == r->avcc_size && !memcmp(cp->extradata, r->avcc, r->avcc_size);
+}
+// The worker has stopped. Flush reference pictures and invalidate the
+// entire old ring, including timestamps, even when both clips start at zero.
+static void reset_stream(Reader *r) {
+    avcodec_flush_buffers(r->codec);
+    av_packet_unref(r->pkt);
+    av_frame_unref(r->src);
+    av_frame_unref(r->sw);
+    for (int i = 0; i < r->slots; i++) {
+        r->pos[i] = MISS;
+        av_frame_unref(r->buffers[i]);
+    }
+    avformat_close_input(&r->fmt);
+    r->flush = r->reverse = r->forward = 0;
+    r->head = r->requests = r->hits = r->misses = r->seeks = 0;
+    r->slowest_us = 0;
+}
+static int download(Reader *r, AVFrame *f) {
+    AVFrame *sw = r->sw;
+    av_frame_unref(sw);
+    if (av_hwframe_transfer_data(sw, f, 0) < 0)
+        return -1;
+    sw->pts = f->pts;
+    sw->best_effort_timestamp = f->best_effort_timestamp;
+    av_frame_unref(f);
+    av_frame_move_ref(f, sw);
+    return 0;
+}
+static int next(Reader *r, int first) {
     for (;;) {
         int err = avcodec_receive_frame(r->codec, r->src);
         if (!err) {
-            if (r->vaapi) {
-                av_frame_unref(r->sw);
-                if (av_hwframe_transfer_data(r->sw, r->src, 0) < 0)
+            if (r->nvdec) {
+                AVFrame *f = r->src;
+                if (f->format != AV_PIX_FMT_CUDA || !f->hw_frames_ctx ||
+                    ((AVHWFramesContext *)f->hw_frames_ctx->data)->sw_format != AV_PIX_FMT_NV12 ||
+                    f->colorspace != AVCOL_SPC_BT709 || f->color_range != AVCOL_RANGE_MPEG ||
+#ifdef AV_FRAME_FLAG_INTERLACED
+                    (f->flags & AV_FRAME_FLAG_INTERLACED) ||
+#else
+                    f->interlaced_frame ||
+#endif
+                    r->codec->has_b_frames)
                     return -1;
-                r->sw->pts = r->src->pts;
-                r->sw->best_effort_timestamp = r->src->best_effort_timestamp;
-                av_frame_unref(r->src);
-                av_frame_move_ref(r->src, r->sw);
             }
             break;
         }
@@ -349,12 +457,19 @@ static int next(Reader *r) {
     int64_t pts = f->best_effort_timestamp;
     if (pts == AV_NOPTS_VALUE)
         pts = f->pts;
-    if (pts == AV_NOPTS_VALUE || f->width != r->width || f->height != r->height ||
-        (f->format != AV_PIX_FMT_NV12 && f->format != AV_PIX_FMT_YUV420P))
+    if (pts == AV_NOPTS_VALUE || f->width != r->width || f->height != r->height)
         return -1;
     int64_t pos = av_rescale_q(pts - (r->st->start_time == AV_NOPTS_VALUE ? 0 : r->st->start_time),
                                r->st->time_base, av_inv_q(r->st->avg_frame_rate));
     if (pos < 0 || pos > INT_MAX - 1024)
+        return -1;
+    // Leave seek preroll on the GPU. Only the last skipped frame can be
+    // needed later, to fill a timestamp gap or the final one-frame hold.
+    if (r->nvdec && pos < first)
+        return (int)pos;
+    if ((r->nvdec || r->vaapi) && download(r, f) < 0)
+        return -1;
+    if (f->format != AV_PIX_FMT_NV12 && f->format != AV_PIX_FMT_YUV420P)
         return -1;
     return (int)pos;
 }
@@ -495,6 +610,8 @@ static int find(Reader *r, int pos, int end) {
 // Move a decoded frame into the oldest slot. A client that still converts
 // the previous one holds its own reference.
 static int keep(Reader *r, AVFrame *frame, int pos) {
+    if (frame->format == AV_PIX_FMT_CUDA && download(r, frame) < 0)
+        return -1;
     int i = r->head % r->slots;
     r->head++;
     av_frame_unref(r->buffers[i]);
@@ -585,7 +702,7 @@ static void *prefetch(void *arg) {
             seeking = 1;
         }
         pthread_mutex_unlock(&lock);
-        int p = next(r);
+        int p = next(r, seeking ? first : 0);
         pthread_mutex_lock(&lock);
         // A jump can end just beyond the final frame. Publish the actual
         // last image for the one-frame hold and allow a later seek back.
@@ -682,9 +799,23 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
         (last_key != (uintptr_t)key && !unchanged(r))) {
         // Let the stock path handle other tracks in a multicam edit. Do not
         // tear down a working decoder for each layer or each scaled thumbnail.
-        if ((now < retry_at && idx == rejected_idx && !strcmp(url, rejected)) ||
-            (online && now - last_use < 350000))
+        if (now < retry_at && idx == rejected_idx && !strcmp(url, rejected))
             goto out;
+        // Consecutive forward frames followed by the beginning of another
+        // matching stream can cross a cut inside the usual 350 ms holdoff.
+        int busy = online && now - last_use < 350000;
+        if (busy && (!r->avcc || r->forward < 4 || pos > 30 || w != r->width || h != r->height))
+            goto out;
+        AVFormatContext *fmt = NULL;
+        struct stat source;
+        if (open_input(url, idx, &fmt, &source) < 0)
+            goto reject;
+        int reused = online && compatible(r, fmt->streams[idx]);
+        if (busy && !reused) {
+            avformat_close_input(&fmt);
+            r->forward = 0;
+            goto out;
+        }
         atomic_store(&active, 0);
         if (online) {
             pthread_mutex_lock(&lock);
@@ -692,21 +823,30 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
             pthread_cond_broadcast(&signal_frame);
             pthread_mutex_unlock(&lock);
             pthread_join(worker, NULL);
-            AVBufferRef *device = NULL;
-            if (!failed && !r->vaapi) {
-                device = r->hw_device;
-                r->hw_device = NULL;
+            if (failed)
+                reused = 0;
+            if (reused) {
+                reset_stream(r);
+            } else {
+                AVBufferRef *device = NULL;
+                if (!failed && !r->vaapi) {
+                    device = r->hw_device;
+                    r->hw_device = NULL;
+                }
+                shut(r);
+                r->hw_device = device;
             }
-            shut(r);
-            r->hw_device = device;
             online = 0;
         }
-        if (open_video(r, url, idx) < 0) {
-            rejected_idx = idx;
-            retry_at = now + 30000000;
-            snprintf(rejected, sizeof rejected, "%s", url);
+        r->fmt = fmt;
+        r->source = source;
+        r->idx = idx;
+        strcpy(r->url, url);
+        if (reused) {
+            r->st = fmt->streams[idx];
+        } else if (open_video(r) < 0) {
             shut(r);
-            goto out;
+            goto reject;
         }
         stop = failed = eof = 0;
         request = MISS;
@@ -731,8 +871,10 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
         online = 0;
         goto out;
     }
-    if (pos != request)
+    if (pos != request) {
         r->reverse = pos < request && request - pos <= 4;
+        r->forward = pos > request && pos <= request + 4 ? FFMIN(4, r->forward + 1) : 0;
+    }
     request = pos;
     pthread_cond_broadcast(&signal_frame);
     if (!image) {
@@ -766,6 +908,11 @@ int WIN Read(const char *url, void *image, int idx, void *key) {
                     r->seeks, (long long)r->slowest_us);
     }
     pthread_mutex_unlock(&lock);
+    goto out;
+reject:
+    rejected_idx = idx;
+    retry_at = now + 30000000;
+    snprintf(rejected, sizeof rejected, "%s", url);
 out:
     pthread_mutex_unlock(&client);
     return !ok;

@@ -7,6 +7,9 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- Matching H.264 cuts up to 1440p60 can skip repeated stream probes and keep the NVDEC session.
+  Set `PRNUX_FAST_CUTS=0` to disable this optimization.
+
 - The native video reader reuses the CUDA device across cuts and keeps cached frames when another importer
   requests the same unchanged source. File-open hints no longer wait for a busy reader.
 - On X11 and Xwayland, Premiere stops requesting activation while another app has focus after Alt+Tab.
