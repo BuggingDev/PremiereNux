@@ -273,6 +273,14 @@ int main(int argc, char **argv) {
     assert(allocated && allocated <= CACHE_BYTES * (FFMAX(w, h) > 4096 ? 2 : 1));
     printf("%dx%d: %d frames, %d slots, %.1f MiB allocated, seeks matched\n",
            w, h, frames, reader.slots, allocated / 1048576.);
+    AVBufferRef *kept = NULL;
+    if (reader.hw_device && !reader.vaapi)
+        kept = av_buffer_ref(reader.hw_device);
     shut(&reader);
+    if (kept) {
+        // Idle shutdown releases the decoder and frames, but keeps the CUDA device.
+        assert(cuda_device && cuda_device->data == kept->data);
+        av_buffer_unref(&kept);
+    }
     free(GET(uint8_t *, 0x30));
 }
