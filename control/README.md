@@ -62,7 +62,7 @@ Restart the editors to change native profiles. These files accept a **CSS subset
 
 | Premiere, 27.0.1 | After Effects, 27.0.1 |
 | --- | --- |
-| [![Premiere timeline and monitors with the Dusk palette](examples/premiere-dusk.png)](examples/premiere-dusk.png) | [![After Effects workspace with the Dusk palette](examples/ae-dusk.png)](examples/ae-dusk.png) |
+| [![Premiere timeline and monitors with the Dusk palette](../docs/screenshots/premiere-dusk.png)](../docs/screenshots/premiere-dusk.png) | [![After Effects workspace with the Dusk palette](../docs/screenshots/ae-dusk.png)](../docs/screenshots/ae-dusk.png) |
 
 #### Native solid colors
 
