@@ -207,7 +207,14 @@ prnux_prefix_pids() {
         WINEPREFIX="$WINEPREFIX" "$helper" "$mode" && return 0
     fi
     for pid in $(pgrep -u "$(id -u)" -f "$1" 2> /dev/null); do
-        if tr '\0' '\n' 2> /dev/null < "/proc/$pid/environ" | grep -qxF "WINEPREFIX=$WINEPREFIX"; then echo "$pid"; fi
+        if tr '\0' '\n' 2> /dev/null < "/proc/$pid/environ" | grep -qxF "WINEPREFIX=$WINEPREFIX"; then
+            # Match the native check even when Wine leaves the relauncher with an empty argv[0].
+            if [ "$mode" = premiere-pids ] && LC_ALL=C grep -iq '/dvaapprelauncher[.]exe$' "/proc/$pid/maps" 2>/dev/null &&
+                ! LC_ALL=C grep -iq '/Adobe Premiere Pro[.]exe$' "/proc/$pid/maps" 2>/dev/null; then
+                continue
+            fi
+            echo "$pid"
+        fi
     done
 }
 

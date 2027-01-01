@@ -7,6 +7,9 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- Premiere can reopen when Adobe’s relaunch helper stays behind in a shared Wine prefix.
+  An open editor still blocks a second launch.
+
 - Matching H.264 cuts up to 1440p60 can skip repeated stream probes and keep the NVDEC session.
   Set `PRNUX_FAST_CUTS=0` to disable this optimization.
 
