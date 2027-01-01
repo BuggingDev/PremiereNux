@@ -132,6 +132,10 @@ int main(int argc, char **argv) {
     assert(Read("C:\\test.mov", NULL, 0, &key) && !online);
     assert(Read(url, NULL, 0, &key) && online && !Active(&key));
     assert(reader.width == w && reader.height == h);
+    // A hint can arrive while the current caller waits on a seek.
+    pthread_mutex_lock(&client);
+    assert(Read(url, NULL, 0, image));
+    pthread_mutex_unlock(&client);
     GET(int, 4) = w / 2;
     GET(int, 8) = h / 2;
     GET(int, 0x2c) = w * 4;
@@ -148,6 +152,15 @@ int main(int argc, char **argv) {
     for (int i = 0; i < frames; i++)
         sums[i] = frame(i, 0);
     assert(sums[0] != sums[frames - 1]);
+    // A new importer for the same stream can use the same reader, but it
+    // only takes over async hints once a full-size request succeeds.
+    AVCodecContext *original = reader.codec;
+    assert(unchanged(&reader));
+    GET(int, 4) = w / 2;
+    assert(Read(url, image, 0, image) && Active(&key) && !Active(image));
+    GET(int, 4) = w;
+    assert(!Read(url, image, 0, image) && Active(image) && !Active(&key));
+    assert(reader.codec == original && frame(frames - 1, 0) == sums[frames - 1]);
     if (getenv("TEST_GAP"))
         assert(sums[94] == sums[95] && sums[96] != sums[95]);
     assert(frame(frames, 0) == sums[frames - 1]);
@@ -192,6 +205,27 @@ int main(int argc, char **argv) {
         for (unsigned i = 0; i < sizeof back / sizeof *back; i++)
             assert(frame(back[i], 0) == sums[back[i]]);
         assert(flushes == before);
+    }
+    if (w == 642 && !getenv("TEST_GAP")) {
+        // Change files after the multicam holdoff. Retain a reference so
+        // allocator address reuse cannot masquerade as the same device.
+        AVBufferRef *device = NULL;
+        if (reader.hw_device && !reader.vaapi)
+            device = av_buffer_ref(reader.hw_device);
+        if (getenv("TEST_NVDEC") && !strcmp(getenv("TEST_NVDEC"), "1"))
+            assert(device);
+        assert(frame(0, 0) == sums[0]);
+        av_usleep(360000);
+        url = "C:\\other.MP4";
+        assert(frame(0, 0) == sums[0]);
+        if (device) {
+            assert(reader.hw_device && reader.hw_device->data == device->data);
+            av_buffer_unref(&device);
+        }
+        // A replacement at the same path must not keep the cached frames.
+        assert(unchanged(&reader));
+        assert(unlink(reader.fmt->url) == 0);
+        assert(!unchanged(&reader));
     }
     pthread_mutex_lock(&lock);
     stop = 1;
