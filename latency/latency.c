@@ -233,6 +233,31 @@ static int editor_command(int dir, const char *name)
     return match;
 }
 
+// Wine's Adobe relaunch helper can outlive the editor with the editor path
+// in its arguments. Exclude only a confirmed helper, never a mapped editor.
+static int relauncher(int dir, const char *name)
+{
+    int fd = openat(dir, "maps", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    FILE *f = fdopen(fd, "r");
+    if (!f) { close(fd); return 0; }
+    size_t size = 0;
+    char *line = NULL;
+    int helper = 0;
+    while (getline(&line, &size, f) > 0) {
+        char *file = strrchr(line, '/');
+        if (!file) continue;
+        file++;
+        file[strcspn(file, "\n")] = 0;
+        if (!strcasecmp(file, name)) { helper = 0; break; }
+        if (!strcasecmp(file, "dvaapprelauncher.exe")) helper = 1;
+    }
+    int skip = helper && feof(f);
+    free(line);
+    fclose(f);
+    return skip;
+}
+
 static int prefix_pids(const char *name)
 {
     const char *prefix = getenv("WINEPREFIX");
@@ -250,7 +275,7 @@ static int prefix_pids(const char *name)
         int dir = openat(dirfd(proc), entry->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (dir < 0) continue;
         if (!fstat(dir, &st) && st.st_uid == uid && (!name || editor_command(dir, name)) &&
-            same_prefix(dir, prefix)) printf("%d\n", pid);
+            same_prefix(dir, prefix) && (!name || !relauncher(dir, name))) printf("%d\n", pid);
         close(dir);
     }
     closedir(proc);

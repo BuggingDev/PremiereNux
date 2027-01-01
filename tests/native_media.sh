@@ -36,6 +36,36 @@ try:
 finally:
     child.communicate(b"\n", timeout=5)
 
+# A Wine relaunch helper can remain in a shared prefix after Premiere
+# exits. Its target path alone must not block the next launch. Map the
+# images in stand-ins so both PID detectors see real /proc entries.
+editor = "Adobe Premiere Pro.exe"
+helper = "dvaapprelauncher.exe"
+for name in (editor, helper):
+    (prefix / name).write_bytes(b"test")
+standin = """
+import mmap, sys
+images = []
+for path in sys.argv[1:-1]:
+    with open(path, 'rb') as f:
+        images.append(mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ))
+print('ready', flush=True)
+input()
+"""
+for files in ([helper], [editor], [helper, editor]):
+    cmd = [sys.executable, "-c", standin, *(str(prefix / name) for name in files), editor]
+    child = subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        assert child.stdout.readline() == b"ready\n"
+        for native in ("1", "0"):
+            config = dict(env, PRNUX_CONFIG="/dev/null", PRNUX_NATIVE_LAUNCH=native)
+            for pattern in ("Adobe Premiere Pro[.]exe", "."):
+                check = ['bash', '-c', '. "$PRNUX_HOME/scripts/common.sh"; prnux_prefix_pids "$1"', 'check', pattern]
+                pids = subprocess.check_output(check, env=config, text=True).splitlines()
+                assert (str(child.pid) in pids) == (pattern == "." or editor in files), (native, pattern, files)
+    finally:
+        child.communicate(b"\n", timeout=5)
+
 fonts = prefix / "drive_c/windows/Fonts"
 fonts.mkdir(parents=True)
 for name in ("Tahoma.ttf", "tahomabd.ttf"):
