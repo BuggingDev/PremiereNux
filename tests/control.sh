@@ -15,6 +15,7 @@ touch "$app/CEP/extensions/demo/file"
 control/install.sh "$tmp/prefix"
 control/install.sh "$tmp/prefix"
 node tests/control.cjs "$HOME/.local/lib/nuxcontrol/agent" "$XDG_CONFIG_HOME/nuxcontrol"
+node tests/control_preview.cjs
 if ! bwrap --dev-bind / / -- true 2>/dev/null; then
     echo 'Skip module masking (needs bubblewrap with user namespaces)'
     exit 0

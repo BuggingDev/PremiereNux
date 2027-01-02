@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -23,7 +24,77 @@ NVDEC_SHA256 = ("1f9366950ba0734fa4cef7ddf01d66eb1a6a567bbbe16ff2610bdb369c5d0b7
                 "99ba2b341f6b0c1652ba89a2935e13bf98523b907fab4c2c1009fefac086f6bb")
 LATEST_API_URL = "https://api.github.com/repos/AnarchByte0/NukeAV/releases/latest"
 PLUGIN = Path("drive_c/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore/NukeAV.prm")
+# With this file in the prefix NukeAV reads every MP4 itself, as it did before the routing.
+ALL_MP4 = Path("premierenux-playback/all-mp4")
 SETTINGS = {"override_mp4": "true", "enable_audio_cache": "false", "force_software_decode": "false"}
+
+# playback/route.s: NukeAV leaves the MP4 files that Premiere's own importer reads to it. The code gets a section of
+# its own at the end of the file, and the check after NukeAV's choice of streams jumps there.
+ROUTE = bytes.fromhex(
+    "89c121d183f9ff746d83f8ff746d488b8d380200004c8b41084d8b004181386d6f762c75564c8b41308b492c4d8b084983c0084d8b5110418b"
+    "1285d2741883fa01752f41817a0402500100752e41837a40017527eb1541837a041b751e41837a2c00740741837a2c0c751049837938007e09"
+    "ffc975b6e9303182fde9713182fd")
+ROUTE_AT, ROUTE_RAW, FILE_SIZE = 0x2829000, 0x200, 0x2347a00
+ROUTE_EDITS = (  # offset in the file, NukeAV 5.1.4, routed
+    (0x118 + 6, struct.pack("<H", 6), struct.pack("<H", 7)),  # sections
+    (0x118 + 24 + 56, struct.pack("<I", ROUTE_AT), struct.pack("<I", ROUTE_AT + 0x1000)),  # image size
+    (0x310, bytes(40), struct.pack("<8sIIIIIIHHI", b".prnux", len(ROUTE), ROUTE_AT, ROUTE_RAW, FILE_SIZE,
+                                   0, 0, 0, 0, 0x60000020)),
+    (0x4c1a4 - 0xc00, bytes.fromhex("21d083f8ff7546"),
+     b"\xe9" + struct.pack("<i", ROUTE_AT - 0x4c1a9) + b"\x90\x90"),
+)
+
+
+def routed(image):
+    return len(image) == FILE_SIZE + ROUTE_RAW and all(image[at:at + len(new)] == new for at, _, new in ROUTE_EDITS)
+
+
+def route(image, back=False):
+    """Return the plug-in (stock or with the NVDEC reader) with the routing of playback/route.s, or without it."""
+    if routed(image) != back or (not back and len(image) != FILE_SIZE):
+        raise ValueError("expected NukeAV 5.1.4 " + ("with" if back else "without") + " the MP4 routing")
+    image = bytearray(image[:FILE_SIZE])
+    for at, old, new in ROUTE_EDITS:
+        if back:
+            old, new = new, old
+        if image[at:at + len(old)] != old:
+            raise ValueError("unexpected NukeAV code")
+        image[at:at + len(new)] = new
+    return bytes(image) if back else bytes(image) + ROUTE.ljust(ROUTE_RAW, b"\0")
+
+
+def unrouted(image):
+    return route(image, back=True) if routed(image) else image
+
+
+def wants_route(prefix):
+    return not (Path(prefix) / ALL_MP4).exists()
+
+
+def routing(prefix):
+    """Return the plug-in's new bytes where its routing differs from the user's choice, else None."""
+    image = (Path(prefix) / PLUGIN).read_bytes()
+    base = unrouted(image)
+    if hashlib.sha256(base).hexdigest() not in (SHA256, NVDEC_SHA256[0]):
+        return None  # another NukeAV: leave it alone
+    wanted = route(base) if wants_route(prefix) else base
+    return wanted if wanted != image else None
+
+
+def replace(path, data):
+    path = Path(path)
+    mode = path.stat().st_mode & 0o777
+    fd, temp_name = tempfile.mkstemp(prefix=".nukeav-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(temp_name, mode)
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
 
 
 def digest(path):
@@ -142,7 +213,7 @@ def download(path, url=URL, expected_sha256=SHA256):
 def ensure_plugin(prefix, version=VERSION, url=URL, expected_sha256=SHA256):
     target = Path(prefix) / PLUGIN
     if target.is_file() and not target.is_symlink():
-        current = digest(target)
+        current = hashlib.sha256(unrouted(target.read_bytes())).hexdigest()
         if current == expected_sha256:
             return False
         if current in NVDEC_SHA256:
@@ -174,6 +245,10 @@ def main():
         action="store_true",
         help="fetch the latest NukeAV release instead of the pinned version (verifies GitHub's sha256 digest)",
     )
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--all-mp4", action="store_true", help="let NukeAV read every MP4, also plain H.264/AAC")
+    choice.add_argument("--adobe-mp4", action="store_true",
+                        help="leave plain H.264/AAC MP4 files to Premiere's own importer again (the default)")
     args = parser.parse_args()
     if not args.prefix:
         parser.error("--prefix or WINEPREFIX is required")
@@ -182,6 +257,17 @@ def main():
         version, url, expected_sha256 = resolve_latest_release() if args.latest else (VERSION, URL, SHA256)
         if ensure_plugin(prefix, version=version, url=url, expected_sha256=expected_sha256):
             print(f"installed NukeAV {version}")
+    if args.all_mp4:
+        (prefix / ALL_MP4).parent.mkdir(exist_ok=True)
+        (prefix / ALL_MP4).touch()
+    elif args.adobe_mp4:
+        (prefix / ALL_MP4).unlink(missing_ok=True)
+    plugin = prefix / PLUGIN
+    if plugin.is_file() and not plugin.is_symlink():
+        image = routing(prefix)
+        if image is not None:
+            replace(plugin, image)
+            print("plain H.264/AAC MP4 files: " + ("Premiere's own importer" if wants_route(prefix) else "NukeAV"))
     path, changed = configure(prefix, args.user)
     print(("configured " if changed else "already configured ") + str(path))
 

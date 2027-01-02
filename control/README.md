@@ -14,6 +14,12 @@ The default is the PremiereNux prefix, including NuxFX when shared. For separate
 
 The extension needs CEP and ExtendScript. PremiereNux normally handles unsigned panels on launch. On a standalone NuxFX prefix the relevant CSXS PlayerDebugMode must already allow unsigned extensions. This installer makes no registry change.
 
+## Prepare playback in Premiere
+
+Mark In and Out on the active sequence. Open **Window > Extensions > Nux Control** and choose **Render previews**. Confirm the duration before rendering. Without marks, Premiere uses the whole sequence. This button works with agent access off.
+
+Premiere writes preview files to the project’s video preview scratch disk using the sequence preview settings. Rendering can take longer than the selected duration. Editing a clip can invalidate its previews. Premiere may start playback when rendering finishes. Use the Sequence menu if the installed version does not support the QE scripting method.
+
 ## Let an agent work
 
 Open a project, then **Window > Extensions > Nux Control** in the target editor. Select **Allow for this session** and confirm. Access starts off. **Stop access** or close the panel to revoke it. A script already running can finish.

@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * Copyright (C) 2026 PremiereNux contributors
  *
- * premierenux_frames.so takes two slow steps out of showing a large frame in Premiere's monitors.
+ * premierenux_frames.so takes two slow steps out of showing a large frame in Premiere's monitors, and waits for the GPU
+ * out of the Film Impact effects.
  *
  * Pinned buffers (PRNUX_CUDA_CACHE=0 leaves this out). Premiere takes one from CUDA for each frame that it shows and
  * gives it back at once. The kernel then clears and pins every page of it again: at 7680x4320 that took about 60 ms per
@@ -13,10 +14,17 @@
  * Texture uploads (PRNUX_GL_UPLOAD=0 leaves this out). Premiere uploads the frame with glTexSubImage2D from its own
  * memory. NVIDIA's driver then reorders the pixels with the CPU before the call returns. From a buffer object the GPU
  * does that, with the same result, and the call returns at once. Wine asks EGL or GLX for the function's address.
+ *
+ * Waits between kernels (PRNUX_GPU_QUEUE=0 leaves this out). The Film Impact effects that come with Premiere 2027 queue
+ * their kernels in Premiere's own stream and wait for the whole GPU after each one, 11 times per frame for Gaussian
+ * Blur. Premiere queues its kernels in the same stream before and after without waiting, and has events for what the CPU
+ * reads. A stream runs its work in order, so these waits only leave the GPU without work. "Waits between kernels" below
+ * has the conditions; everything else still waits.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -187,6 +195,169 @@ static int ready(void *handle) {
         state = found ? 1 : -1;
         fprintf(stderr, "premierenux_frames: %s\n", found ? "large pinned buffers are kept between frames"
                                                         : "off, libcuda.so lacks a function");
+    }
+    pthread_mutex_unlock(&once);
+    return state > 0;
+}
+
+/* ---- waits between kernels ----
+ * cuCtxSynchronize returns at once when all of this holds for the calling thread since it made the context current with
+ * cuCtxPushCurrent (every call of NVIDIA's runtime library, which the effects have built in, lies in such a pair):
+ *   - it has launched kernels, all of them Film Impact's, all in one stream. That stream is not the default one, and it
+ *     is ordered with the default one (flags 0), where copies without a stream go;
+ *   - it has queued nothing else that the CPU could be waiting for: no copy from or to memory of the host other than
+ *     small ones from ordinary memory, which CUDA takes in before the call returns.
+ * Work from before the push is Premiere's, which has an event for it. Freeing memory waits for what was left out. */
+#define SMALL_COPY (64u << 10)
+#define DEPTH 8
+#define IMPACT_MAX 4096
+typedef struct { void *stream; int other; } scope;
+static __thread struct { scope at[DEPTH]; int depth; } queue;
+static _Atomic int left_out;
+static void *_Atomic impact[IMPACT_MAX]; /* Film Impact's kernels, an open hash table */
+static struct {
+    int (*sync)(void), (*push)(void *), (*pop)(void **), (*function)(void **, void *, const char *);
+    int (*launch)(void *, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, void *, void **, void **);
+    int (*grid)(void *, int, int, void *), (*flags)(void *, unsigned *), (*attribute)(void *, int, uint64_t);
+    int (*copy)(uint64_t, uint64_t, size_t, void *), (*to_host)(void *, uint64_t, size_t, void *);
+    int (*to_device)(uint64_t, const void *, size_t, void *), (*copy_2d)(const void *, void *), (*copy_3d)(const void *, void *);
+    int (*array_to_host)(void *, void *, size_t, size_t, void *), (*host_to_array)(void *, size_t, const void *, size_t, void *);
+    int (*call)(void *, void *, void *), (*callback)(void *, void *, void *, unsigned);
+    int (*free)(uint64_t), (*array)(void *), (*mipmap)(void *), (*unload)(void *);
+} q;
+
+static scope *here(void) { return &queue.at[queue.depth < DEPTH ? queue.depth : DEPTH - 1]; }
+static void other_work(void) { here()->other = 1; }
+static unsigned place(const void *function) { return (unsigned)(((uintptr_t)function >> 4) * 2654435761u) % IMPACT_MAX; }
+static int is_impact(const void *function) {
+    unsigned at = place(function);
+    for (int i = 0; i < 64; i++) {
+        const void *found = impact[(at + i) % IMPACT_MAX];
+        if (found == function) return 1;
+        if (!found) return 0;
+    }
+    return 0;
+}
+/* A handle can come back for another kernel once its module is gone: then it is taken out again. */
+static void *const GONE = (void *)1;
+static void note_kernel(void *function, int ours) {
+    unsigned at = place(function);
+    for (int i = 0; i < 64; i++) {
+        void *_Atomic *slot_ = &impact[(at + i) % IMPACT_MAX];
+        void *found = *slot_;
+        if (found == function) {
+            if (!ours) *slot_ = GONE;
+            return;
+        }
+        if (!found) {
+            if (!ours) return;
+            if (atomic_compare_exchange_strong(slot_, &found, function) || found == function) return;
+        }
+    }
+}
+/* "PreProcessKernel32f", "AngledBlurWeightedKernel16f": one for each sample format */
+static int impact_name(const char *name) {
+    size_t n = name ? strlen(name) : 0;
+    return n > 9 && (!strcmp(name + n - 9, "Kernel16f") || !strcmp(name + n - 9, "Kernel32f"));
+}
+static int q_function(void **function, void *module, const char *name) {
+    int err = q.function(function, module, name);
+    if (err == OK && function && *function) note_kernel(*function, impact_name(name));
+    return err;
+}
+static int q_launch(void *function, unsigned x, unsigned y, unsigned z, unsigned bx, unsigned by, unsigned bz,
+                    unsigned shared, void *stream, void **parameters, void **extra) {
+    scope *s = here();
+    unsigned flags = 1;
+    /* 1 and 2 name the default streams */
+    if (!is_impact(function) || (uintptr_t)stream <= 2 || (s->stream && s->stream != stream) ||
+        q.flags(stream, &flags) != OK || flags) s->other = 1;
+    else s->stream = stream;
+    return q.launch(function, x, y, z, bx, by, bz, shared, stream, parameters, extra);
+}
+static int q_grid(void *function, int w, int h, void *stream) { other_work(); return q.grid(function, w, h, stream); }
+static int q_sync(void) {
+    scope *s = here();
+    if (queue.depth > 0 && queue.depth < DEPTH && s->stream && !s->other) {
+        left_out = 1;
+        return OK;
+    }
+    left_out = 0;
+    int err = q.sync();
+    if (err == OK) memset(s, 0, sizeof *s);
+    return err;
+}
+static void catch_up(void) {
+    if (atomic_exchange(&left_out, 0)) q.sync();
+}
+static int q_push(void *ctx) {
+    int err = q.push(ctx);
+    if (err == OK && ++queue.depth < DEPTH) memset(here(), 0, sizeof(scope));
+    return err;
+}
+static int q_pop(void **ctx) {
+    int err = q.pop(ctx);
+    if (err == OK && queue.depth > 0) queue.depth--;
+    return err;
+}
+/* The type of the memory at an address: 1 host (pinned), 2 device, 0 ordinary memory that CUDA does not know */
+static unsigned kind(uint64_t address) {
+    unsigned type = 0;
+    return q.attribute(&type, 2 /* memory type */, address) == OK ? type : 0;
+}
+static int q_copy(uint64_t to, uint64_t from, size_t size, void *stream) {
+    scope *s = here();
+    if (!s->other && (kind(to) != 2 || (kind(from) != 2 && (kind(from) || size > SMALL_COPY)))) s->other = 1;
+    return q.copy(to, from, size, stream);
+}
+static int q_to_host(void *to, uint64_t from, size_t n, void *stream) { other_work(); return q.to_host(to, from, n, stream); }
+static int q_to_device(uint64_t to, const void *from, size_t n, void *stream) { other_work(); return q.to_device(to, from, n, stream); }
+static int q_copy_2d(const void *what, void *stream) { other_work(); return q.copy_2d(what, stream); }
+static int q_copy_3d(const void *what, void *stream) { other_work(); return q.copy_3d(what, stream); }
+static int q_array_to_host(void *to, void *from, size_t at, size_t n, void *stream) { other_work(); return q.array_to_host(to, from, at, n, stream); }
+static int q_host_to_array(void *to, size_t at, const void *from, size_t n, void *stream) { other_work(); return q.host_to_array(to, at, from, n, stream); }
+static int q_call(void *stream, void *function, void *data) { other_work(); return q.call(stream, function, data); }
+static int q_callback(void *stream, void *function, void *data, unsigned flags) { other_work(); return q.callback(stream, function, data, flags); }
+static int q_free(uint64_t data) { catch_up(); return q.free(data); }
+static int q_array(void *array) { catch_up(); return q.array(array); }
+static int q_mipmap(void *array) { catch_up(); return q.mipmap(array); }
+static int q_unload(void *module) { catch_up(); return q.unload(module); }
+
+static const struct { const char *name; void *ours; void **real; } queue_hook[] = {
+    {"cuCtxSynchronize", (void *)q_sync, (void **)&q.sync},
+    {"cuCtxPushCurrent_v2", (void *)q_push, (void **)&q.push},
+    {"cuCtxPopCurrent_v2", (void *)q_pop, (void **)&q.pop},
+    {"cuModuleGetFunction", (void *)q_function, (void **)&q.function},
+    {"cuLaunchKernel", (void *)q_launch, (void **)&q.launch},
+    {"cuLaunchGridAsync", (void *)q_grid, (void **)&q.grid},
+    {"cuMemcpyAsync", (void *)q_copy, (void **)&q.copy},
+    {"cuMemcpyDtoHAsync_v2", (void *)q_to_host, (void **)&q.to_host},
+    {"cuMemcpyHtoDAsync_v2", (void *)q_to_device, (void **)&q.to_device},
+    {"cuMemcpy2DAsync_v2", (void *)q_copy_2d, (void **)&q.copy_2d},
+    {"cuMemcpy3DAsync_v2", (void *)q_copy_3d, (void **)&q.copy_3d},
+    {"cuMemcpyAtoHAsync_v2", (void *)q_array_to_host, (void **)&q.array_to_host},
+    {"cuMemcpyHtoAAsync_v2", (void *)q_host_to_array, (void **)&q.host_to_array},
+    {"cuLaunchHostFunc", (void *)q_call, (void **)&q.call},
+    {"cuStreamAddCallback", (void *)q_callback, (void **)&q.callback},
+    {"cuMemFree_v2", (void *)q_free, (void **)&q.free},
+    {"cuArrayDestroy", (void *)q_array, (void **)&q.array},
+    {"cuMipmappedArrayDestroy", (void *)q_mipmap, (void **)&q.mipmap},
+    {"cuModuleUnload", (void *)q_unload, (void **)&q.unload},
+};
+#define QUEUE_HOOKS (sizeof queue_hook / sizeof *queue_hook)
+static int queue_ready(void *handle) {
+    static int state;
+    static pthread_mutex_t once = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&once);
+    if (!state) {
+        int found = 1;
+        for (unsigned i = 0; i < QUEUE_HOOKS; i++)
+            found &= (*queue_hook[i].real = prnux_real_dlsym(handle, queue_hook[i].name)) != NULL;
+        found &= (*(void **)&q.flags = prnux_real_dlsym(handle, "cuStreamGetFlags")) != NULL;
+        found &= (*(void **)&q.attribute = prnux_real_dlsym(handle, "cuPointerGetAttribute")) != NULL;
+        state = found ? 1 : -1;
+        fprintf(stderr, "premierenux_frames: %s\n", found ? "Film Impact's kernels are queued without waits"
+                                                        : "waits stay as they are, libcuda.so lacks a function");
     }
     pthread_mutex_unlock(&once);
     return state > 0;
@@ -364,6 +535,9 @@ __attribute__((visibility("hidden"), used)) void *prnux_pick(void *handle, const
         for (unsigned i = 0; i < HOOKS; i++)
             if (!strcmp(name, hook[i].name))
                 return called_from(caller, bridge) && enabled("PRNUX_CUDA_CACHE") && ready(handle) ? hook[i].ours : NULL;
+        for (unsigned i = 0; i < QUEUE_HOOKS; i++)
+            if (!strcmp(name, queue_hook[i].name))
+                return called_from(caller, bridge) && enabled("PRNUX_GPU_QUEUE") && queue_ready(handle) ? queue_hook[i].ours : NULL;
         return NULL;
     }
     int egl = !strcmp(name, "eglGetProcAddress"), glx = !strncmp(name, "glXGetProcAddress", 17);

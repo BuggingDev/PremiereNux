@@ -120,6 +120,97 @@ int main(void) { void *lib = dlopen(getenv("CUDA"), RTLD_NOW); assert(lib && bri
 E
 "$CC" -o "$t/off" "$t/off.c" "$t/nvcuda.dll" -Wl,-rpath,"$t" -ldl
 CUDA="$t/libless.so" LD_LIBRARY_PATH="$t" LD_PRELOAD="$t/premierenux_frames.so" "$t/off" 2>&1 | grep -q 'off, libcuda.so lacks a function'
+# ---- waits between kernels ----
+cat > "$t/queue.c" <<'E'
+#include <stdint.h>
+#include <string.h>
+int syncs, flags, kernels, frees; static int names;
+int cuCtxSynchronize(void) { syncs++; return 0; }
+int cuCtxPushCurrent_v2(void *c) { (void)c; return 0; }
+int cuCtxPopCurrent_v2(void **c) { (void)c; return 0; }
+int cuModuleGetFunction(void **f, void *m, const char *n) { (void)n; *f = m ? m : (void *)(uintptr_t)(4096 + 16 * ++names); return 0; }
+int cuLaunchKernel(void *f, unsigned a, unsigned b, unsigned c, unsigned d, unsigned e, unsigned g, unsigned h, void *s, void **p, void **x) {
+    kernels += f && a == 1 && b == 2 && c == 3 && d == 4 && e == 5 && g == 6 && h == 7 && s && p == (void **)8 && x == (void **)9; return 0; }
+int cuLaunchGridAsync(void *f, int w, int h, void *s) { (void)f; (void)w; (void)h; (void)s; return 0; }
+int cuStreamGetFlags(void *s, unsigned *f) { (void)s; *f = flags; return 0; }
+/* addresses from 1000 are the GPU's, from 500 pinned */
+int cuPointerGetAttribute(void *v, int a, uint64_t p) { if (a != 2 || p < 500) return 1; *(unsigned *)v = p < 1000 ? 1 : 2; return 0; }
+int cuMemcpyAsync(uint64_t a, uint64_t b, size_t n, void *s) { (void)a; (void)b; (void)n; (void)s; return 0; }
+#define NONE(name) int name(void) { return 0; }
+NONE(cuMemcpyDtoHAsync_v2) NONE(cuMemcpyHtoDAsync_v2) NONE(cuMemcpy2DAsync_v2) NONE(cuMemcpy3DAsync_v2)
+NONE(cuMemcpyAtoHAsync_v2) NONE(cuMemcpyHtoAAsync_v2) NONE(cuLaunchHostFunc) NONE(cuStreamAddCallback)
+int cuMemFree_v2(uint64_t p) { (void)p; frees++; return 0; }
+NONE(cuArrayDestroy) NONE(cuMipmappedArrayDestroy) NONE(cuModuleUnload)
+E
+cat > "$t/waits.c" <<'E'
+#include <assert.h>
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdlib.h>
+void *bridge_find(void *, const char *);
+static int *syncs, *flags, *kernels, *frees;
+static int (*sync)(void), (*push)(void *), (*pop)(void **), (*function)(void **, void *, const char *), (*release)(uint64_t);
+static int (*launch)(void *, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, void *, void **, void **);
+static int (*copy)(uint64_t, uint64_t, size_t, void *), (*to_host)(void *, uint64_t, size_t, void *), (*grid)(void *, int, int, void *);
+static void *a, *b, *foreign, *S = (void *)4096, *T = (void *)8192;
+#define RUN(f, s) assert(!launch(f, 1, 2, 3, 4, 5, 6, 7, s, (void **)8, (void **)9))
+/* how many of the waits reach CUDA */
+#define WAITS(n) do { int was = *syncs; assert(!sync() && *syncs - was == (n)); } while (0)
+static void *other_thread(void *x) { WAITS(1); return x; }
+int main(int argc, char **argv) {
+    (void)argv;
+    void *lib = dlopen(getenv("CUDA"), RTLD_NOW), *ctx;
+    assert(lib);
+    syncs = dlsym(lib, "syncs"); flags = dlsym(lib, "flags"); kernels = dlsym(lib, "kernels"); frees = dlsym(lib, "frees");
+    *(void **)&sync = bridge_find(lib, "cuCtxSynchronize");
+    if (argc > 1) return sync != dlsym(lib, "cuCtxSynchronize");
+#define GET(v, n) assert((*(void **)&v = bridge_find(lib, n)))
+    GET(push, "cuCtxPushCurrent_v2"); GET(pop, "cuCtxPopCurrent_v2"); GET(function, "cuModuleGetFunction");
+    GET(launch, "cuLaunchKernel"); GET(copy, "cuMemcpyAsync"); GET(to_host, "cuMemcpyDtoHAsync_v2");
+    GET(grid, "cuLaunchGridAsync"); GET(release, "cuMemFree_v2");
+    assert(!function(&a, 0, "PreProcessKernel32f") && !function(&b, 0, "GlowKernel16f") && !function(&foreign, 0, "blur"));
+    /* outside a push, or with nothing launched, every wait is real */
+    RUN(a, S); WAITS(1); WAITS(1);
+    push(0); WAITS(1);
+    /* the pattern of the effects */
+    for (int i = 0; i < 5; i++) { assert(!copy(1000, 100, 304, S)); RUN(i & 1 ? a : b, S); WAITS(0); }
+    assert(*kernels == 6);
+    /* another thread's wait is its own */
+    pthread_t id; pthread_create(&id, 0, other_thread, 0); pthread_join(id, 0);
+    RUN(a, S); WAITS(0);
+    /* freeing memory catches up, once */
+    int was = *syncs; release(1000); assert(*syncs == was + 1 && *frees == 1); release(1000); assert(*syncs == was + 1);
+    /* something for the CPU to read, until a real wait */
+    to_host(0, 1000, 8, S); RUN(a, S); WAITS(1); RUN(a, S); WAITS(0);
+    /* copies: pinned source, large source, host target; on the GPU alone they are fine */
+    copy(1000, 500, 8, S); RUN(a, S); WAITS(1);
+    copy(1000, 100, 1 << 20, S); RUN(a, S); WAITS(1);
+    copy(100, 1000, 8, S); RUN(a, S); WAITS(1);
+    copy(1000, 2000, 1 << 20, S); RUN(a, S); WAITS(0);
+    /* kernels of someone else, another stream, the default stream, a stream that is not ordered with it */
+    RUN(foreign, S); WAITS(1);
+    grid(foreign, 1, 1, S); RUN(a, S); WAITS(1);
+    RUN(a, S); RUN(a, T); WAITS(1);
+    RUN(a, (void *)2); WAITS(1);
+    *flags = 1; RUN(a, S); WAITS(1); *flags = 0;
+    /* what came before the push belongs to the caller, which keeps it after the pop */
+    to_host(0, 1000, 8, S); push(0); RUN(a, S); WAITS(0); pop(&ctx); RUN(a, S); WAITS(1);
+    /* deeper than we count: real */
+    for (int i = 0; i < 12; i++) push(0);
+    RUN(a, S); WAITS(1);
+    for (int i = 0; i < 12; i++) pop(&ctx);
+    RUN(a, S); WAITS(0);
+    /* the handle comes back for another kernel */
+    void *again = a; assert(!function(&again, a, "other") && again == a); RUN(a, S); WAITS(1);
+    assert(!function(&again, a, "PreProcessKernel32f")); RUN(a, S); WAITS(0);
+    return 0;
+}
+E
+"$CC" -shared -fPIC -o "$t/libqueue.so" "$t/queue.c"
+"$CC" -Wall -Wextra -o "$t/waits" "$t/waits.c" "$t/nvcuda.dll" -Wl,-rpath,"$t" -ldl -pthread
+CUDA="$t/libqueue.so" LD_PRELOAD="$t/premierenux_frames.so" "$t/waits" 2> "$t/err" || { cat "$t/err"; exit 1; }
+CUDA="$t/libqueue.so" PRNUX_GPU_QUEUE=0 LD_PRELOAD="$t/premierenux_frames.so" "$t/waits" off
 # ---- texture uploads ----
 cat > "$t/egl.c" <<'E'
 #include <assert.h>

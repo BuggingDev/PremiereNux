@@ -997,6 +997,16 @@ fi
 step "NukeAV H.264 and Opus importer"
 run "installing direct MP4 playback and setting NukeAV's audio-cache policy" \
     python3 -I "$PRNUX_HOME/scripts/nukeav_setup.py" --prefix "$WINEPREFIX"
+# NukeAV alone loses frames at 1080p60 and exports 1080p H.264 at about a fifth of the speed (docs/performance.md), so
+# an NVIDIA card gets the reader of playback/ along with it. NukeAV stays as it is where the build fails.
+if [ "$HAVE_CUDA" = 1 ]; then
+    if have gcc && have as && have objcopy && have pkg-config && pkg-config --exists libavformat libavcodec libavutil; then
+        soft "building the NVDEC reader for NukeAV" python3 -IB "$HERE/playback/install.py" --prefix "$WINEPREFIX" \
+            --winegcc "$WINE_BIN_DIR/winegcc"
+    else
+        note "no compiler or FFmpeg development files: NukeAV decodes HEVC and Opus recordings without NVDEC (playback/README.md)"
+    fi
+fi
 
 step "Present layer"
 # A window that DXVK or vkd3d-proton shows inside another one (a child window, as Premiere's monitors are on the DirectX
