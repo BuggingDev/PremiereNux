@@ -57,6 +57,11 @@ for buffer in 1 0; do
     PRNUX_PLAYBACK_BUFFER=$buffer check_fallback "$prepare" "$user" 30
     PRNUX_PLAYBACK_BUFFER=$buffer python3 -IB scripts/premiere_settings.py "$user" 27.0 30 >/dev/null
     PRNUX_PLAYBACK_BUFFER=$buffer "$prepare" "$user" 30 >/dev/null
+    # A profile written by the older launcher may have queue limits but no prefetch settings.
+    db="$roaming/Premiere Pro/27.0/Debug Database.txt"
+    sed -i '/^SpeculativePrefetcher\./d' "$db"
+    PRNUX_PLAYBACK_BUFFER=$buffer check_fallback "$prepare" "$user" 30
+    PRNUX_PLAYBACK_BUFFER=$buffer python3 -IB scripts/premiere_settings.py "$user" 27.0 30 >/dev/null
     "$prepare" "$user" 30 >/dev/null
 done
 # Wine's crash dialog: off, on and missing, with the switch and without it
