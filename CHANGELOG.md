@@ -7,6 +7,9 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- Fonts installed while Premiere is open reach its font menu without a restart. NuxApps brings the helper,
+  `nux-fonts`; the launcher starts it when it is there and logs to `fonts.log`.
+
 - Playback starts 4 times sooner after Premiere was idle: the native reader keeps its CUDA device when it
   releases frames and decoder after 15 idle seconds, about 100 ms less for the next start. It also skips the
   stream probe for MP4 and MOV clips on the native NVDEC path, where the header already holds the AVC

@@ -641,6 +641,12 @@ if [ "$SECS" = 0 ]; then
         "$PRNUX_HOME/lib/premierenux-panels" "$premiere_pid" > "$LOGD/panels.log" 2>&1 &
         helpers+=($!)
     fi
+    # Fonts installed while Premiere is open reach its font menu through this helper of NuxApps.
+    font_helper="$HOME/.local/share/nuxapps/nux-fonts"
+    if [ -x "$font_helper" ]; then
+        "$font_helper" 0 "$premiere_pid" "$WINE_BIN_DIR/wine" > "$LOGD/fonts.log" 2>&1 < /dev/null &
+        helpers+=($!)
+    fi
 fi
 wait "$premiere_pid"
 rc=$?
