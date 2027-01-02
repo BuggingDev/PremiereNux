@@ -429,10 +429,11 @@ if [ "${PRNUX_DROP_FIX:-1}" = 1 ] && [ "$DISPLAY_MODE" = x11 ] && [ -f "$DROP_LI
 fi
 # Premiere takes a new pinned buffer from CUDA for each frame it shows and uploads the frame to OpenGL from plain memory.
 # Both are slow for large frames. premierenux_frames.so (frame-buffers/ in the repository) hands the last buffers out
-# again and uploads through buffer objects (docs/performance.md, "Large frames on their way to the monitor").
-export PRNUX_CUDA_CACHE="${PRNUX_CUDA_CACHE:-1}" PRNUX_GL_UPLOAD="${PRNUX_GL_UPLOAD:-1}"
+# again and uploads through buffer objects (docs/performance.md, "Large frames on their way to the monitor"). It also
+# keeps the Film Impact effects from waiting for the GPU after each kernel ("Waits between kernels" there).
+export PRNUX_CUDA_CACHE="${PRNUX_CUDA_CACHE:-1}" PRNUX_GL_UPLOAD="${PRNUX_GL_UPLOAD:-1}" PRNUX_GPU_QUEUE="${PRNUX_GPU_QUEUE:-1}"
 FRAMES_LIB="$loader_home/lib/premierenux_frames.so"
-if [ "$PRNUX_CUDA_CACHE$PRNUX_GL_UPLOAD" != 00 ] && [ -f "$FRAMES_LIB" ] && [ -f "$WINEPREFIX/drive_c/windows/system32/nvcuda.dll" ]; then
+if [ "$PRNUX_CUDA_CACHE$PRNUX_GL_UPLOAD$PRNUX_GPU_QUEUE" != 000 ] && [ -f "$FRAMES_LIB" ] && [ -f "$WINEPREFIX/drive_c/windows/system32/nvcuda.dll" ]; then
     case "$FRAMES_LIB" in
         *[[:space:]:]*) echo "premierenux_frames.so is left out: LD_PRELOAD cannot hold the path $FRAMES_LIB" >&2 ;;
         *) PRELOAD="$FRAMES_LIB${PRELOAD:+:$PRELOAD}" ;;

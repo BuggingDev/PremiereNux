@@ -8,10 +8,14 @@ import os
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "scripts"))
+from nukeav_setup import route, unrouted, wants_route  # noqa: E402
+
 PLUGIN = "drive_c/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore/NukeAV.prm"
 STOCK = "a95a6dc9a696af121532acbd92ec54fa60f5ddf526d0c033ec97c0d8c4d0115a"
 NATIVE = "1f9366950ba0734fa4cef7ddf01d66eb1a6a567bbbe16ff2610bdb369c5d0b7c"
@@ -93,7 +97,10 @@ def install(prefix, winegcc, restore):
     if any(p.is_symlink() or not p.resolve().is_relative_to(prefix)
            for p in (plugin, module, backup, receipt)):
         raise ValueError("expected regular files in this prefix")
-    current = plugin.read_bytes()
+    # Which MP4 files NukeAV leaves to Premiere's own importer is a layer of its own (nukeav_setup.py).
+    layer = route if wants_route(prefix) else bytes
+    installed = plugin.read_bytes()
+    current = unrouted(installed)
     digest = sha256(current).hexdigest()
     if digest not in (STOCK, NATIVE, *PREVIOUS):
         raise ValueError("unknown NukeAV version, leaving it alone")
@@ -105,8 +112,8 @@ def install(prefix, winegcc, restore):
         raise ValueError("invalid NukeAV backup")
     mode = plugin.stat().st_mode & 0o777
     if restore:
-        if digest != STOCK:
-            replace(plugin, original, mode)
+        if installed != layer(original):
+            replace(plugin, layer(original), mode)
         module.unlink(missing_ok=True)
         receipt.unlink(missing_ok=True)
         return
@@ -122,8 +129,8 @@ def install(prefix, winegcc, restore):
             replace(backup, original, 0o600)
         replace(module, binary, 0o755)
         replace(receipt, sha256(binary).hexdigest().encode(), 0o600)
-        if digest != NATIVE:
-            replace(plugin, image, mode)
+        if installed != layer(bytes(image)):
+            replace(plugin, layer(bytes(image)), mode)
 
 
 if __name__ == "__main__":

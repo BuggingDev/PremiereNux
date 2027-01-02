@@ -16,6 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from playback import install as playback
+import nukeav_setup
 
 
 # Scripts of earlier versions whose work the C helpers do now.
@@ -127,12 +128,24 @@ def helpers(home, prefix, temp):
     yield home / "share/vulkan/implicit_layer.d" / manifest, (json.dumps(layer, indent=4) + "\n").encode(), 0o644
 
     yield from drawing_library(home)
-    yield from playback_files(prefix, temp)
+    decoder = list(playback_files(prefix, temp))
+    yield from decoder
+    yield from routing_files(prefix, {path for path, _, _ in decoder})
+
+
+def routing_files(prefix, done):
+    # NukeAV 5.1.4 leaves the MP4 files that Premiere's own importer reads to it (playback/route.s).
+    plugin = prefix / playback.PLUGIN
+    if plugin in done or not plugin.is_file() or plugin.is_symlink():
+        return
+    image = nukeav_setup.routing(prefix)
+    if image is not None:
+        yield plugin, image, stat.S_IMODE(plugin.stat().st_mode)
 
 
 def playback_files(prefix, temp):
     # Refresh only our own installed Winelib decoder and our own earlier NukeAV
-    # build. Never patch a stock plug-in on update.
+    # build.
     receipt = prefix / "premierenux-playback/NukeAV-5.1.4.sha256"
     if not receipt.exists():
         return
@@ -140,11 +153,12 @@ def playback_files(prefix, temp):
     plugin = prefix / playback.PLUGIN
     for path in (receipt, module, plugin):
         validate(path, prefix)
-    built = sha256(plugin.read_bytes()).hexdigest()
+    built = sha256(nukeav_setup.unrouted(plugin.read_bytes())).hexdigest()
     if built in playback.PREVIOUS:
         original = receipt.with_suffix(".original")
         validate(original, prefix)
-        yield plugin, bytes(playback.build_image(original.read_bytes(), temp)), stat.S_IMODE(plugin.stat().st_mode)
+        layer = nukeav_setup.route if nukeav_setup.wants_route(prefix) else bytes
+        yield plugin, layer(bytes(playback.build_image(original.read_bytes(), temp))), stat.S_IMODE(plugin.stat().st_mode)
     elif built != playback.NATIVE:
         raise ValueError("NukeAV has changed. Check playback/README.md before rebuilding the decoder.")
     if sha256(module.read_bytes()).hexdigest() != receipt.read_text().strip():

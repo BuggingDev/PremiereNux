@@ -153,9 +153,10 @@ for path, data in ((plugin, b"earlier"), (state / "NukeAV-5.1.4.original", b"sto
 with patch.dict(update.os.environ, WINE_BIN_DIR="/nonexistent/bin"), \
         patch.object(update.playback, "PREVIOUS", {update.sha256(b"earlier").hexdigest()}), \
         patch.object(update.playback, "build_image", lambda data, temp: bytearray(data + b" with opaque alpha")), \
+        patch.object(update.nukeav_setup, "route", lambda image: image + b", routed"), \
         patch.object(update.playback, "build_module", lambda gcc, temp: b"new decoder"):
     found = {path: data for path, data, _ in update.playback_files(prefix, Path(sys.argv[1]))}
-    assert found[plugin] == b"stock with opaque alpha" and found[module] == b"new decoder"
+    assert found[plugin] == b"stock with opaque alpha, routed" and found[module] == b"new decoder"
     plugin.write_bytes(b"unknown")
     try:
         list(update.playback_files(prefix, Path(sys.argv[1])))
