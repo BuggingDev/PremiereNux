@@ -11,7 +11,7 @@
 #
 #   ./install.sh [options]
 #     -y, --yes              take every default (needs Windows files it can find, or --windows / --premiere-dir)
-#     --setup PATH           run Set-up.exe from a file or extracted media directory with system Wine
+#     --setup PATH           run Set-up.exe from a file, a ZIP or an extracted media directory with system Wine
 #     --windows DIR          root of a Windows installation: a mounted Windows partition, or a folder that has its layout
 #                            (Program Files/Adobe/..., Program Files (x86)/..., Windows/System32/...)
 #     --premiere-dir DIR     the "Adobe Premiere Pro 2027" (or 2026, 2024) folder alone (has Adobe Premiere Pro.exe)
@@ -157,7 +157,16 @@ say "  Install: $PRNUX_HOME"
 if [ -n "$OPT_SETUP" ]; then
     [ -z "$OPT_WIN$OPT_PP" ] || die "--setup conflicts with --windows and --premiere-dir"
     . "$HERE/scripts/setup_media.sh"
-    setup_media "$OPT_SETUP"
+    # An update gets the same options again. Do not run Adobe's setup a second time for that, and do without media
+    # that was deleted since.
+    SETUP_ID=$(setup_media_id "$OPT_SETUP")
+    if [ "$FORCE" = 0 ] && [ -f "$PP_DIR/Adobe Premiere Pro.exe" ] &&
+        { [ -z "$SETUP_ID" ] || [ "$SETUP_ID" = "$(cat "$PRNUX_HOME/.setup-media" 2> /dev/null)" ]; }; then
+        good "Premiere Pro from $OPT_SETUP is already installed"
+        SETUP_ID=""
+    else
+        setup_media "$OPT_SETUP"
+    fi
 fi
 
 # ---------- questions ----------
@@ -1030,6 +1039,7 @@ else note "NTSync: $(ntsync_plan)"; fi
 
 ELAPSED=$(( $(date +%s) - T0 ))
 if [ "$ELAPSED" -lt 90 ]; then head1 "Done in $ELAPSED s"; else head1 "Done in $(( (ELAPSED + 30) / 60 )) min"; fi
+[ -z "${SETUP_ID:-}" ] || printf '%s\n' "$SETUP_ID" > "$PRNUX_HOME/.setup-media"
 say "  Start:      $PRNUX_HOME/scripts/launch_premiere.sh   (or the \"$PP_NAME\" menu entry${DESK_DONE:+ or desktop shortcut})"
 say "  Problems:   $PRNUX_HOME/scripts/doctor.sh   (prints what a bug report needs)"
 say "  Remove:     $PRNUX_HOME/scripts/uninstall.sh"

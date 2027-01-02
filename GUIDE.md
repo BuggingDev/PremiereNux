@@ -265,8 +265,14 @@ files together, and run one of these:
 ```sh
 ./install.sh --setup "/path/to/Adobe Media/Set-up.exe" --yes
 ./install.sh --setup "/path/to/Adobe Media" --yes --cuda
+./install.sh --setup "/path/to/Premiere.zip" --yes
 ./install.sh --setup "/path/to/Adobe Media" --dry-run
 ```
+
+- A ZIP is unpacked under `~/.local/share/premierenux-setup` and that copy is deleted at the end. It may hold Adobe's
+  setup, the `Adobe Premiere Pro 2027` folder, or a copied Windows drive with `Program Files` and `Windows`. The last one
+  also brings the components that the first two lack.
+- When the same media is given again, as an update from NuxApps does, Adobe's setup does not run again (`--force` runs it).
 
 - A folder is searched at its top level and one level below, ignoring case. If several installers match, give the exact
   file. The dry run checks the path without starting Wine.
@@ -286,7 +292,7 @@ files together, and run one of these:
 | Option | What it does |
 |---|---|
 | `-y`, `--yes` | take every default (needs Windows files it can find, or `--windows` / `--premiere-dir`) |
-| `--setup PATH` | run Adobe's `Set-up.exe` (a file, or an extracted media folder) with the system's Wine |
+| `--setup PATH` | run Adobe's `Set-up.exe` (a file, a ZIP, or an extracted media folder) with the system's Wine |
 | `--windows DIR` | the root of a Windows installation: a mounted partition, or a folder with its layout |
 | `--premiere-dir DIR` | the `Adobe Premiere Pro 2027` (or 2026, 2024) folder alone |
 | `--home DIR` | the install folder (default `~/.local/share/premierenux`) |
@@ -705,7 +711,9 @@ removes the install folder `~/.local/share/premierenux`, the settings file `~/.c
 the menu entries, file manager actions, project and plug-in file types, desktop shortcut and the installer's
 files in `/etc` (what they set lasts until the next boot or login). Files that you saved inside the prefix
 (Documents, Desktop, ...) and the editing copies in the install folder are moved to `~/PremiereNux-user-files-<time>/`
-first; projects that use those copies then need them relinked. The folders that Wine linked to your home folder stay
+first, with projects saved anywhere else on its drive C:; projects that use those copies then need them relinked. It
+stops when After Effects lives in the same prefix: remove that first with NuxFX's `scripts/uninstall.sh`, or pass
+`--with-after-effects`. The folders that Wine linked to your home folder stay
 where they are, Premiere's preferences in your Documents folder (under `Adobe/Premiere Pro/`) among them. System
 packages, your Windows files, winetricks' download cache (`~/.cache/winetricks`) and the prefixes of `--setup` are left
 alone. File by file: [docs/system-changes.md](docs/system-changes.md#what-uninstallsh-removes-and-keeps).

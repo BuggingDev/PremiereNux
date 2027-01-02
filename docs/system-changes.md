@@ -75,7 +75,8 @@ Why each one is needed: [docs/how-it-works.md](how-it-works.md) and [docs/perfor
 | `~/.local/share/mime/packages/premierenux.xml` and `premierenux-plugins.xml` | The first registers `.prproj`. The second registers `.zxp`, `.ccx`, `.aex`, `.prm` and `.vst3`. The installer refreshes the MIME and desktop databases when the update tools are installed. |
 | `~/.local/share/file-manager/scripts/premierenux-install` | A command that takes the selected file as a single argument |
 | `<desktop folder>/premierenux.desktop` | a copy of the menu entry (creates the desktop directory under your home if missing), executable, and marked as trusted with `gio` (`metadata::trusted`, `metadata::xfce-exe-checksum`) for GNOME's desktop icons and Xfce. `--no-desktop-icon` leaves it out |
-| `~/.local/share/premierenux-setup/pfx.*` | only with `--setup`: the Wine prefixes in which Adobe's `Set-up.exe` ran |
+| `~/.local/share/premierenux-setup/pfx.*` | only with `--setup`: the Wine prefixes in which Adobe's `Set-up.exe` ran. `media.*` beside them is an unpacked ZIP, deleted at the end |
+| `~/.local/share/premierenux/.setup-media` | only with `--setup`: path, size and time of the media that was installed |
 | `~/.cache/winetricks/` | winetricks' download cache |
 
 The [file manager actions](how-it-works.md#right-click-install-in-file-managers) depend on which programs the
@@ -243,11 +244,15 @@ It removes:
 - the settings file, and its folder when nothing else is in it;
 - the menu entries, file manager actions and desktop shortcut for this installation
 - the file types of `.prproj`, `.zxp`, `.ccx`, `.aex`, `.prm` and `.vst3` files
-- the three files in `/etc`, with `sudo`. What they set stays until the next boot or login.
+- the three files in `/etc`, with `sudo` (or the desktop's password window without a terminal); the limit for memory
+  mappings stays while NuxFX is installed, which needs it too. What they set stays until the next boot or login.
+
+It stops before removing anything while an editor runs, or when After Effects is installed in the same prefix
+(`--with-after-effects` removes that too).
 
 First it stops the runner's wineserver, and moves what the Windows users of the prefix (not `Public`) saved in their
 own Documents, Desktop, Videos, Music, Pictures and Downloads folders, and the editing copies in `editing-copies/` of
-the install folder, to `~/PremiereNux-user-files-<time>/`.
+the install folder, and `.prproj`, `.aep` and `.aepx` files elsewhere on its drive C:, to `~/PremiereNux-user-files-<time>/`.
 
 It keeps:
 
