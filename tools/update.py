@@ -56,6 +56,7 @@ PREVIOUS_WINEX11 = {
 }
 STOCK_MLANG = "2c75b2b16ad3dc08604e6305bdacabaa3483a4ebaa13c3869a57d7731a261607"
 STOCK_UCRTBASE = "f4e21a47ac748d44bf51cd94ce307092483d5d8d204af6ee1d4b96cc858155b1"
+STOCK_OPENCL = "6dc4e5138ffb59a09b6391938a29c0a892a782324c0e26f37ccd17364075d080"
 
 
 def pinned(name, variable):
@@ -99,6 +100,20 @@ def drawing_library(home):
             mode = stat.S_IMODE(path.stat().st_mode)
             yield home / "backups/runner-stock" / name, path.read_bytes(), mode
             yield path, pinned(name, variable), mode
+    # Premiere's OpenCL renderer on AMD GPUs needs one more function in opencl.dll (scripts/opencl_queue.py)
+    path = folder / "opencl.dll"
+    if digest(path) == STOCK_OPENCL:
+        mode = stat.S_IMODE(path.stat().st_mode)
+        with tempfile.TemporaryDirectory() as work:
+            changed = Path(work) / "opencl.dll"
+            changed.write_bytes(path.read_bytes())
+            subprocess.run([sys.executable, "-I", ROOT / "scripts/opencl_queue.py", changed],
+                           stdout=subprocess.DEVNULL, check=True)
+            data = changed.read_bytes()
+        if f"OPENCL_FIX_SHA={sha256(data).hexdigest()}" not in (ROOT / "install.sh").read_text().splitlines():
+            raise ValueError("the changed opencl.dll does not match the pin in install.sh")
+        yield home / "backups/runner-stock/opencl.dll", path.read_bytes(), mode
+        yield path, data, mode
 
 
 def helpers(home, prefix, temp):
@@ -111,6 +126,12 @@ def helpers(home, prefix, temp):
     subprocess.run(["bash", ROOT / "image-maps/build.sh", temp], stdout=subprocess.DEVNULL, check=True)
     for name in ("premierenux_images.so", "premierenux-images"):
         yield home / "lib" / name, (temp / name).read_bytes(), 0o755
+    winegcc = Path(os.environ["WINE_BIN_DIR"]).absolute() / "winegcc"
+    cards = Path("/sys/class/drm").glob("card[0-9]*/device/vendor")
+    if winegcc.is_file() and any(card.read_text().strip() == "0x1002" for card in cards):
+        subprocess.run(["bash", ROOT / "hip/build.sh", temp / "hip", winegcc], stdout=subprocess.DEVNULL, check=True)
+        for name in ("amdhip64_6.dll.so", "hipfft.dll.so"):
+            yield home / "lib/hip/x86_64-unix" / name, (temp / "hip/x86_64-unix" / name).read_bytes(), 0o755
     subprocess.run(["bash", ROOT / "launch/build.sh", temp], check=True)
     for name in ("prepare", "audio", "fonts", "import", "media", "renderer", "probe"):
         path = temp / ("premierenux-" + name)

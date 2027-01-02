@@ -153,13 +153,24 @@ if [ "${PRNUX_DISABLE_CUDA:-0}" = 1 ]; then
     if [ "$GPUV" = 0x10de ]; then ok "CUDA bridge hidden: Premiere renders in software (install.sh --cuda for its CUDA renderer)"
     elif [ "$GPUV" = 0x1002 ] && [ "${PRNUX_OPENCL:-1}" != 0 ] && [ "${PRNUX_OPENCL_RENDERER:-1}" != 0 ] &&
             [ -f "$PRNUX_HOME/lib/premierenux_opencl.so" ]; then
-        ok "OpenCL renderer: Rusticl is shown as an AMD OpenCL platform, and projects opened by the launcher use it"
+        if LC_ALL=C grep -qa clCreateCommandQueueWithProperties "$WINE_BIN_DIR/../lib/wine/x86_64-windows/opencl.dll" 2> /dev/null; then
+            ok "OpenCL renderer: Rusticl is shown as an AMD OpenCL platform, and projects opened by the launcher use it"
+        else warn "Premiere renders in software: the runner's opencl.dll lacks clCreateCommandQueueWithProperties (install.sh without --stock-wine adds it)"; fi
     elif [ "$GPUV" = 0x1002 ] && [ -f "$PRNUX_HOME/lib/premierenux_opencl.so" ]; then
         ok "OpenCL renderer: off (PRNUX_OPENCL=${PRNUX_OPENCL:-1}, PRNUX_OPENCL_RENDERER=${PRNUX_OPENCL_RENDERER:-1}): Premiere renders in software"
     else ok "CUDA bridge hidden: Premiere renders in software (CUDA rendering needs an NVIDIA GPU; AMD GPUs use DXVK on RADV)"; fi
 elif [ "$PPMAJOR" -ge 26 ] && [ "${PRNUX_PREMIERE_SETTINGS:-1}" != 0 ] && command -v python3 > /dev/null 2>&1; then
     ok "CUDA bridge visible: Premiere uses its CUDA renderer; the launcher's settings keep the Program monitor drawn"
 else warn "CUDA bridge visible: Premiere may pick the GPU renderer, and the Program monitor can stay blank"; fi
+# Boris FX Sapphire on AMD: the DLLs of hip/ on the system's HIP runtime
+if [ "$GPUV" = 0x1002 ] && compgen -G "$WINEPREFIX/drive_c/Program Files/BorisFX/Sapphire*/lib64/BorisFX.Sapphire.hip.em64t" > /dev/null; then
+    if [ "${PRNUX_HIP:-1}" = 0 ]; then warn "Sapphire renders on the CPU (PRNUX_HIP=0)"
+    elif ! prnux_hip_bridge; then warn "Sapphire renders on the CPU: no HIP DLLs in $PRNUX_HOME/lib/hip (install.sh builds them)"
+    elif ! prnux_rocm_lib libamdhip64.so > /dev/null; then warn "Sapphire renders on the CPU: no HIP runtime (Arch: hip-runtime-amd)"
+    elif ! prnux_rocm_lib libhipfft.so > /dev/null; then warn "Sapphire renders on the CPU: no hipFFT (Arch: hipfft)"
+    elif [ ! -r /dev/kfd ] || [ ! -w /dev/kfd ]; then warn "Sapphire renders on the CPU: no access to /dev/kfd (the render group has it on most distributions)"
+    else ok "Sapphire renders on the GPU (HIP)"; fi
+fi
 # hardware encoding of editing copies (scripts/prepare_media.py)
 if command -v ffmpeg > /dev/null 2>&1; then
     if [ -e /dev/nvidia0 ] && ffmpeg -hide_banner -encoders 2> /dev/null | grep -q h264_nvenc; then

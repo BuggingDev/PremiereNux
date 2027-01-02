@@ -9,7 +9,7 @@
 # (~/.config/premierenux/premierenux.conf, KEY=value lines), else from the defaults below.
 
 PRNUX_CONFIG="${PRNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/premierenux/premierenux.conf}"
-PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_NOTIFY PRNUX_DISABLE_CUDA PRNUX_OPENCL PRNUX_OPENCL_RENDERER PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_NVDEC PRNUX_FAST_CUTS PRNUX_VIDEO_TRACE PRNUX_THREAD_HINTS PRNUX_NATIVE_LAUNCH PRNUX_NATIVE_MEDIA PRNUX_LOCALE_FIX PRNUX_START_PROJECT PRNUX_PRESENT_FIX PRNUX_CUDA_CACHE PRNUX_GPU_QUEUE PRNUX_GL_UPLOAD PRNUX_IMAGE_CACHE PRNUX_MENU_FIX PRNUX_SURFACE_FLUSH_MS PRNUX_DISPLAY PRNUX_DARK_MENU PRNUX_CRASH_DIALOG PRNUX_UI_TEXT PRNUX_CPU_WAKE_US PRNUX_TIMER_SLACK_NS PRNUX_PREVIEW_DIVISOR PRNUX_PLAYBACK_BUFFER PRNUX_STRIP_FIX PRNUX_FOCUS_GUARD PRNUX_IMPORT_CONVERT PRNUX_IMPORT_JOIN PRNUX_MEDIA_OUTPUT"
+PRNUX_CONFIG_KEYS="PRNUX_HOME WINE_BIN_DIR WINEPREFIX PP_DIR DZN_PREFIX PRNUX_GL_PREFIX PRNUX_LOG_DIR PRNUX_NOTIFY PRNUX_DISABLE_CUDA PRNUX_OPENCL PRNUX_OPENCL_RENDERER PRNUX_HIP PRNUX_WINEDEBUG PRNUX_EXTRA_OVERRIDES PRNUX_VULKAN PRNUX_AUDIO_LATENCY PRNUX_NVDEC PRNUX_FAST_CUTS PRNUX_VIDEO_TRACE PRNUX_THREAD_HINTS PRNUX_NATIVE_LAUNCH PRNUX_NATIVE_MEDIA PRNUX_LOCALE_FIX PRNUX_START_PROJECT PRNUX_PRESENT_FIX PRNUX_CUDA_CACHE PRNUX_GPU_QUEUE PRNUX_GL_UPLOAD PRNUX_IMAGE_CACHE PRNUX_MENU_FIX PRNUX_SURFACE_FLUSH_MS PRNUX_DISPLAY PRNUX_DARK_MENU PRNUX_CRASH_DIALOG PRNUX_UI_TEXT PRNUX_CPU_WAKE_US PRNUX_TIMER_SLACK_NS PRNUX_PREVIEW_DIVISOR PRNUX_PLAYBACK_BUFFER PRNUX_STRIP_FIX PRNUX_FOCUS_GUARD PRNUX_IMPORT_CONVERT PRNUX_IMPORT_JOIN PRNUX_MEDIA_OUTPUT"
 if [ -f "$PRNUX_CONFIG" ]; then
     while IFS= read -r _line || [ -n "$_line" ]; do
         _line=${_line%$'\r'}
@@ -66,6 +66,35 @@ prnux_amd_gpu() {
     return 1
 }
 
+# The HIP DLLs for Sapphire are built, and there is an AMD GPU for them. WINEDLLPATH cannot hold a path with a colon.
+prnux_hip_bridge() {
+    case "$PRNUX_HOME" in *:*) return 1 ;; esac
+    [ -f "$PRNUX_HOME/lib/hip/x86_64-unix/amdhip64_6.dll.so" ] && [ -f "$PRNUX_HOME/lib/hip/x86_64-unix/hipfft.dll.so" ] &&
+        prnux_amd_gpu
+}
+
+# With host_gpu_integration on, Sapphire takes its frames from Premiere's OpenCL renderer. On Rusticl it then misses the
+# other frames an effect asks for: S_FreezeFrame and S_Retime come out black, S_Feedback in false colors. Off, it takes
+# them as it does on the CPU and still renders on the GPU, as fast. Sapphire keeps its first settings in s_config.original.
+prnux_sapphire_config() {
+    local config
+    for config in "$WINEPREFIX/drive_c/Program Files/BorisFX"/Sapphire*/s_config.text; do
+        [ -f "$config" ] && grep -q '^host_gpu_integration: *1' "$config" || continue
+        sed -i 's/^host_gpu_integration: *1/host_gpu_integration: 0/' "$config" &&
+            echo "hip: host_gpu_integration set to 0 in $config"
+    done
+    return 0
+}
+
+# Prints the path of a Linux library NAME of ROCm, from the loader's cache or ROCm's own folder.
+prnux_rocm_lib() {
+    local lib
+    for lib in $(ldconfig -p 2> /dev/null | awk -v n="$1" 'index($1, n) == 1 && /x86-64/ { print $NF }') "/opt/rocm/lib/$1"*; do
+        [ -e "$lib" ] && echo "$lib" && return 0
+    done
+    return 1
+}
+
 # Prints "dzn" or "system".
 prnux_vulkan_mode() {
     case "$PRNUX_VULKAN" in
@@ -118,7 +147,7 @@ prnux_env() {
     # BorisFX.Sapphire.hip.em64t; Wine finds that DLL through the manifest, but not the amd_comgr_2.dll that
     # amdhip64_6.dll imports from the same folder (the loader search path has no assembly folders). Without it,
     # S_Vignette fails to load, Premiere retries the effect and RAM grows until the machine runs out.
-    local hip_dir hip_win
+    local hip_dir hip_win hip_overrides=""
     for hip_dir in "$WINEPREFIX/drive_c/Program Files/BorisFX"/Sapphire*/lib64/BorisFX.Sapphire.hip.em64t; do
         [ -f "$hip_dir/amd_comgr_2.dll" ] || continue
         hip_win="C:\\Program Files\\BorisFX\\${hip_dir#"$WINEPREFIX/drive_c/Program Files/BorisFX/"}"
@@ -127,11 +156,21 @@ prnux_env() {
             *";$hip_win;"*) ;;
             *) export WINEPATH="${WINEPATH:+$WINEPATH;}$hip_win" ;;
         esac
+        # AMD's amdhip64_6.dll finds no device under Wine, and Sapphire then renders on the CPU. The DLLs of hip/ take its
+        # and hipfft.dll's place and call the Linux libraries; Sapphire's own DLLs stay as they are. PRNUX_HIP=0 leaves
+        # them out.
+        if [ "${PRNUX_HIP:-1}" != 0 ] && prnux_hip_bridge; then
+            case ":${WINEDLLPATH:-}:" in
+                *":$PRNUX_HOME/lib/hip:"*) ;;
+                *) export WINEDLLPATH="$PRNUX_HOME/lib/hip${WINEDLLPATH:+:$WINEDLLPATH}" ;;
+            esac
+            hip_overrides=";*amdhip64_6,*hipfft=b"
+        fi
         break
     done
     # no Mono / Gecko prompts; no menu entries or file types from winemenubuilder, which would start Premiere without
     # this environment; PRNUX_DISABLE_CUDA=1 hides the CUDA bridge from Premiere
-    local overrides="mscoree,mshtml=;winemenubuilder.exe=d"
+    local overrides="mscoree,mshtml=;winemenubuilder.exe=d$hip_overrides"
     # AE's native C runtime is only for AfterFX.exe, even in a shared prefix.
     if [ -f "$WINEPREFIX/.nuxfx-ucrt" ]; then overrides="$overrides;ucrtbase=b"; fi
     # One display driver (prnux_display_mode). Wine 11.17 takes its Wayland driver when a Wayland socket exists, also with

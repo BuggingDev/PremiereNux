@@ -243,6 +243,19 @@ layer is set. Sapphire computes on the GPU with CUDA, through the CUDA bridge, a
 `host_gpu_integration: 1` in Sapphire's `s_config.text`, 45 Sapphire effects took 13.7 s together for one frame each,
 against 8.7 s with the default 0, so leave it at 0.
 
+On an AMD GPU Sapphire computes with HIP. AMD's Windows `amdhip64_6.dll` loads under Wine but reports
+`hipErrorNoDevice`, and Sapphire then renders on the CPU without a message. `hip/` has an `amdhip64_6.dll` and a
+`hipfft.dll` of its own, which hand the calls to the Linux libraries of ROCm (`libamdhip64.so`, `libhipfft.so`):
+
+- `prnux_env` adds them with `WINEDLLPATH` and a DLL override for these two names. Sapphire's own DLLs stay unchanged;
+- Sapphire asks for its HIP functions by name and gives up on the GPU when one is missing
+  (`symbol hipDeviceGet was not found` in its `s_error_log.txt`), so the spec file names every one it imports or asks for;
+- Sapphire makes and destroys an FFT plan for every transform, and one plan takes about 50 ms. `hipfft.dll` keeps up to
+  32 idle plans for the next transform of the same size;
+- the launcher sets `host_gpu_integration` to 0, since 2027.01 comes with 1. With 1, effects that use other frames of the
+  clip are wrong: `S_FreezeFrame` and `S_Retime` come out black;
+- without HIP or hipFFT on the system Sapphire renders on the CPU, and `PRNUX_HIP=0` gives the same.
+
 Sapphire's tools are programs of their own. While one starts, the plug-in shows a box ("S_Glow is starting the Preset
 Browser...") and finds it again in a `WH_CBT` hook: at `HCBT_ACTIVATE` it reads the title of the window with
 `GetWindowTextA` and compares it with the box's. When the Preset Browser comes to the front, Wine calls the hook for
@@ -410,6 +423,22 @@ Without `--cuda` Premiere renders in software: the launcher hides the CUDA bridg
 Premiere 2026 runs its CUDA renderer (see [Settings the launcher writes for Premiere](#settings-the-launcher-writes-for-premiere)). Before the launcher wrote
 the display settings, its kernels ran (89 launches in a 5 s project, no CUDA error) but the Program monitor stayed
 white; Premiere 2024 with the bridge was not checked again.
+
+## OpenCL on AMD GPUs
+
+Premiere drops to *Mercury Playback Engine Software Only* without a message when something is missing for its OpenCL
+renderer. With Mesa's Rusticl these four things were, and `opencl/premierenux_opencl.c` and `scripts/opencl_queue.py`
+add them:
+
+- the platform has to be from AMD, NVIDIA or Intel, so the shim reports Rusticl's as AMD's;
+- Premiere reads the graphics level of an AMD card with `cl_amd_device_attribute_query`, which Rusticl lacks. The shim
+  answers from the kernel's list of compute devices. Before, `GPUSniffer.exe` said "Not chosen because it isn't
+  initialized";
+- Premiere ends at `clCreateCommandQueueWithProperties`, which Wine's `opencl.dll` lacks. The script adds the name, and
+  the launcher sets `PRNUX_OPENCL_QUEUE=1`, which turns the previous point on, only when it is there;
+- the program with `CopyMemory2DKernel` passes an `int` pointer for a `float` pointer, an error for the clang that
+  Rusticl builds with. Every frame then failed with "Unable to produce frame" (0xa00f0001) and the Program monitor stayed
+  black, while exported frames were right. The shim puts a `#pragma clang diagnostic` line in front of the source.
 
 ## Object Mask
 

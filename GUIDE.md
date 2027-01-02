@@ -346,6 +346,10 @@ On an AMD GPU the installer uses the system's Vulkan driver (Mesa RADV) for DXVK
   (`launch/renderer.c`; the first change saves a copy in `~/.local/share/premierenux/backups/project-renderer/`);
   projects opened inside a running Premiere need *File > Project Settings > Renderer > Mercury Playback Engine GPU
   Acceleration (OpenCL)* once;
+- the installer adds `clCreateCommandQueueWithProperties` to the runner's `opencl.dll` (`scripts/opencl_queue.py`).
+  Premiere's renderer needs it, and with `--stock-wine` Premiere renders in software;
+- *File > Project Settings > General* shows the renderer in use. The first start with it compiles Premiere's GPU
+  programs and takes longer;
 - `PRNUX_OPENCL=0` leaves the shim out and `PRNUX_OPENCL_RENDERER=0` leaves project files alone;
 - checked on an AMD RX 6700 XT under Xvfb: playback renders the sequence through Rusticl with the OpenCL renderer. A
   speed or CPU-use measurement on a real display was not made here.
@@ -511,6 +515,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 | `PRNUX_START_PROJECT=PATH` | none | open this project in place of the Home screen |
 | `PRNUX_DISABLE_CUDA=1` | 1 without `--cuda` | hide the CUDA bridge: Premiere renders in software (on AMD, the OpenCL renderer is used instead) |
 | `PRNUX_OPENCL=0` | 1 on AMD | leave out `premierenux_opencl.so`: Premiere does not see Rusticl as an AMD OpenCL platform and renders in software |
+| `PRNUX_HIP=0` | 1 on AMD | leave out the HIP DLLs of `hip/`: Boris FX Sapphire renders on the CPU |
 | `PRNUX_OPENCL_RENDERER=0` | 1 on AMD | do not set the OpenCL renderer in the projects the launcher opens |
 | `PRNUX_LOCALE_FIX=0` | 1 | keep a Turkish (`tr_TR`) locale for Premiere (see [Troubleshooting](#troubleshooting)) |
 | `PRNUX_FAST_CUTS=0` | 1 | turn off [NVDEC session reuse](playback/README.md) across matching H.264 clips |

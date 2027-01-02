@@ -11,6 +11,14 @@ branch, newest first. The commit messages have the details and the measurements.
   It keeps the current playback resolution and requires no preview render. The larger queue can use more
   memory. Set the option to `0` to restore Premiere’s queue and prefetch defaults.
 
+- Premiere's OpenCL renderer works on AMD GPUs. Project Settings showed *Software Only* before, although the launcher
+  chose OpenCL. The shim now reports the card's graphics level and relaxes one compiler error, and the installer adds
+  `clCreateCommandQueueWithProperties` to the runner's `opencl.dll` (docs/how-it-works.md, "OpenCL on AMD GPUs").
+
+- Boris FX Sapphire renders on AMD GPUs: `hip/` hands its HIP and hipFFT calls to the Linux HIP runtime (Arch:
+  `hip-runtime-amd` and `hipfft`). It rendered on the CPU before. The launcher also sets `host_gpu_integration` to 0 in
+  Sapphire's `s_config.text`, and `PRNUX_HIP=0` turns the HIP DLLs off.
+
 - `install.sh --setup` also takes a ZIP: of Adobe's setup, of the Premiere folder or of a copied Windows drive. The same
   media is not installed a second time by an update.
 

@@ -14,6 +14,7 @@ The installer uses a shipped file when its SHA-256 is the one that `install.sh` 
 | Image library, `image-maps/premierenux_images.so`, and `premierenux-images`, which makes its copies | `image-maps/build.sh [FOLDER]` | a C compiler |
 | Menu library, `menu-fix/premierenux_menus.so` | `menu-fix/build.sh` | a C compiler |
 | OpenCL platform shim, `opencl/premierenux_opencl.so` | `opencl/build.sh` | a C compiler |
+| HIP DLLs for Sapphire, `amdhip64_6.dll` and `hipfft.dll` | `hip/build.sh FOLDER WINEGCC` | the runner's `winegcc` and a C compiler |
 | Present layer, `vk-present/premierenux_present.so` | `vk-present/build.sh [OUTPUT.so [MANIFEST_DIR]]`, which also writes the Vulkan loader's manifest | a C compiler |
 | `wine-speed/`: `gdiplus.dll`, `winmm.dll`, `comdlg32.dll`, `winepulse.so`, `winewayland.so`, `winex11.so`, `dxgi.dll`, `dcomp.dll`, `mlang.dll`, `ucrtbase.dll` | `wine-speed/build.sh` (downloads Wine's source); the same compiler gives the same bytes, and the script prints the hashes for `install.sh` | flex, bison, the development files of libpulse, wayland (with `wayland-scanner`), libxkbcommon, EGL, X11 (libX11, libXext, libXrender, libXcomposite, libXrandr, libXi, libXinerama, libXcursor, libXfixes, libXxf86vm), OpenGL and Vulkan, and the MinGW-w64 cross compiler or clang with lld |
 
@@ -69,6 +70,7 @@ for t in tests/*.sh; do bash "$t" || echo "FAILED: $t"; done
 | `frame_buffers.sh` | the frame library, against stand-ins for `libcuda.so.1`, `nvcuda.dll`, `libEGL` and `win32u.so`: which buffers come back and when, and which uploads take a buffer object |
 | `vk_present.sh` | Vulkan layer build and loading, shared deadlines, independent waits and recovery using real X DAMAGE notifications on Xvfb |
 | `premiere_panels.sh` | popup pixel checks, window ownership and stacking on Xvfb |
+| `opencl_renderer.sh` | the OpenCL shim's change to program sources, and `opencl_queue.py` on a copy of the runner's `opencl.dll` |
 | `project_renderer.sh` | the OpenCL renderer in made-up projects: plain and gzip files, damaged ones, the backup |
 | `wine_speed.sh [wine-11.17.tar.xz]` | `wine-speed/`: the pinned hashes, the installer's step, the patched gdiplus functions next to the original ones, that every patch applies (the two of the file dialog too), the file lists of the Wayland driver's drops (`check/uricheck.c`), and `scripts/window_text.py` on a copy of the runner's `user32.dll` |
 

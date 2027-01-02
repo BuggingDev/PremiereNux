@@ -28,7 +28,7 @@
 #                            mlang.dll and ucrtbase.dll from wine-speed/ in place of the shipped ones (downloads Wine's source; also
 #                            --build-gdiplus)
 #     --stock-wine           keep the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so,
-#                            winex11.so, dxgi.dll, dcomp.dll, mlang.dll, ucrtbase.dll, font cache and user32.dll (puts them back after wine-speed/)
+#                            winex11.so, dxgi.dll, dcomp.dll, mlang.dll, ucrtbase.dll, font cache, user32.dll and opencl.dll (puts them back after wine-speed/)
 #     --force                redo parts that look finished
 #     --dry-run              show the plan and change nothing
 #     -h, --help             this text
@@ -119,6 +119,9 @@ WIN32U_FAST_SHA=c522bc34d50d77292340b832ad9a72adb77433d886165dcc174374b7a6092628
 # user32.dll as the runner above has it, and after scripts/window_text.py (GetWindowTextA of a handle that is no window)
 USER32_STOCK_SHA=24771ee78c548a2b6ff1ab032495aa0be277728c9ea2fda5bc23d65bae278161
 USER32_FIX_SHA=5c03b462eda63934cde92e6469b584d2a3d9dbd377a0be70559a5d1c2b371656
+# opencl.dll as the runner above has it, and after scripts/opencl_queue.py (clCreateCommandQueueWithProperties)
+OPENCL_STOCK_SHA=6dc4e5138ffb59a09b6391938a29c0a892a782324c0e26f37ccd17364075d080
+OPENCL_FIX_SHA=1cb356f2bb7ed6f0d893c14ce0cd9e1b5ff89bf83a5bad92e43ca4161edfc47b
 
 if [ -t 1 ]; then B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; N=$'\033[0m'; else B=""; G=""; Y=""; R=""; N=""; fi
 say()   { printf '%s\n' "$*"; }
@@ -352,13 +355,14 @@ say "  Memory mappings   vm.max_map_count $MAPS$([ "$RAISE_MAPS" = 1 ] && echo "
 say "  NTSync            $(ntsync_plan)"
 say "  Thread priority   $(nice_plan)"
 say "  Wine runner       $WINE_VER (Wine TkG staging, checked by SHA-256)"
-say "  wine-speed/       $([ "$STOCK_WINE" = 1 ] && echo "off: the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll, dcomp.dll, mlang.dll, ucrtbase.dll, font cache and user32.dll (--stock-wine)" || echo "faster drawing and frames on time (gdiplus.dll, font cache of 64), an even sound clock (winmm.dll, winepulse.so), the file dialog's own controls in their state (comdlg32.dll), drops on Wine's Wayland driver (winewayland.so), OpenGL windows with alpha on Wine's X11 driver (winex11.so), DirectComposition for Wine's own Direct3D (dxgi.dll, dcomp.dll)$([ "$BUILD_SPEED" = 1 ] && echo ", built here"), Sapphire's Preset Browser that hands its choice back (user32.dll)")"
+say "  wine-speed/       $([ "$STOCK_WINE" = 1 ] && echo "off: the runner's own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll, dcomp.dll, mlang.dll, ucrtbase.dll, font cache, user32.dll and opencl.dll (--stock-wine)" || echo "faster drawing and frames on time (gdiplus.dll, font cache of 64), an even sound clock (winmm.dll, winepulse.so), the file dialog's own controls in their state (comdlg32.dll), drops on Wine's Wayland driver (winewayland.so), OpenGL windows with alpha on Wine's X11 driver (winex11.so), DirectComposition for Wine's own Direct3D (dxgi.dll, dcomp.dll)$([ "$BUILD_SPEED" = 1 ] && echo ", built here"), Sapphire's Preset Browser that hands its choice back (user32.dll)")"
 say "  dzn + OpenGL      $([ "$DZN" = 1 ] && echo "Mesa 25.2.8 prebuilt packages of NuxFX" || echo skipped)"
 say "  DXVK / vkd3d      3.0.1 / 3.0.1"
 say "  CUDA bridge       $([ "$CUDA" = 1 ] && echo "nvidia-libs 1.0.2" || echo "off (Premiere renders in software; --cuda for its CUDA renderer on an NVIDIA GPU)")"
 say "  WinRT JSON shim   winrt-json/ (Premiere needs IMap<HSTRING, IJsonValue> on JsonObject)"
 say "  Drop library      x11-drop/, built here (a dialog opened for dropped files takes no input without it, and the eyedroppers take black on Xwayland)"
 say "  OpenCL renderer   opencl/, built here (on an AMD GPU Rusticl is shown as an AMD OpenCL platform, so Premiere's OpenCL renderer runs on the GPU)"
+prnux_amd_gpu && say "  Sapphire on AMD   hip/, built here (Boris FX Sapphire renders on the GPU through the system's HIP runtime)"
 say "  Present layer     vk-present/, built here (a frame that DXVK shows in a child window comes with its present)"
 say "  Desktop shortcut  $DESK_PLAN"
 [ "$PP_MAJOR" -ge 25 ] && say "  Object Mask       $([ -n "$ML_SRC" ] && echo "models from $ML_SRC ($(du -sh "$ML_SRC" 2> /dev/null | cut -f1))" || echo "models not found in the Windows files")"
@@ -552,11 +556,14 @@ step "Faster drawing, an even sound clock, drops on Wayland, OpenGL windows with
 # no window, as on Windows, in place of a text that an earlier call left in the heap. Sapphire's plug-ins find the box
 # that they show while their Preset Browser is open by its title; with the stale text they took handle 0 for it, and
 # Premiere and the Preset Browser waited for each other (docs/how-it-works.md).
+# scripts/opencl_queue.py adds clCreateCommandQueueWithProperties to opencl.dll: Premiere's OpenCL renderer needs it on
+# AMD GPUs, and the launcher lets Premiere take the GPU only when it is there.
 # Only the installer's own runner changes, only files known by their SHA-256, and the runner's own files stay in
 # backups/runner-stock (--stock-wine puts them back).
 RT_LIB="$PRNUX_HOME/runner/lib/wine"
 W32U="$RT_LIB/x86_64-unix/win32u.so"
 U32="$RT_LIB/x86_64-windows/user32.dll"
+OCL="$RT_LIB/x86_64-windows/opencl.dll"
 STOCK="$PRNUX_HOME/backups/runner-stock"
 # NAME, its folder in lib/wine, the SHA-256 of the runner's own and of wine-speed/'s
 SPEED_FILES="gdiplus.dll x86_64-windows $GDIPLUS_STOCK_SHA $GDIPLUS_SHA
@@ -586,7 +593,10 @@ elif [ "$STOCK_WINE" = 1 ]; then
     if [ "$(sha_of "$U32")" != "$USER32_STOCK_SHA" ] && [ "$(sha_of "$STOCK/user32.dll")" = "$USER32_STOCK_SHA" ]; then
         run "putting the runner's own user32.dll back" put_file "$STOCK/user32.dll" "$U32"
     fi
-    good "the runner keeps its own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll, dcomp.dll, mlang.dll, ucrtbase.dll, font cache and user32.dll (--stock-wine)"
+    if [ "$(sha_of "$OCL")" != "$OPENCL_STOCK_SHA" ] && [ "$(sha_of "$STOCK/opencl.dll")" = "$OPENCL_STOCK_SHA" ]; then
+        run "putting the runner's own opencl.dll back" put_file "$STOCK/opencl.dll" "$OCL"
+    fi
+    good "the runner keeps its own gdiplus.dll, winmm.dll, comdlg32.dll, winepulse.so, winewayland.so, winex11.so, dxgi.dll, dcomp.dll, mlang.dll, ucrtbase.dll, font cache, user32.dll and opencl.dll (--stock-wine)"
 else
     mkdir -p "$STOCK"
     built=0
@@ -641,6 +651,21 @@ else
         if [ "$(sha_of "$U32")" != "$USER32_FIX_SHA" ]; then
             put_file "$STOCK/user32.dll" "$U32"
             note "user32.dll did not come out as expected: the runner's own is back"
+        fi
+    fi
+    CUR=$(sha_of "$OCL")
+    [ "$CUR" = "$OPENCL_STOCK_SHA" ] && cp -f "$OCL" "$STOCK/opencl.dll"
+    if [ "$CUR" = "$OPENCL_FIX_SHA" ]; then
+        good "opencl.dll has clCreateCommandQueueWithProperties"
+    elif [ "$CUR" != "$OPENCL_STOCK_SHA" ]; then
+        note "the runner's opencl.dll is not the one this installer knows: it is left as it is"
+    elif ! have python3; then
+        note "python3 is missing: opencl.dll stays as it is, and Premiere renders in software on AMD GPUs"
+    else
+        soft "adding clCreateCommandQueueWithProperties to opencl.dll" python3 -I "$HERE/scripts/opencl_queue.py" "$OCL"
+        if [ "$(sha_of "$OCL")" != "$OPENCL_FIX_SHA" ]; then
+            put_file "$STOCK/opencl.dll" "$OCL"
+            note "opencl.dll did not come out as expected: the runner's own is back"
         fi
     fi
 fi
@@ -990,6 +1015,11 @@ if have cc || have gcc || have clang; then
     soft "building premierenux_images.so" bash "$HERE/image-maps/build.sh" "$PRNUX_HOME/lib"
     soft "building premierenux_menus.so" bash "$HERE/menu-fix/build.sh" "$PRNUX_HOME/lib/premierenux_menus.so"
     soft "building premierenux_opencl.so" bash "$HERE/opencl/build.sh" "$PRNUX_HOME/lib/premierenux_opencl.so"
+    if prnux_amd_gpu; then
+        soft "building the HIP DLLs for Sapphire" bash "$HERE/hip/build.sh" "$PRNUX_HOME/lib/hip" "$WINE_BIN_DIR/winegcc"
+        prnux_rocm_lib libamdhip64.so > /dev/null && prnux_rocm_lib libhipfft.so > /dev/null ||
+            note "Boris FX Sapphire renders on the CPU without AMD's HIP runtime and hipFFT (Arch: hip-runtime-amd hipfft)"
+    fi
 else
     note "no C compiler: a dialog that Premiere opens for dropped files will take no input, and the eyedroppers take black on Xwayland ($(prnux_pkg_hint gcc))"
 fi

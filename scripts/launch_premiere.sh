@@ -465,6 +465,10 @@ if [ "${PRNUX_MENU_FIX:-1}" = 1 ] && [ -f "$MENUS_LIB" ]; then
         *) PRELOAD="$MENUS_LIB${PRELOAD:+:$PRELOAD}" ;;
     esac
 fi
+# Sapphire on an AMD GPU through the DLLs of hip/ (prnux_env in common.sh). PRNUX_HIP=0 leaves both alone.
+if [ "${PRNUX_HIP:-1}" != 0 ] && prnux_hip_bridge; then
+    prnux_sapphire_config > "$LOGD/hip.log" 2>&1
+fi
 # On AMD GPUs Premiere's OpenCL renderer can run on the GPU through Mesa's Rusticl. GPUSniffer.exe rejects Rusticl
 # because its platform vendor is "Mesa/X.org"; premierenux_opencl.so (opencl/ in the repository) reports the platform
 # as AMD's OpenCL 2.0, and the device under it stays the real AMD GPU. The projects the launcher opens get the OpenCL
@@ -485,6 +489,13 @@ else
             PRELOAD="$PRELOAD${PRELOAD:+:}$OPENCL_LIB"
             opencl_on=1
             echo "opencl: AMD platform strings for Rusticl ($OPENCL_LIB)" > "$LOGD/opencl.log"
+            # Premiere ends when it accepts the GPU and Wine's opencl.dll lacks this function (scripts/opencl_queue.py)
+            if LC_ALL=C grep -qa clCreateCommandQueueWithProperties "$WINE_BIN_DIR/../lib/wine/x86_64-windows/opencl.dll" 2> /dev/null; then
+                export PRNUX_OPENCL_QUEUE=1
+            else
+                unset PRNUX_OPENCL_QUEUE
+                echo "opencl: Premiere renders in software, opencl.dll of the runner lacks clCreateCommandQueueWithProperties (install.sh adds it)" >> "$LOGD/opencl.log"
+            fi
             ;;
     esac
 fi
