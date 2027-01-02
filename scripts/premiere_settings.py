@@ -16,7 +16,7 @@ preferences file that Premiere has written, and two of the monitor display entri
 start-up report setting, in a file that Premiere has written. Prints one line per change.
 
     PRNUX_PREMIERE_SETTINGS=0   leaves the Debug Database and the preferences alone
-    PRNUX_PLAYBACK_BUFFER=1    allows more frames ahead on 27.0 (0 restores the original queue sizes)
+    PRNUX_PLAYBACK_BUFFER=1    allows more frames ahead on 27.0 (0 restores the defaults)
     PRNUX_SCR_DIALOG=1          keeps the System Compatibility Report at start
 """
 import glob
@@ -43,8 +43,12 @@ DEBUG = [
 # A larger queue lets Premiere use spare time before a slow effect. It also holds
 # more decoded frames, so change it only on request and only on the tested version.
 PLAYBACK_BUFFER = [
-    ('PlayerMain.MaxQueuedFrames', '480', '300'),
-    ('PlayerMain.MaxOutstandingPendingAheadOfPlayback', '32', '16'),
+    ('PlayerMain.MaxQueuedFrames', '600', '300'),
+    ('PlayerMain.MaxOutstandingPendingAheadOfPlayback', '96', '16'),
+    # Start preparing the next few seconds when the editor parks the playhead.
+    # Both zeros let Premiere choose its own prefetch limits again.
+    ('SpeculativePrefetcher.OverrideSpeculativePrefetchDistance', '300', '0'),
+    ('SpeculativePrefetcher.OverrideOutstandingPrefetchesStopped', '16', '0'),
 ]
 
 # The monitor display path of Premiere 25 (the same entries exist in its Debug Database): with the CUDA renderer the

@@ -143,20 +143,24 @@ prefs="$p27" check_prefs false 20
 
 # Only the requested Premiere 27 queue changes. Preserve the current values on ordinary starts.
 db="$v27/Debug Database.txt"
-! grep -q '^PlayerMain\.' "$db" || exit 1
+! grep -Eq '^(PlayerMain|SpeculativePrefetcher)\.' "$db" || exit 1
 printf 'PlayerMain.MaxQueuedFrames\t360\t300\r\r\n' >> "$db"
 [[ -z $(PRNUX_PLAYBACK_BUFFER=invalid run_mme 27.0 20) ]]
 grep -q $'^PlayerMain.MaxQueuedFrames\t360\t300\r\r$' "$db"
 PRNUX_PLAYBACK_BUFFER=1 run_mme 27.0 20 >/dev/null
-grep -q $'^PlayerMain.MaxQueuedFrames\t480\t300\r\r$' "$db"
-grep -q $'^PlayerMain.MaxOutstandingPendingAheadOfPlayback\t32\t16\r\r$' "$db"
+grep -q $'^PlayerMain.MaxQueuedFrames\t600\t300\r\r$' "$db"
+grep -q $'^PlayerMain.MaxOutstandingPendingAheadOfPlayback\t96\t16\r\r$' "$db"
+grep -q $'^SpeculativePrefetcher.OverrideSpeculativePrefetchDistance\t300\t0\r\r$' "$db"
+grep -q $'^SpeculativePrefetcher.OverrideOutstandingPrefetchesStopped\t16\t0\r\r$' "$db"
 [[ -z $(PRNUX_PLAYBACK_BUFFER=1 run_mme 27.0 20) && -z $(run_mme 27.0 20) ]]
 PRNUX_PLAYBACK_BUFFER=0 run_mme 27.0 20 >/dev/null
 grep -q $'^PlayerMain.MaxQueuedFrames\t300\t300\r\r$' "$db"
 grep -q $'^PlayerMain.MaxOutstandingPendingAheadOfPlayback\t16\t16\r\r$' "$db"
-[[ $(grep -c '^PlayerMain\.' "$db") == 2 ]]
+grep -q $'^SpeculativePrefetcher.OverrideSpeculativePrefetchDistance\t0\t0\r\r$' "$db"
+grep -q $'^SpeculativePrefetcher.OverrideOutstandingPrefetchesStopped\t0\t0\r\r$' "$db"
+[[ $(grep -Ec '^(PlayerMain|SpeculativePrefetcher)\.' "$db") == 4 ]]
 PRNUX_PLAYBACK_BUFFER=1 run 26.0 >/dev/null
-! grep -q '^PlayerMain\.' "$app/Debug Database.txt" || exit 1
+! grep -Eq '^(PlayerMain|SpeculativePrefetcher)\.' "$app/Debug Database.txt" || exit 1
 
 # Opt in to lower preview resolution. Keep user settings on ordinary launches.
 for divisor in 2 4 1; do

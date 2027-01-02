@@ -7,9 +7,9 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
-- On Premiere 27.0, `PRNUX_PLAYBACK_BUFFER=1` lets Premiere prepare more frames before a slow effect.
+- On Premiere 27.0, `PRNUX_PLAYBACK_BUFFER=1` prepares frames while the playhead is stopped and queues more during playback.
   It keeps the current playback resolution and requires no preview render. The larger queue can use more
-  memory. Set the option to `0` to restore Premiere’s queue limits.
+  memory. Set the option to `0` to restore Premiere’s queue and prefetch defaults.
 
 - `install.sh --setup` also takes a ZIP: of Adobe's setup, of the Premiere folder or of a copied Windows drive. The same
   media is not installed a second time by an update.

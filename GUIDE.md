@@ -504,7 +504,7 @@ environment only. The installer keeps its own lines in the same file; leave thos
 
 | Setting | Default | What it does |
 |---|---|---|
-| `PRNUX_PLAYBACK_BUFFER=1` | keep current | Premiere 27.0 can queue 480 frames and keep 32 requests pending for playback across slow effects. This can use more RAM. Use 0 and launch once to restore Premiere's limits of 300 and 16. Removing the line alone keeps the last values. |
+| `PRNUX_PLAYBACK_BUFFER=1` | keep current | In Premiere 27.0, prefetch up to 300 frames while stopped with 16 requests outstanding. Playback can queue 600 frames with 96 requests pending. This can use more RAM, keep the CPU busy after a seek and delay the first frame. Set 0 and launch once to restore Premiere’s defaults. Removing the line alone keeps the last values. |
 | `PRNUX_PREVIEW_DIVISOR=2` | keep current | set sequence playback and scrubbing previews at launch on Premiere 26+. Use 1 for full, 2 for half or 4 for quarter. Export resolution stays unchanged. |
 | `PRNUX_AUDIO_LATENCY=MS` | the server's | ask the sound server for a buffer of MS milliseconds (10, 20, 40) |
 | `PRNUX_NOTIFY=0` | on | silence launcher notifications, including audio and startup warnings |
