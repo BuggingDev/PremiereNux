@@ -11,7 +11,7 @@ set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-home="$tmp/home"
+home="$tmp/my home"
 data="$home/.local/share"
 prnux="$data/premierenux"
 apps="$data/applications"
@@ -25,7 +25,8 @@ mkdir -p "$bin" "$prnux/runner/bin" "$prnux/scripts" "$prnux/wineprefix/dosdevic
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/sudo.log"\n' "$tmp" > "$bin/sudo"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/wineserver.log"\n' "$tmp" > "$prnux/runner/bin/wineserver"
 printf '#!/bin/sh\n' > "$prnux/scripts/launch_premiere.sh"
-chmod +x "$bin/sudo" "$prnux/runner/bin/wineserver" "$prnux/scripts/launch_premiere.sh"
+cp "$bin/sudo" "$bin/pkexec"
+chmod +x "$bin/sudo" "$bin/pkexec" "$prnux/runner/bin/wineserver" "$prnux/scripts/launch_premiere.sh"
 [ "$(PATH="$bin:$PATH" command -v sudo)" = "$bin/sudo" ]
 
 # the prefix: Wine links the user's Documents to the home folder's, and Z: to / (here to a folder of the test)
@@ -36,6 +37,8 @@ ln -s "$tmp/outside" "$prnux/wineprefix/dosdevices/z:"
 echo clip > "$users/tester/Videos/clip.mp4"
 echo note > "$users/tester/Desktop/sub/note.txt"
 echo public > "$users/Public/Documents/public.txt"
+mkdir -p "$prnux/wineprefix/drive_c/My Work"
+echo project > "$prnux/wineprefix/drive_c/My Work/film.prproj"
 printf 'PRNUX_HOME=%s\nWINE_BIN_DIR=%s\nWINEPREFIX=%s\n' "$prnux" "$prnux/runner/bin" "$prnux/wineprefix" \
     > "$home/.config/premierenux/premierenux.conf"
 printf 'XDG_DESKTOP_DIR="$HOME/Masaüstü"\n' > "$home/.config/user-dirs.dirs"
@@ -64,6 +67,17 @@ if uninstall "$tmp/other"; then
 fi
 grep -q "does not look like a PremiereNux installation" "$tmp/out"
 [ -f "$tmp/other/file" ] && [ -d "$prnux/wineprefix" ] && [ ! -e "$tmp/sudo.log" ]
+
+# After Effects in the same prefix is not removed in passing
+ae="$prnux/wineprefix/drive_c/Program Files/Adobe/Adobe After Effects 2027/Support Files"
+mkdir -p "$ae"
+touch "$ae/AfterFX.exe"
+if uninstall ""; then
+    echo "uninstall.sh removed After Effects without a word" >&2; exit 1
+fi
+grep -q "After Effects is installed in the same Wine" "$tmp/out"
+[ -f "$ae/AfterFX.exe" ] && [ -f "$home/.config/premierenux/premierenux.conf" ]
+rm -r "${ae%/Support Files}"
 
 # right-click actions of the file managers for this installation, and a user's own Thunar action that stays
 mkdir -p "$home/.config/Thunar"
@@ -96,6 +110,7 @@ grep -q "premierenux-setup .*install.sh --setup ran" "$tmp/out"
 set -- "$home"/PremiereNux-user-files-*
 [ $# = 1 ] && [ -d "$1" ]
 [ "$(cat "$1/tester/Videos/clip.mp4")" = clip ] && [ "$(cat "$1/tester/Desktop/sub/note.txt")" = note ]
+[ "$(cat "$1/My Work/film.prproj")" = project ]
 [ ! -e "$1/tester/Documents" ] && [ ! -e "$1/tester/Music" ] && [ ! -e "$1/Public" ]
 grep -qx -- "-k" "$tmp/wineserver.log"
 # sudo was asked to remove the installer's files in /etc that this machine has, and nothing else

@@ -7,6 +7,13 @@ branch, newest first. The commit messages have the details and the measurements.
 
 ## Unreleased
 
+- `install.sh --setup` also takes a ZIP: of Adobe's setup, of the Premiere folder or of a copied Windows drive. The same
+  media is not installed a second time by an update.
+
+- `scripts/uninstall.sh` stops when After Effects lives in the same prefix, in place of removing it too, and while an
+  editor runs. It works from NuxApps, where the desktop asks for the password, and moves projects saved anywhere on the
+  prefix's drive C: to the home folder first.
+
 - Fonts installed while Premiere is open reach its font menu without a restart. NuxApps brings the helper,
   `nux-fonts`; the launcher starts it when it is there and logs to `fonts.log`.
 

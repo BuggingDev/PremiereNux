@@ -19,10 +19,33 @@ setup_broker_idle() {
     [[ $broker == 1 ]]
 }
 
+# What identifies the media of --setup, to see that the same one was installed already.
+setup_media_id() {
+    realpath -e -- "$1" 2> /dev/null && stat -L -c '%s %Y' -- "$1" 2> /dev/null
+}
+
+# Unpacks a ZIP of Adobe's setup, or of a Premiere folder, which needs no setup.
+unpack_media() {
+    local found
+    mkdir -p -- "$2" || die "Cannot create $2"
+    SETUP_UNPACKED=$(mktemp -d "$2/media.XXXXXXXX") || die "Cannot create a folder in $2"
+    trap 'rm -rf -- "$SETUP_UNPACKED"' EXIT
+    found=$(python3 -IB "$HERE/scripts/unzip_media.py" "$1" "$SETUP_UNPACKED/zip" 2>&1 | tee >(cat >&2) | tail -n 1; exit "${PIPESTATUS[0]}") \
+        || die "${found:-Cannot unpack $1}"
+    media=$found
+}
+
 setup_media() {
     local media exe base prefix folder
     local -a matches=()
     media=$(realpath -e -- "$1") || die "Cannot locate setup media: $1"
+    base=${XDG_DATA_HOME:-$HOME/.local/share}/premierenux-setup
+    case "$media" in
+        *.[zZ][iI][pP]) # not ${media,,}: Turkish turns ZIP into zıp
+            [ "$DRY" = 0 ] || { say "  The ZIP is unpacked under $base first. Only its path was checked."; exit 0; }
+            unpack_media "$media" "$base"
+            if [ -f "$media/Adobe Premiere Pro.exe" ]; then OPT_PP=$media; return; fi ;;
+    esac
     if [ -d "$media" ]; then
         mapfile -d '' -t matches < <(find "$media" -maxdepth 2 -type f -iname 'set-up.exe' -print0)
         case ${#matches[@]} in
@@ -36,7 +59,6 @@ setup_media() {
     [ -f "$exe" ] && [ -r "$exe" ] || die "Cannot read $exe"
     local name=${exe##*/}
     [ "${name,,}" = set-up.exe ] || die "Expected Set-up.exe"
-    base=${XDG_DATA_HOME:-$HOME/.local/share}/premierenux-setup
     say "  Setup: $exe"
     say "  A new Wine prefix under $base will supply the Windows files."
     if [ "$DRY" = 1 ]; then
