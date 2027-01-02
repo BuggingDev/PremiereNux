@@ -4,6 +4,7 @@
 # a latency the user chose, the one for the runner's winmm.dll, the switches that turn it off, broken files, Premiere 27,
 # Premiere 25 and an older Premiere.
 set -eu
+unset PRNUX_PLAYBACK_BUFFER
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
@@ -139,6 +140,23 @@ grep -q '<BE.Prefs.MediaIntelligence.AnalyzeImportedMediaForMISO>false</BE' "$p2
 rm "$p27"
 [[ $(run_mme 27.0 20) == *"MME output at 20 ms"* ]]
 prefs="$p27" check_prefs false 20
+
+# Only the requested Premiere 27 queue changes. Preserve the current values on ordinary starts.
+db="$v27/Debug Database.txt"
+! grep -q '^PlayerMain\.' "$db" || exit 1
+printf 'PlayerMain.MaxQueuedFrames\t360\t300\r\r\n' >> "$db"
+[[ -z $(PRNUX_PLAYBACK_BUFFER=invalid run_mme 27.0 20) ]]
+grep -q $'^PlayerMain.MaxQueuedFrames\t360\t300\r\r$' "$db"
+PRNUX_PLAYBACK_BUFFER=1 run_mme 27.0 20 >/dev/null
+grep -q $'^PlayerMain.MaxQueuedFrames\t480\t300\r\r$' "$db"
+grep -q $'^PlayerMain.MaxOutstandingPendingAheadOfPlayback\t32\t16\r\r$' "$db"
+[[ -z $(PRNUX_PLAYBACK_BUFFER=1 run_mme 27.0 20) && -z $(run_mme 27.0 20) ]]
+PRNUX_PLAYBACK_BUFFER=0 run_mme 27.0 20 >/dev/null
+grep -q $'^PlayerMain.MaxQueuedFrames\t300\t300\r\r$' "$db"
+grep -q $'^PlayerMain.MaxOutstandingPendingAheadOfPlayback\t16\t16\r\r$' "$db"
+[[ $(grep -c '^PlayerMain\.' "$db") == 2 ]]
+PRNUX_PLAYBACK_BUFFER=1 run 26.0 >/dev/null
+! grep -q '^PlayerMain\.' "$app/Debug Database.txt" || exit 1
 
 # Opt in to lower preview resolution. Keep user settings on ordinary launches.
 for divisor in 2 4 1; do

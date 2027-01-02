@@ -31,6 +31,8 @@ def table(name, pairs):
 
 table("colors", dark_menu.COLORS.items())
 table("database", ((key, value) for key, value, _ in settings.DEBUG))
+table("buffer_on", ((key, value) for key, value, _ in settings.PLAYBACK_BUFFER))
+table("buffer_off", ((key, default) for key, _, default in settings.PLAYBACK_BUFFER))
 mask = dark_menu.DEFAULT_MASK[:]
 mask[dark_menu.FLAT_BYTE] |= dark_menu.FLAT_BIT
 for key, value in {

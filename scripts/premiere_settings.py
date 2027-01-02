@@ -16,6 +16,7 @@ preferences file that Premiere has written, and two of the monitor display entri
 start-up report setting, in a file that Premiere has written. Prints one line per change.
 
     PRNUX_PREMIERE_SETTINGS=0   leaves the Debug Database and the preferences alone
+    PRNUX_PLAYBACK_BUFFER=1    allows more frames ahead on 27.0 (0 restores the original queue sizes)
     PRNUX_SCR_DIALOG=1          keeps the System Compatibility Report at start
 """
 import glob
@@ -37,6 +38,13 @@ DEBUG = [
     ('Player.RedrawAfterResizeDelayMs', '25', '250'),
     # The points of pen, ellipse and rectangle masks are drawn in the Program monitor and can be dragged.
     ('NewMasking.ForceSoftwareMode', 'true', 'false'),
+]
+
+# A larger queue lets Premiere use spare time before a slow effect. It also holds
+# more decoded frames, so change it only on request and only on the tested version.
+PLAYBACK_BUFFER = [
+    ('PlayerMain.MaxQueuedFrames', '480', '300'),
+    ('PlayerMain.MaxOutstandingPendingAheadOfPlayback', '32', '16'),
 ]
 
 # The monitor display path of Premiere 25 (the same entries exist in its Debug Database): with the CUDA renderer the
@@ -253,7 +261,12 @@ def apply(user_dir, version, mme):
         for folder in [os.path.join(roaming, version)] if version else glob.glob(os.path.join(roaming, '*', '')):
             guarded(lambda path: no_startup_report(path, checked), os.path.join(folder, 'SCRPriorState.json'))
     if os.environ.get('PRNUX_PREMIERE_SETTINGS', '1') != '0' and checked:
-        guarded(debug_database, os.path.join(roaming, version, 'Debug Database.txt'))
+        rows = DEBUG
+        buffer = os.environ.get('PRNUX_PLAYBACK_BUFFER')
+        if version == '27.0' and buffer in ('0', '1'):
+            rows = DEBUG + [(key, value if buffer == '1' else default, default)
+                            for key, value, default in PLAYBACK_BUFFER]
+        guarded(lambda path: debug_database(path, rows), os.path.join(roaming, version, 'Debug Database.txt'))
         preferences(os.path.join(user_dir, 'Documents', 'Adobe', 'Premiere Pro', version),
                     os.path.basename(os.path.normpath(user_dir)), full=True, mme=mme)
     elif os.environ.get('PRNUX_PREMIERE_SETTINGS', '1') != '0' and ui_checked:

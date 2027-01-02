@@ -309,21 +309,28 @@ static int crash_ok(const char *reg)
     return option("PRNUX_CRASH_DIALOG", "1") ? !off : off;
 }
 
-static int database_ok(char *data)
+static int database_ok(char *data, int version)
 {
-    int seen[COUNT(database)] = {0};
+    const struct pair *buffer = NULL;
+    if (version == 27) {
+        if (option("PRNUX_PLAYBACK_BUFFER", "1")) buffer = buffer_on;
+        if (option("PRNUX_PLAYBACK_BUFFER", "0")) buffer = buffer_off;
+    }
+    size_t count = COUNT(database) + (buffer ? COUNT(buffer_on) : 0);
+    int seen[COUNT(database) + COUNT(buffer_on)] = {0};
     char *line;
     while ((line = strsep(&data, "\n"))) {
         char *key = strsep(&line, "\t");
         if (!line) continue;
-        for (size_t i = 0; i < COUNT(database); i++) {
-            if (strcmp(key, database[i].key)) continue;
+        for (size_t i = 0; i < count; i++) {
+            const struct pair *row = i < COUNT(database) ? &database[i] : &buffer[i - COUNT(database)];
+            if (strcmp(key, row->key)) continue;
             line[strcspn(line, "\t\r")] = 0;
-            if (strcmp(line, database[i].value)) return 0;
+            if (strcmp(line, row->value)) return 0;
             seen[i] = 1;
         }
     }
-    for (size_t i = 0; i < COUNT(database); i++) if (!seen[i]) return 0;
+    for (size_t i = 0; i < count; i++) if (!seen[i]) return 0;
     return 1;
 }
 
@@ -410,7 +417,7 @@ static int settings_ok(const char *user, const char *name, int version, int mme)
     }
     if (option("PRNUX_PREMIERE_SETTINGS", "0")) return 1;
     char *db = load(dir, "Debug Database.txt");
-    int ok = db && database_ok(db);
+    int ok = db && database_ok(db, version);
     free(db);
     if (!ok) return 0;
     if (snprintf(dir, sizeof(dir), "%s/Documents/Adobe/Premiere Pro/%d.0", user, version) >= (int)sizeof(dir) ||

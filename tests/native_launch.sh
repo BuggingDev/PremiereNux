@@ -11,7 +11,7 @@ export PRNUX_EXT_CHECK=1 PRNUX_DARK_MENU=1 PRNUX_PREMIERE_SETTINGS=1 PRNUX_SCR_D
 export PRNUX_CONFIG=/dev/null PRNUX_NATIVE_LAUNCH=1 WINE_BIN_DIR="$tmp/bin" PRNUX_LOG_DIR="$tmp/logs"
 export PRNUX_PRIORITY=0 PRNUX_AUDIO_CHECK=0 PRNUX_PANEL_FIX=0 PRNUX_THREAD_HINTS=0 PRNUX_CPU_WAKE_US=off
 export PRNUX_RESTART=1 PRNUX_NOTIFY=0 PRNUX_TIMER_SLACK_NS=0 PRNUX_VULKAN=system
-unset PRNUX_PREVIEW_DIVISOR
+unset PRNUX_PREVIEW_DIVISOR PRNUX_PLAYBACK_BUFFER
 bash launch/build.sh "$PRNUX_HOME/lib"
 check_fallback() {
     local status=0
@@ -51,6 +51,13 @@ for version in 26 27; do
     cmp "$tmp/types" "$tmp/actual"
     check_fallback "$prepare" "$user" 20
     PRNUX_PREVIEW_DIVISOR=2 check_fallback "$prepare" "$user" 30
+done
+# A profile change must go through the writer once, then stay on the native path.
+for buffer in 1 0; do
+    PRNUX_PLAYBACK_BUFFER=$buffer check_fallback "$prepare" "$user" 30
+    PRNUX_PLAYBACK_BUFFER=$buffer python3 -IB scripts/premiere_settings.py "$user" 27.0 30 >/dev/null
+    PRNUX_PLAYBACK_BUFFER=$buffer "$prepare" "$user" 30 >/dev/null
+    "$prepare" "$user" 30 >/dev/null
 done
 # Wine's crash dialog: off, on and missing, with the switch and without it
 PRNUX_CRASH_DIALOG=1 check_fallback "$prepare" "$user" 30
